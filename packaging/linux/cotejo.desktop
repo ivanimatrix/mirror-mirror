@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Cotejo
+Comment=Comparador de carpetas y archivos con soporte para git, SFTP y FTP
+Exec=cotejo
+Terminal=false
+Type=Application
+Categories=Development;Utility;
+Keywords=diff;compare;comparar;sftp;ftp;git;

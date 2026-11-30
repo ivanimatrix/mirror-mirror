@@ -1,0 +1,1905 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod analysis;
+mod diffview;
+mod gitinfo;
+mod highlight;
+mod icons;
+mod profiles;
+mod remote;
+mod scan;
+mod sites;
+mod tabs;
+mod treeview;
+
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, FontId, Frame, Margin, Painter, Rect, RichText, Rounding,
+    Sense, Stroke, Ui, Visuals,
+};
+use gitinfo::GitInfo;
+use icons::{icon_button, paint_icon, Icon};
+use profiles::{Profile, Session};
+use remote::{Auth, ConnInfo, Fs, Spec};
+use scan::{Entry, Meta, Status};
+use tabs::{FileRef, FileTab, PathPrompt, PendingSave, TabConfirm};
+use sites::SiteEditor;
+use treeview::{SideTree, TreeMsg};
+use std::collections::{BTreeSet, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+const ROW_H: f32 = 24.0;
+const ORANGE: Color32 = Color32::from_rgb(240, 160, 40);
+
+fn main() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 840.0])
+            .with_min_inner_size([900.0, 600.0])
+            .with_title("Cotejo"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Cotejo",
+        options,
+        Box::new(|cc| {
+            apply_style(&cc.egui_ctx, true);
+            Ok(Box::new(App::new()))
+        }),
+    )
+}
+
+// ───────────────────────────── Estilo ─────────────────────────────
+
+fn accent(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(79, 134, 247)
+    } else {
+        Color32::from_rgb(45, 100, 220)
+    }
+}
+
+fn apply_style(ctx: &egui::Context, dark: bool) {
+    ctx.set_visuals(if dark { Visuals::dark() } else { Visuals::light() });
+    ctx.style_mut(|s| {
+        s.spacing.item_spacing = vec2(8.0, 6.0);
+        s.spacing.button_padding = vec2(12.0, 5.0);
+        let r = Rounding::same(6.0);
+        s.visuals.widgets.noninteractive.rounding = r;
+        s.visuals.widgets.inactive.rounding = r;
+        s.visuals.widgets.hovered.rounding = r;
+        s.visuals.widgets.active.rounding = r;
+        s.visuals.widgets.open.rounding = r;
+        s.visuals.selection.bg_fill = accent(dark);
+        s.visuals.panel_fill = if dark {
+            Color32::from_rgb(25, 27, 32)
+        } else {
+            Color32::from_rgb(245, 246, 249)
+        };
+    });
+}
+
+fn status_color(s: Status, dark: bool) -> Color32 {
+    let a = if dark { 48 } else { 60 };
+    match s {
+        Status::Different => Color32::from_rgba_unmultiplied(255, 170, 40, a + 8),
+        // Igual contenido, distintos metadatos (fecha o permisos)
+        Status::MetaOnly => Color32::from_rgba_unmultiplied(160, 110, 255, a + 6),
+        // Mismo texto, distintos saltos de línea
+        Status::EolOnly => Color32::from_rgba_unmultiplied(0, 185, 190, a + 6),
+        Status::LeftOnly => Color32::from_rgba_unmultiplied(70, 130, 255, a),
+        Status::RightOnly => Color32::from_rgba_unmultiplied(60, 190, 120, a),
+        Status::Same => Color32::TRANSPARENT,
+    }
+}
+
+// ───────────────────────────── Utilidades ─────────────────────────────
+
+fn human(n: u64) -> String {
+    const U: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut v = n as f64;
+    let mut i = 0;
+    while v >= 1024.0 && i < 3 {
+        v /= 1024.0;
+        i += 1;
+    }
+    if i == 0 {
+        format!("{n} B")
+    } else {
+        format!("{v:.1} {}", U[i])
+    }
+}
+
+fn fmt_time(t: Option<SystemTime>) -> String {
+    t.map(|t| {
+        chrono::DateTime::<chrono::Local>::from(t)
+            .format("%Y-%m-%d %H:%M")
+            .to_string()
+    })
+    .unwrap_or_default()
+}
+
+// ───────────────────────────── Configuración de origen ─────────────────────────────
+
+#[derive(Clone, Copy, PartialEq)]
+enum SrcKind {
+    Local,
+    Sftp,
+    Ftp,
+}
+
+impl SrcKind {
+    fn name(self) -> &'static str {
+        match self {
+            SrcKind::Local => "Local",
+            SrcKind::Sftp => "SFTP (SSH)",
+            SrcKind::Ftp => "FTP",
+        }
+    }
+}
+
+fn auth_name(a: Auth) -> &'static str {
+    match a {
+        Auth::Password => "Contraseña",
+        Auth::Key => "Clave privada",
+        Auth::Agent => "Agente SSH",
+    }
+}
+
+/// Datos que el usuario escribe para un lado. Las credenciales solo viven en memoria.
+struct SourceCfg {
+    kind: SrcKind,
+    path: String,
+    host: String,
+    port: String,
+    user: String,
+    password: String,
+    auth: Auth,
+    key_path: String,
+    passphrase: String,
+    remote_path: String,
+    /// Guardar la contraseña en el llavero del sistema junto con la sesión.
+    remember_pw: bool,
+}
+
+impl SourceCfg {
+    fn new() -> Self {
+        Self {
+            kind: SrcKind::Local,
+            path: String::new(),
+            host: String::new(),
+            port: "22".into(),
+            user: String::new(),
+            password: String::new(),
+            auth: Auth::Password,
+            key_path: "~/.ssh/id_ed25519".into(),
+            passphrase: String::new(),
+            remote_path: String::new(),
+            remember_pw: false,
+        }
+    }
+
+    fn to_spec(&self) -> Result<Spec, String> {
+        if self.kind == SrcKind::Local {
+            let p = PathBuf::from(self.path.trim());
+            return if p.is_dir() {
+                Ok(Spec::Local(p))
+            } else {
+                Err("la ruta local no es una carpeta existente".into())
+            };
+        }
+        let host = self.host.trim().to_string();
+        if host.is_empty() {
+            return Err("falta el host".into());
+        }
+        let port: u16 = self.port.trim().parse().map_err(|_| "puerto inválido".to_string())?;
+        let info = ConnInfo {
+            host,
+            port,
+            user: self.user.trim().to_string(),
+            password: self.password.clone(),
+            auth: self.auth,
+            key_path: self.key_path.trim().to_string(),
+            passphrase: self.passphrase.clone(),
+            remote_path: self.remote_path.trim().to_string(),
+        };
+        Ok(if self.kind == SrcKind::Sftp { Spec::Sftp(info) } else { Spec::Ftp(info) })
+    }
+
+    /// Datos de un lado para guardar en una sesión (la contraseña nunca va aquí: va al llavero).
+    fn to_profile(&self, name: &str) -> Profile {
+        Profile {
+            name: name.to_string(),
+            kind: match self.kind {
+                SrcKind::Local => "local",
+                SrcKind::Sftp => "sftp",
+                SrcKind::Ftp => "ftp",
+            }
+            .into(),
+            path: self.path.clone(),
+            host: self.host.clone(),
+            port: self.port.clone(),
+            user: self.user.clone(),
+            auth: match self.auth {
+                Auth::Password => "password",
+                Auth::Key => "key",
+                Auth::Agent => "agent",
+            }
+            .into(),
+            key_path: self.key_path.clone(),
+            remote_path: self.remote_path.clone(),
+            remember_pw: self.remember_pw,
+        }
+    }
+
+    /// Secreto que corresponde a este origen (contraseña o frase de la clave).
+    fn secret(&self) -> Option<&str> {
+        match self.kind {
+            SrcKind::Local => None,
+            SrcKind::Ftp => Some(&self.password),
+            SrcKind::Sftp => match self.auth {
+                Auth::Password => Some(&self.password),
+                Auth::Key => Some(&self.passphrase),
+                Auth::Agent => None,
+            },
+        }
+    }
+
+    /// Rellena el formulario con un perfil. Si el perfil recuerda la contraseña, la
+    /// lee del llavero del sistema. Devuelve un aviso si algo falló.
+    fn apply_profile(&mut self, p: &Profile) -> Option<String> {
+        self.kind = match p.kind.as_str() {
+            "sftp" => SrcKind::Sftp,
+            "ftp" => SrcKind::Ftp,
+            _ => SrcKind::Local,
+        };
+        self.path = p.path.clone();
+        self.host = p.host.clone();
+        self.port = if p.port.is_empty() { "22".into() } else { p.port.clone() };
+        self.user = p.user.clone();
+        self.auth = match p.auth.as_str() {
+            "key" => Auth::Key,
+            "agent" => Auth::Agent,
+            _ => Auth::Password,
+        };
+        if !p.key_path.is_empty() {
+            self.key_path = p.key_path.clone();
+        }
+        self.remote_path = p.remote_path.clone();
+        self.password.clear();
+        self.passphrase.clear();
+        self.remember_pw = p.remember_pw && self.kind != SrcKind::Local;
+        if !self.remember_pw {
+            return None;
+        }
+        match profiles::load_secret(&p.name) {
+            Ok(Some(s)) => {
+                if self.kind == SrcKind::Sftp && self.auth == Auth::Key {
+                    self.passphrase = s;
+                } else {
+                    self.password = s;
+                }
+                None
+            }
+            Ok(None) => Some("No hay contraseña guardada en el llavero para este perfil: escríbela de nuevo".into()),
+            Err(e) => Some(format!("No se pudo leer el llavero del sistema: {e}")),
+        }
+    }
+}
+
+// ───────────────────────────── Aplicación ─────────────────────────────
+
+#[derive(Clone, Copy)]
+enum BranchAction {
+    /// Ver el contenido de la rama sin tocar los archivos.
+    Snapshot,
+    /// `git checkout` real de la carpeta.
+    Checkout,
+    /// Volver a la carpeta de trabajo.
+    Work,
+}
+
+#[derive(Clone)]
+struct BranchPrompt {
+    left: bool,
+    branch: String,
+    /// La rama pulsada es la que está activa en la carpeta de trabajo.
+    is_head: bool,
+    dirty: usize,
+}
+
+struct ScanResult {
+    entries: Vec<Entry>,
+    git_l: Option<GitInfo>,
+    git_r: Option<GitInfo>,
+}
+
+/// Tamaño máximo de archivo que se copia (se carga entero en memoria).
+const COPY_MAX: u64 = 256 * 1024 * 1024;
+
+#[derive(Clone)]
+struct CopyItem {
+    rel: PathBuf,
+    is_dir: bool,
+    mtime: Option<SystemTime>,
+}
+
+struct CopyPlan {
+    from_left: bool,
+    items: Vec<CopyItem>,
+    new_files: usize,
+    replaced: usize,
+    dirs: usize,
+    skipped: usize,
+    bytes: u64,
+    src: String,
+    dst: String,
+    remote: bool,
+}
+
+struct CopyReport {
+    files: usize,
+    dirs: usize,
+    errors: Vec<String>,
+}
+
+#[derive(Clone, Copy)]
+enum OpKind {
+    Copy,
+    Save { left: bool },
+    Undo,
+}
+
+/// Resultado de una operación en segundo plano.
+enum OpOutcome {
+    Copy(CopyReport),
+    /// Guardado hecho; `prev` es el contenido que tenía el archivo antes (None = no existía).
+    Saved { prev: Option<Vec<u8>> },
+    Restored,
+}
+
+/// Un guardado que se puede deshacer: contiene lo que había antes en el destino.
+struct SaveRecord {
+    file: FileRef,
+    /// Lado donde se guardó (solo para mostrarlo).
+    left: bool,
+    prev: Option<Arc<Vec<u8>>>,
+    when: String,
+}
+
+enum MenuAct {
+    ToRight,
+    ToLeft,
+    Diff,
+}
+
+fn copy_one(
+    s: &mut dyn Fs,
+    d: &mut dyn Fs,
+    it: &CopyItem,
+    ensured: &mut HashSet<PathBuf>,
+) -> Result<(), String> {
+    if it.is_dir {
+        if ensured.insert(it.rel.clone()) {
+            d.mkdir_all(&it.rel)?;
+        }
+        return Ok(());
+    }
+    if let Some(parent) = it.rel.parent() {
+        if !parent.as_os_str().is_empty() && ensured.insert(parent.to_path_buf()) {
+            d.mkdir_all(parent)?;
+        }
+    }
+    let data = s.read(&it.rel, COPY_MAX)?;
+    d.write(&it.rel, &data, it.mtime)
+}
+
+fn git_for(spec: &Spec) -> Option<GitInfo> {
+    let mut g = gitinfo::read(spec.git_dir()?)?;
+    if let Spec::Git { branch, .. } = spec {
+        g.snapshot = Some(branch.clone());
+        g.dirty.clear();
+    }
+    Some(g)
+}
+
+struct App {
+    cfg_l: SourceCfg,
+    cfg_r: SourceCfg,
+    sessions: Vec<Session>,
+    session_name: String,
+    /// Orígenes de la última comparación terminada (los usa «Refrescar»).
+    spec_l: Option<Spec>,
+    spec_r: Option<Spec>,
+    /// Orígenes de la comparación en curso.
+    pending: Option<(Spec, Spec)>,
+    cancel: Arc<AtomicBool>,
+    entries: Vec<Entry>,
+    git_l: Option<GitInfo>,
+    git_r: Option<GitInfo>,
+    only_diff: bool,
+    deep: bool,
+    scanning: bool,
+    rx: Option<Receiver<Result<ScanResult, String>>>,
+    selected: BTreeSet<usize>,
+    branch_prompt: Option<BranchPrompt>,
+    copy_prompt: Option<CopyPlan>,
+    op_rx: Option<Receiver<Result<OpOutcome, String>>>,
+    journal: Vec<SaveRecord>,
+    pending_save: Option<PendingSave>,
+    pending_undo: Option<usize>,
+    op_kind: OpKind,
+    /// Hay una copia o un guardado en curso.
+    copying: bool,
+    progress: Arc<AtomicUsize>,
+    total: usize,
+    /// Se guardó un archivo y la lista de carpetas quedó desactualizada.
+    stale: bool,
+    carry_msg: String,
+    /// Vista de archivo: todo el código (true) o solo diferencias (false).
+    diff_show_all: bool,
+    diff_context: usize,
+    /// Resaltado de sintaxis en la vista de archivos.
+    diff_highlight: bool,
+    /// Detectar archivos que solo difieren en metadatos o saltos de línea.
+    meta_check: bool,
+    /// Carpetas contraídas en la tabla de comparación.
+    collapsed: HashSet<PathBuf>,
+    /// Sitios remotos guardados y sus ventanas.
+    sites: Vec<Profile>,
+    site_editor: Option<SiteEditor>,
+    site_manager: bool,
+    /// Pestañas de archivos abiertas; la pestaña 0 (comparación de carpetas) siempre existe.
+    tabs: Vec<FileTab>,
+    active: usize,
+    next_tab_id: u64,
+    tab_confirm: Option<TabConfirm>,
+    path_prompt: Option<PathPrompt>,
+    /// Listado inmediato de cada carpeta (antes de comparar).
+    tree_l: SideTree,
+    tree_r: SideTree,
+    tree_gen_l: u64,
+    tree_gen_r: u64,
+    tree_mode: bool,
+    tree_tx: Sender<TreeMsg>,
+    tree_rx: Receiver<TreeMsg>,
+    msg: String,
+    dark: bool,
+    autostart: bool,
+}
+
+impl App {
+    fn new() -> Self {
+        // Uso: cotejo <carpeta_izq> <carpeta_der>
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let autostart = args.len() >= 2;
+        let mut cfg_l = SourceCfg::new();
+        let mut cfg_r = SourceCfg::new();
+        cfg_l.path = args.first().cloned().unwrap_or_default();
+        cfg_r.path = args.get(1).cloned().unwrap_or_default();
+        let (tree_tx, tree_rx) = channel();
+        Self {
+            cfg_l,
+            cfg_r,
+            sessions: profiles::load_sessions(),
+            session_name: String::new(),
+            spec_l: None,
+            spec_r: None,
+            pending: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+            entries: vec![],
+            git_l: None,
+            git_r: None,
+            only_diff: false,
+            deep: false,
+            scanning: false,
+            rx: None,
+            selected: BTreeSet::new(),
+            branch_prompt: None,
+            copy_prompt: None,
+            op_rx: None,
+            journal: Vec::new(),
+            pending_save: None,
+            pending_undo: None,
+            op_kind: OpKind::Copy,
+            copying: false,
+            progress: Arc::new(AtomicUsize::new(0)),
+            total: 0,
+            stale: false,
+            carry_msg: String::new(),
+            diff_show_all: true,
+            diff_context: 3,
+            diff_highlight: true,
+            meta_check: true,
+            collapsed: HashSet::new(),
+            sites: profiles::load_sites(),
+            site_editor: None,
+            site_manager: false,
+            tabs: Vec::new(),
+            active: 0,
+            next_tab_id: 0,
+            tab_confirm: None,
+            path_prompt: None,
+            tree_l: SideTree::default(),
+            tree_r: SideTree::default(),
+            tree_gen_l: 0,
+            tree_gen_r: 0,
+            tree_mode: false,
+            tree_tx,
+            tree_rx,
+            msg: "Listo".into(),
+            dark: true,
+            autostart,
+        }
+    }
+
+    fn busy(&self) -> bool {
+        self.scanning || self.copying
+    }
+
+    /// Compara los orígenes escritos en el formulario.
+    fn start_from_form(&mut self, ctx: &egui::Context) {
+        let sl = match self.cfg_l.to_spec() {
+            Ok(s) => s,
+            Err(e) => {
+                self.msg = format!("Izquierda: {e}");
+                return;
+            }
+        };
+        let sr = match self.cfg_r.to_spec() {
+            Ok(s) => s,
+            Err(e) => {
+                self.msg = format!("Derecha: {e}");
+                return;
+            }
+        };
+        self.run_scan(sl, sr, ctx);
+    }
+
+    /// Repite la comparación con los orígenes ya cargados.
+    fn refresh(&mut self, ctx: &egui::Context) {
+        if self.busy() {
+            return;
+        }
+        if let (Some(l), Some(r)) = (self.spec_l.clone(), self.spec_r.clone()) {
+            self.run_scan(l, r, ctx);
+        }
+    }
+
+    fn cancel_all(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        let was_copying = self.copying;
+        self.rx = None;
+        self.op_rx = None;
+        self.pending_save = None;
+        self.pending_undo = None;
+        self.pending = None;
+        self.scanning = false;
+        self.copying = false;
+        self.msg = if was_copying {
+            "Operación cancelada: puede haber archivos ya copiados. Pulsa Refrescar para verlo.".into()
+        } else {
+            "Operación cancelada".into()
+        };
+    }
+
+    fn run_scan(&mut self, sl: Spec, sr: Spec, ctx: &egui::Context) {
+        // Detiene cualquier hilo anterior y crea una bandera nueva.
+        self.cancel.store(true, Ordering::Relaxed);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = cancel.clone();
+
+        let (tx, rx) = channel();
+        self.rx = Some(rx);
+        self.scanning = true;
+        self.selected.clear();
+        self.tree_gen_l += 1; // descarta listados que aún estén en curso
+        self.tree_gen_r += 1;
+        self.stale = false;
+        self.pending = Some((sl.clone(), sr.clone()));
+        self.msg = "Conectando y comparando…".into();
+        let deep = self.deep;
+        let meta_check = self.meta_check;
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let run = || -> Result<ScanResult, String> {
+                let mut fl = remote::connect(&sl).map_err(|e| format!("Izquierda: {e}"))?;
+                let mut fr = remote::connect(&sr).map_err(|e| format!("Derecha: {e}"))?;
+                let entries = scan::compare(&mut *fl, &mut *fr, deep, meta_check, &cancel)?;
+                Ok(ScanResult { entries, git_l: git_for(&sl), git_r: git_for(&sr) })
+            };
+            let _ = tx.send(run());
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        let got = self.rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if let Some(res) = got {
+            self.scanning = false;
+            self.rx = None;
+            match res {
+                Ok(res) => {
+                    if let Some((l, r)) = self.pending.take() {
+                        self.spec_l = Some(l);
+                        self.spec_r = Some(r);
+                    }
+                    let n = res.entries.iter().filter(|e| !e.is_dir && e.status != Status::Same).count();
+                    let pre = std::mem::take(&mut self.carry_msg);
+                    self.msg = format!("{pre}Comparación terminada: {n} archivos con diferencias");
+                    self.entries = res.entries;
+                    self.git_l = res.git_l;
+                    self.git_r = res.git_r;
+                    self.fill_trees_from_entries();
+                    self.tree_mode = false;
+                }
+                Err(e) => {
+                    self.pending = None;
+                    self.msg = format!("Error: {e}");
+                }
+            }
+        }
+
+        let got = self.op_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if let Some(res) = got {
+            self.copying = false;
+            self.op_rx = None;
+            match res {
+                Err(e) => {
+                    self.pending_save = None;
+                    self.pending_undo = None;
+                    self.msg = format!("Error: {e}");
+                }
+                Ok(OpOutcome::Copy(rep)) => {
+                    self.carry_msg = if rep.errors.is_empty() {
+                        format!("Copiado: {} archivos, {} carpetas. ", rep.files, rep.dirs)
+                    } else {
+                        format!(
+                            "Copiado con {} errores (primero: {}). ",
+                            rep.errors.len(),
+                            rep.errors[0]
+                        )
+                    };
+                    self.msg = self.carry_msg.clone();
+                    self.refresh(ctx);
+                }
+                Ok(OpOutcome::Saved { prev }) => self.on_saved(prev, ctx),
+                Ok(OpOutcome::Restored) => self.on_restored(ctx),
+            }
+        }
+    }
+
+    /// Limita la memoria que ocupa el historial de guardados.
+    fn trim_journal(&mut self) {
+        const MAX_RECORDS: usize = 30;
+        const MAX_BYTES: usize = 200 * 1024 * 1024;
+        let size = |j: &Vec<SaveRecord>| -> usize {
+            j.iter().map(|r| r.prev.as_ref().map_or(0, |p| p.len())).sum()
+        };
+        while self.journal.len() > MAX_RECORDS || (self.journal.len() > 1 && size(&self.journal) > MAX_BYTES) {
+            self.journal.remove(0);
+        }
+    }
+
+    // ───────────── Copiar entre lados ─────────────
+
+    /// Prepara la copia de la selección y abre el diálogo de confirmación.
+    fn request_copy(&mut self, from_left: bool, force: bool) {
+        match self.plan_copy(from_left, force) {
+            Ok(p) => self.copy_prompt = Some(p),
+            Err(e) => self.msg = e,
+        }
+    }
+
+    fn plan_copy(&self, from_left: bool, force: bool) -> Result<CopyPlan, String> {
+        let (Some(sl), Some(sr)) = (&self.spec_l, &self.spec_r) else {
+            return Err("No hay ninguna comparación cargada".into());
+        };
+        let (src, dst) = if from_left { (sl, sr) } else { (sr, sl) };
+        if !dst.writable() {
+            return Err("El destino es una rama de git en solo lectura: no se puede modificar".into());
+        }
+        let sel: Vec<&PathBuf> = self
+            .selected
+            .iter()
+            .filter_map(|&i| self.entries.get(i))
+            .map(|e| &e.rel)
+            .collect();
+        if sel.is_empty() {
+            return Err("Selecciona algún archivo o carpeta".into());
+        }
+        let mut plan = CopyPlan {
+            from_left,
+            items: vec![],
+            new_files: 0,
+            replaced: 0,
+            dirs: 0,
+            skipped: 0,
+            bytes: 0,
+            src: src.describe(),
+            dst: dst.describe(),
+            remote: src.is_remote() || dst.is_remote(),
+        };
+        for e in &self.entries {
+            // Incluye lo seleccionado y todo lo que cuelga de una carpeta seleccionada.
+            if !sel.iter().any(|r| e.rel.starts_with(r.as_path())) {
+                continue;
+            }
+            let (sm, dm) = if from_left { (&e.left, &e.right) } else { (&e.right, &e.left) };
+            let Some(sm) = sm else { continue }; // no existe en el origen
+            if e.is_dir {
+                if dm.is_none() {
+                    plan.dirs += 1;
+                    plan.items.push(CopyItem { rel: e.rel.clone(), is_dir: true, mtime: sm.modified });
+                }
+                continue;
+            }
+            if e.status == Status::Same && !force {
+                plan.skipped += 1;
+                continue;
+            }
+            if dm.is_some() {
+                plan.replaced += 1;
+            } else {
+                plan.new_files += 1;
+            }
+            plan.bytes += sm.size;
+            plan.items.push(CopyItem { rel: e.rel.clone(), is_dir: false, mtime: sm.modified });
+        }
+        if plan.items.is_empty() {
+            return Err(format!(
+                "Nada que copiar ({} archivos ya son idénticos o no existen en el origen)",
+                plan.skipped
+            ));
+        }
+        Ok(plan)
+    }
+
+    fn start_copy(&mut self, plan: CopyPlan, ctx: &egui::Context) {
+        let (Some(l), Some(r)) = (self.spec_l.clone(), self.spec_r.clone()) else {
+            return;
+        };
+        let (src, dst) = if plan.from_left { (l, r) } else { (r, l) };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = cancel.clone();
+        let (tx, rx) = channel();
+        self.op_rx = Some(rx);
+        self.op_kind = OpKind::Copy;
+        self.copying = true;
+        self.total = plan.items.len();
+        self.progress.store(0, Ordering::Relaxed);
+        self.msg = format!("Copiando 0/{}…", self.total);
+        let progress = self.progress.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let run = || -> Result<OpOutcome, String> {
+                let mut s = remote::connect(&src).map_err(|e| format!("Origen: {e}"))?;
+                let mut d = remote::connect(&dst).map_err(|e| format!("Destino: {e}"))?;
+                let mut ensured: HashSet<PathBuf> = HashSet::new();
+                let mut rep = CopyReport { files: 0, dirs: 0, errors: vec![] };
+                for it in &plan.items {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(remote::CANCELLED.into());
+                    }
+                    match copy_one(&mut *s, &mut *d, it, &mut ensured) {
+                        Ok(()) => {
+                            if it.is_dir {
+                                rep.dirs += 1;
+                            } else {
+                                rep.files += 1;
+                            }
+                        }
+                        Err(e) => {
+                            if rep.errors.len() < 20 {
+                                rep.errors.push(format!("{}: {e}", it.rel.display()));
+                            }
+                        }
+                    }
+                    progress.fetch_add(1, Ordering::Relaxed);
+                    ctx.request_repaint();
+                }
+                Ok(OpOutcome::Copy(rep))
+            };
+            let _ = tx.send(run());
+            ctx.request_repaint();
+        });
+    }
+
+    fn copy_window(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.copy_prompt.as_ref() else {
+            return;
+        };
+        let deep = self.deep;
+        let (mut go, mut close) = (false, false);
+        egui::Window::new("Copiar")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(480.0);
+                let dir = if p.from_left { "De izquierda a derecha" } else { "De derecha a izquierda" };
+                ui.label(RichText::new(dir).strong());
+                ui.label(RichText::new(format!("{}\nhacia {}", p.src, p.dst)).weak().size(12.0));
+                ui.add_space(2.0);
+                let mut parts = vec![];
+                if p.new_files > 0 {
+                    parts.push(format!("{} archivos nuevos", p.new_files));
+                }
+                if p.replaced > 0 {
+                    parts.push(format!("{} reemplazados", p.replaced));
+                }
+                if p.dirs > 0 {
+                    parts.push(format!("{} carpetas nuevas", p.dirs));
+                }
+                ui.label(format!("{} · {}", parts.join(", "), human(p.bytes)));
+                if p.skipped > 0 {
+                    ui.label(RichText::new(format!("{} archivos idénticos se omiten", p.skipped)).weak().size(12.0));
+                }
+                if p.replaced > 0 {
+                    ui.label(
+                        RichText::new("Atención: los archivos reemplazados se sobrescriben y no se pueden recuperar.")
+                            .color(ORANGE)
+                            .size(12.5),
+                    );
+                }
+                if p.remote && !deep {
+                    ui.label(
+                        RichText::new("Con servidores remotos «idéntico» se decidió por tamaño. Activa «Verificar contenido remoto» y refresca si dudas.")
+                            .weak()
+                            .size(11.5),
+                    );
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Copiar").clicked() {
+                        go = true;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close {
+            self.copy_prompt = None;
+        } else if go {
+            if let Some(p) = self.copy_prompt.take() {
+                self.start_copy(p, ctx);
+            }
+        }
+    }
+
+    // ───────────── Sesiones ─────────────
+
+    fn is_filled(cfg: &SourceCfg) -> bool {
+        match cfg.kind {
+            SrcKind::Local => !cfg.path.trim().is_empty(),
+            _ => !cfg.host.trim().is_empty(),
+        }
+    }
+
+    /// Convierte un lado del formulario en el perfil de la sesión y guarda su contraseña
+    /// en el llavero (solo si el usuario marcó «Recordar contraseña»).
+    fn persist_side(cfg: &SourceCfg, session: &str, tag: &str, label: &str, warnings: &mut Vec<String>) -> Profile {
+        let key = format!("sesion:{session}:{tag}");
+        let mut p = cfg.to_profile(&key);
+        if cfg.kind == SrcKind::Local {
+            p.remember_pw = false;
+            return p;
+        }
+        if cfg.remember_pw {
+            match cfg.secret() {
+                Some(sec) if !sec.is_empty() => {
+                    if let Err(e) = profiles::store_secret(&key, sec) {
+                        p.remember_pw = false;
+                        warnings.push(format!("{label}: la contraseña no se guardó en el llavero ({e})"));
+                    }
+                }
+                Some(_) => {
+                    if !matches!(profiles::load_secret(&key), Ok(Some(_))) {
+                        p.remember_pw = false;
+                        warnings.push(format!("{label}: escribe la contraseña para poder recordarla"));
+                    }
+                }
+                None => p.remember_pw = false,
+            }
+        } else {
+            let _ = profiles::delete_secret(&key);
+        }
+        p
+    }
+
+    fn save_session(&mut self) {
+        let name = self.session_name.trim().to_string();
+        if name.is_empty() {
+            self.msg = "Escribe un nombre para la sesión".into();
+            return;
+        }
+        if !Self::is_filled(&self.cfg_l) || !Self::is_filled(&self.cfg_r) {
+            self.msg = "Completa los dos lados antes de guardar la sesión".into();
+            return;
+        }
+        let mut warnings: Vec<String> = Vec::new();
+        let left = Self::persist_side(&self.cfg_l, &name, "izq", "Izquierda", &mut warnings);
+        let right = Self::persist_side(&self.cfg_r, &name, "der", "Derecha", &mut warnings);
+        let session = Session {
+            name: name.clone(),
+            left,
+            right,
+            left_branch: branch_of(&self.cfg_l, &self.spec_l),
+            right_branch: branch_of(&self.cfg_r, &self.spec_r),
+            only_diff: self.only_diff,
+            deep: self.deep,
+            meta_check: self.meta_check,
+            saved_at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+        };
+        if let Some(x) = self.sessions.iter_mut().find(|s| s.name == name) {
+            *x = session;
+        } else {
+            self.sessions.push(session);
+            self.sessions.sort_by_key(|s| s.name.to_lowercase());
+        }
+        self.msg = match profiles::save_sessions(&self.sessions) {
+            Ok(()) if warnings.is_empty() => format!("Sesión «{name}» guardada"),
+            Ok(()) => format!("Sesión «{name}» guardada. Aviso: {}", warnings.join("; ")),
+            Err(e) => format!("No se pudo guardar la sesión: {e}"),
+        };
+    }
+
+    fn delete_session(&mut self) {
+        let name = self.session_name.trim().to_string();
+        if !self.sessions.iter().any(|s| s.name == name) {
+            return;
+        }
+        for tag in ["izq", "der"] {
+            let _ = profiles::delete_secret(&format!("sesion:{name}:{tag}"));
+        }
+        self.sessions.retain(|s| s.name != name);
+        self.session_name.clear();
+        self.msg = match profiles::save_sessions(&self.sessions) {
+            Ok(()) => format!("Sesión «{name}» borrada"),
+            Err(e) => format!("No se pudo actualizar las sesiones: {e}"),
+        };
+    }
+
+    /// Restaura los dos orígenes y las opciones de una sesión, y compara de inmediato.
+    fn load_session(&mut self, idx: usize, ctx: &egui::Context) {
+        if self.busy() {
+            return;
+        }
+        let Some(s) = self.sessions.get(idx).cloned() else {
+            return;
+        };
+        let mut notes: Vec<String> = Vec::new();
+        if let Some(n) = self.cfg_l.apply_profile(&s.left) {
+            notes.push(format!("Izquierda: {n}"));
+        }
+        if let Some(n) = self.cfg_r.apply_profile(&s.right) {
+            notes.push(format!("Derecha: {n}"));
+        }
+        self.only_diff = s.only_diff;
+        self.deep = s.deep;
+        self.meta_check = s.meta_check;
+        self.session_name = s.name.clone();
+
+        let mut sl = match self.cfg_l.to_spec() {
+            Ok(x) => x,
+            Err(e) => {
+                self.msg = format!("Sesión «{}», izquierda: {e}", s.name);
+                return;
+            }
+        };
+        let mut sr = match self.cfg_r.to_spec() {
+            Ok(x) => x,
+            Err(e) => {
+                self.msg = format!("Sesión «{}», derecha: {e}", s.name);
+                return;
+            }
+        };
+        // Si el lado estaba viendo una rama en solo lectura, se vuelve a abrir esa rama.
+        let bl = match (&s.left_branch, &sl) {
+            (Some(b), Spec::Local(dir)) => Some(Spec::Git { dir: dir.clone(), branch: b.clone() }),
+            _ => None,
+        };
+        if let Some(x) = bl {
+            sl = x;
+        }
+        let br = match (&s.right_branch, &sr) {
+            (Some(b), Spec::Local(dir)) => Some(Spec::Git { dir: dir.clone(), branch: b.clone() }),
+            _ => None,
+        };
+        if let Some(x) = br {
+            sr = x;
+        }
+        self.run_scan(sl, sr, ctx);
+        if !notes.is_empty() {
+            self.carry_msg = format!("{}. ", notes.join(". "));
+        }
+    }
+
+    // ───────────── Ramas git ─────────────
+
+    fn on_branch_click(&mut self, left: bool, branch: String) {
+        let Some(g) = (if left { &self.git_l } else { &self.git_r }) else {
+            return;
+        };
+        let is_head = g.branches.iter().any(|b| b.is_head && b.name == branch);
+        if is_head && g.snapshot.is_none() {
+            return; // ya es la rama cargada
+        }
+        self.branch_prompt = Some(BranchPrompt { left, branch, is_head, dirty: g.dirty.len() });
+    }
+
+    fn apply_branch(&mut self, left: bool, branch: &str, action: BranchAction, ctx: &egui::Context) {
+        let (Some(l), Some(r)) = (self.spec_l.clone(), self.spec_r.clone()) else {
+            return;
+        };
+        let Some(dir) = (if left { &l } else { &r }).git_dir().map(|d| d.to_path_buf()) else {
+            return;
+        };
+        let new = match action {
+            BranchAction::Work => Spec::Local(dir),
+            BranchAction::Snapshot => Spec::Git { dir, branch: branch.to_string() },
+            BranchAction::Checkout => match gitinfo::checkout(&dir, branch) {
+                Ok(()) => Spec::Local(dir),
+                Err(e) => {
+                    self.msg = format!("No se pudo cambiar a «{branch}»: {e}");
+                    return;
+                }
+            },
+        };
+        let (sl, sr) = if left { (new, r) } else { (l, new) };
+        self.run_scan(sl, sr, ctx);
+    }
+
+    fn branch_window(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.branch_prompt.clone() else {
+            return;
+        };
+        let mut action = None;
+        let mut close = false;
+        egui::Window::new(format!("Rama «{}»", p.branch))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                if p.is_head {
+                    ui.label(format!(
+                        "Este lado está viendo otra rama en solo lectura. ¿Volver a la carpeta de trabajo (rama «{}»)?",
+                        p.branch
+                    ));
+                    ui.horizontal(|ui| {
+                        if ui.button("Volver a la carpeta de trabajo").clicked() {
+                            action = Some(BranchAction::Work);
+                        }
+                        if ui.button("Cancelar").clicked() {
+                            close = true;
+                        }
+                    });
+                    return;
+                }
+                ui.label("¿Cómo quieres cargar esta rama?");
+                ui.label(RichText::new("- Ver en solo lectura: compara el contenido de la rama sin tocar tus archivos.").size(12.5));
+                ui.label(RichText::new("- Checkout: cambia los archivos de la carpeta a esa rama (git checkout).").size(12.5));
+                if p.dirty > 0 {
+                    ui.label(
+                        RichText::new(format!(
+                            "Atención: hay {} cambios sin confirmar. El checkout no sobrescribe nada: fallará si hay conflictos.",
+                            p.dirty
+                        ))
+                        .color(ORANGE)
+                        .size(12.5),
+                    );
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Ver en solo lectura").clicked() {
+                        action = Some(BranchAction::Snapshot);
+                    }
+                    if ui.button("Hacer checkout").clicked() {
+                        action = Some(BranchAction::Checkout);
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close {
+            self.branch_prompt = None;
+        }
+        if let Some(a) = action {
+            self.branch_prompt = None;
+            self.apply_branch(p.left, &p.branch, a, ctx);
+        }
+    }
+
+    // ───────────── Barra superior ─────────────
+
+    fn top_bar(&mut self, ui: &mut Ui) {
+        let (mut start, mut refresh, mut cancel) = (false, false, false);
+        let mut pick_files = false;
+        ui.horizontal(|ui| {
+            ui.heading(RichText::new("Cotejo").strong());
+            ui.label(RichText::new("comparador de carpetas, archivos y servidores remotos").weak());
+        });
+        ui.add_space(2.0);
+
+        // Pestañas: la comparación de carpetas es la pestaña base.
+        self.tab_bar(ui);
+        ui.add_space(2.0);
+        if self.active != 0 {
+            return;
+        }
+
+        let (mut sess_load, mut sess_save, mut sess_del) = (None::<usize>, false, false);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Sesión").strong());
+            let shown = if self.session_name.is_empty() {
+                "Sesiones guardadas".to_string()
+            } else {
+                self.session_name.clone()
+            };
+            egui::ComboBox::new("sesiones", "")
+                .width(200.0)
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    if self.sessions.is_empty() {
+                        ui.label(RichText::new("(no hay sesiones guardadas)").weak());
+                    }
+                    for (i, s) in self.sessions.iter().enumerate() {
+                        let tip = format!(
+                            "{}\ncontra\n{}\nGuardada: {}",
+                            describe_profile(&s.left, &s.left_branch),
+                            describe_profile(&s.right, &s.right_branch),
+                            s.saved_at
+                        );
+                        if ui.selectable_label(false, &s.name).on_hover_text(tip).clicked() {
+                            sess_load = Some(i);
+                        }
+                    }
+                });
+            ui.add(
+                egui::TextEdit::singleline(&mut self.session_name)
+                    .desired_width(170.0)
+                    .hint_text("Nombre de la sesión"),
+            );
+            if ui
+                .button("Guardar sesión")
+                .on_hover_text(
+                    "Guarda las dos carpetas (locales o remotas), la rama abierta en cada lado y las opciones.\nAl cargarla se restauran y se compara de inmediato.",
+                )
+                .clicked()
+            {
+                sess_save = true;
+            }
+            let name = self.session_name.trim().to_string();
+            if self.sessions.iter().any(|s| s.name == name) && ui.button("Borrar sesión").clicked() {
+                sess_del = true;
+            }
+        });
+        if let Some(i) = sess_load {
+            let ctx = ui.ctx().clone();
+            self.load_session(i, &ctx);
+        }
+        if sess_save {
+            self.save_session();
+        }
+        if sess_del {
+            self.delete_session();
+        }
+
+        let (mut ev_l, mut ev_r) = (SideEvent::default(), SideEvent::default());
+        {
+            let sites = &self.sites;
+            ui.columns(2, |c| {
+                ev_l = source_panel(&mut c[0], "izq", "Izquierda", &mut self.cfg_l, sites);
+                ev_r = source_panel(&mut c[1], "der", "Derecha  ", &mut self.cfg_r, sites);
+            });
+        }
+        {
+            // Un sitio guardado se carga y lista; al elegir una carpeta se lista de inmediato.
+            let ctx = ui.ctx().clone();
+            if let Some(i) = ev_l.site {
+                self.apply_site(true, i, &ctx);
+            } else if ev_l.list {
+                self.list_side(true, &ctx);
+            }
+            if let Some(i) = ev_r.site {
+                self.apply_site(false, i, &ctx);
+            } else if ev_r.list {
+                self.list_side(false, &ctx);
+            }
+        }
+
+        ui.horizontal(|ui| {
+            let busy = self.busy();
+            let btn = egui::Button::new(RichText::new("Comparar").strong().color(Color32::WHITE))
+                .fill(accent(self.dark));
+            if ui.add_enabled(!busy, btn).clicked() {
+                start = true;
+            }
+            let can_refresh = !busy && self.spec_l.is_some() && self.spec_r.is_some();
+            if ui
+                .add_enabled(can_refresh, egui::Button::new("Refrescar"))
+                .on_hover_text("Repite la comparación con las carpetas ya cargadas (F5)")
+                .clicked()
+            {
+                refresh = true;
+            }
+            if busy {
+                let stop = egui::Button::new(RichText::new("Cancelar").color(Color32::WHITE))
+                    .fill(Color32::from_rgb(200, 70, 70));
+                if ui.add(stop).clicked() {
+                    cancel = true;
+                }
+                ui.spinner();
+            }
+            if ui.add_enabled(!busy, egui::Button::new("Intercambiar")).clicked() {
+                std::mem::swap(&mut self.cfg_l, &mut self.cfg_r);
+            }
+            if ui
+                .add_enabled(!busy, egui::Button::new("Comparar archivos…"))
+                .on_hover_text("Elige dos archivos cualesquiera y ábrelos en una pestaña")
+                .clicked()
+            {
+                pick_files = true;
+            }
+            ui.checkbox(&mut self.only_diff, "Solo diferencias");
+            ui.checkbox(&mut self.meta_check, "Detectar diferencias de metadatos").on_hover_text(
+                "Marca con otro color y otro icono los archivos que tienen el mismo contenido pero distinta\nfecha o permisos, y los que solo difieren en saltos de línea. Aplica a la siguiente comparación.",
+            );
+            ui.checkbox(&mut self.deep, "Verificar contenido remoto")
+                .on_hover_text(
+                    "Con servidores remotos se compara por tamaño. Activa esto para descargar \
+                     los archivos de igual tamaño y comparar su contenido (más lento).",
+                );
+        });
+
+        if pick_files {
+            let ctx = ui.ctx().clone();
+            self.pick_two_files(&ctx);
+        }
+        if cancel {
+            self.cancel_all();
+        }
+        if refresh {
+            self.refresh(ui.ctx());
+        }
+        if (start || self.autostart) && !self.busy() {
+            self.autostart = false;
+            self.start_from_form(ui.ctx());
+        }
+    }
+
+    // ───────────── Vista de carpetas ─────────────
+
+    fn folders_view(&mut self, ui: &mut Ui) {
+        if self.entries.is_empty() || self.tree_mode {
+            self.tree_panes(ui);
+            return;
+        }
+
+        let remote_l = self.spec_l.as_ref().filter(|s| s.is_remote()).map(|s| s.describe());
+        let remote_r = self.spec_r.as_ref().filter(|s| s.is_remote()).map(|s| s.describe());
+        if self.git_l.is_some() || self.git_r.is_some() || remote_l.is_some() || remote_r.is_some() {
+            let mut clicked: Option<(bool, String)> = None;
+            ui.columns(2, |c| {
+                if let Some(b) = git_card(&mut c[0], &self.git_l, remote_l.as_deref()) {
+                    clicked = Some((true, b));
+                }
+                if let Some(b) = git_card(&mut c[1], &self.git_r, remote_r.as_deref()) {
+                    clicked = Some((false, b));
+                }
+            });
+            if let Some((left, b)) = clicked {
+                if !self.busy() {
+                    self.on_branch_click(left, b);
+                }
+            }
+        }
+
+        // Resumen
+        let dark = ui.visuals().dark_mode;
+        let count = |s: Status| self.entries.iter().filter(|e| !e.is_dir && e.status == s).count();
+        ui.horizontal(|ui| {
+            chip(ui, &format!("{} iguales", count(Status::Same)), ui.visuals().widgets.inactive.bg_fill, ui.visuals().text_color());
+            chip(ui, &format!("{} diferentes", count(Status::Different)), status_color(Status::Different, dark), ui.visuals().text_color())
+                .on_hover_text("El contenido es distinto");
+            let (n_meta, n_eol) = (count(Status::MetaOnly), count(Status::EolOnly));
+            if n_meta > 0 {
+                chip(ui, &format!("{n_meta} solo metadatos"), status_color(Status::MetaOnly, dark), ui.visuals().text_color())
+                    .on_hover_text("Contenido idéntico; difieren la fecha de modificación o los permisos");
+            }
+            if n_eol > 0 {
+                chip(ui, &format!("{n_eol} solo saltos de línea"), status_color(Status::EolOnly, dark), ui.visuals().text_color())
+                    .on_hover_text("El texto es igual; difieren los saltos de línea (LF, CRLF…)");
+            }
+            chip(ui, &format!("{} solo a la izquierda", count(Status::LeftOnly)), status_color(Status::LeftOnly, dark), ui.visuals().text_color());
+            chip(ui, &format!("{} solo a la derecha", count(Status::RightOnly)), status_color(Status::RightOnly, dark), ui.visuals().text_color());
+            ui.label(RichText::new("Clic: seleccionar · Ctrl+clic: varios · Doble clic: diferencias · Clic derecho: copiar").weak().size(12.0));
+        });
+        ui.add_space(2.0);
+
+        let busy = self.busy();
+        let (mut want_copy, mut sel_diffs, mut clear_sel, mut want_undo) = (None::<bool>, false, false, false);
+        let (mut expand_all, mut collapse_all) = (false, false);
+        let undo_tip = self
+            .journal
+            .last()
+            .map(|r| {
+                format!(
+                    "Restaura «{}» ({}) a como estaba antes de guardar a las {}",
+                    r.file.rel.display(),
+                    if r.left { "izquierda" } else { "derecha" },
+                    r.when
+                )
+            })
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.label(format!("{} seleccionados", self.selected.len()));
+            let any = !self.selected.is_empty() && !busy;
+            if icon_button(ui, Icon::ArrowR, "Copiar selección", any)
+                .on_hover_text("Copia lo seleccionado (archivos o carpetas) de izquierda a derecha")
+                .clicked()
+            {
+                want_copy = Some(true);
+            }
+            if icon_button(ui, Icon::ArrowL, "Copiar selección", any)
+                .on_hover_text("Copia lo seleccionado (archivos o carpetas) de derecha a izquierda")
+                .clicked()
+            {
+                want_copy = Some(false);
+            }
+            if ui.button("Seleccionar diferencias").clicked() {
+                sel_diffs = true;
+            }
+            if ui.button("Limpiar").clicked() {
+                clear_sel = true;
+            }
+            ui.separator();
+            if ui.button("Expandir todo").clicked() {
+                expand_all = true;
+            }
+            if ui.button("Contraer todo").clicked() {
+                collapse_all = true;
+            }
+            ui.separator();
+            if ui
+                .add_enabled(
+                    !busy && !self.journal.is_empty(),
+                    egui::Button::new(format!("Deshacer guardado ({})", self.journal.len())),
+                )
+                .on_hover_text(undo_tip)
+                .clicked()
+            {
+                want_undo = true;
+            }
+        });
+        if sel_diffs {
+            self.selected = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| !e.is_dir && e.status != Status::Same)
+                .map(|(i, _)| i)
+                .collect();
+        }
+        if clear_sel {
+            self.selected.clear();
+        }
+        if expand_all {
+            self.collapsed.clear();
+        }
+        if collapse_all {
+            self.collapsed = self.entries.iter().filter(|e| e.is_dir).map(|e| e.rel.clone()).collect();
+        }
+        if let Some(from_left) = want_copy {
+            self.request_copy(from_left, false);
+        }
+        if want_undo && !self.journal.is_empty() {
+            let ctx = ui.ctx().clone();
+            let last = self.journal.len() - 1;
+            self.undo_save(last, &ctx);
+        }
+        ui.add_space(2.0);
+
+        // Filas visibles: se ocultan las de carpetas contraídas y, con el filtro, las iguales.
+        let visible: Vec<usize> = {
+            let mut v = Vec::new();
+            let mut hide_below: Option<usize> = None;
+            for (i, e) in self.entries.iter().enumerate() {
+                if let Some(d) = hide_below {
+                    if e.depth > d {
+                        continue;
+                    }
+                    hide_below = None;
+                }
+                if self.only_diff && !e.has_diff {
+                    continue;
+                }
+                v.push(i);
+                if e.is_dir && self.collapsed.contains(&e.rel) {
+                    hide_below = Some(e.depth);
+                }
+            }
+            v
+        };
+        let (mut open, mut click, mut rclick, mut menu_act) =
+            (None, None::<(usize, bool)>, None, None::<(usize, MenuAct)>);
+        let mut toggle: Option<PathBuf> = None;
+        let fg = ui.visuals().text_color();
+        let dim = ui.visuals().weak_text_color();
+        let acc = accent(dark);
+        let font = FontId::proportional(13.5);
+
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show_rows(ui, ROW_H, visible.len(), |ui, range| {
+                    for &i in &visible[range] {
+                        let e = &self.entries[i];
+                        let (rect, resp) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+                        let p = ui.painter().clone();
+                        p.rect_filled(rect, 0.0, status_color(e.status, dark));
+                        if resp.hovered() {
+                            p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(128, 128, 128, 22));
+                        }
+                        if self.selected.contains(&i) {
+                            p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(79, 134, 247, 38));
+                            p.rect_stroke(rect, 0.0, Stroke::new(1.0, acc));
+                        }
+
+                        let mid = 40.0;
+                        let half = (rect.width() - mid) / 2.0;
+                        let lr = Rect::from_min_size(rect.min, vec2(half, ROW_H));
+                        let rr = Rect::from_min_size(pos2(rect.min.x + half + mid, rect.min.y), vec2(half, ROW_H));
+                        let text_col = if e.status == Status::Same { dim } else { fg };
+                        let name = e.rel.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+
+                        if let Some(m) = &e.left {
+                            let dirty = self.git_l.as_ref().is_some_and(|g| g.dirty.contains(&e.rel));
+                            paint_side(&p, lr, &name, e.depth, e.is_dir, !self.collapsed.contains(&e.rel), m, dirty, text_col, dim, &font);
+                        }
+                        if let Some(m) = &e.right {
+                            let dirty = self.git_r.as_ref().is_some_and(|g| g.dirty.contains(&e.rel));
+                            paint_side(&p, rr, &name, e.depth, e.is_dir, !self.collapsed.contains(&e.rel), m, dirty, text_col, dim, &font);
+                        }
+                        let glyph = match e.status {
+                            Status::Same => Icon::Eq,
+                            Status::Different => Icon::Neq,
+                            Status::MetaOnly => Icon::Approx,
+                            Status::EolOnly => Icon::Return,
+                            Status::LeftOnly => Icon::TriL,
+                            Status::RightOnly => Icon::TriR,
+                        };
+                        paint_icon(&p, Rect::from_center_size(rect.center(), vec2(12.0, 12.0)), glyph, text_col);
+
+                        // ¿El clic fue sobre el triángulo de una carpeta?
+                        let on_tri = |side: Rect| -> bool {
+                            let c = pos2(side.left() + 16.0 + e.depth as f32 * 16.0 + 4.0, rect.center().y);
+                            resp.interact_pointer_pos()
+                                .is_some_and(|pp| Rect::from_center_size(c, vec2(18.0, ROW_H)).contains(pp))
+                        };
+                        if resp.clicked() {
+                            if e.is_dir && (on_tri(lr) || on_tri(rr)) {
+                                toggle = Some(e.rel.clone());
+                            } else {
+                                click = Some((i, ui.input(|inp| inp.modifiers.command)));
+                            }
+                        }
+                        if resp.secondary_clicked() {
+                            rclick = Some(i);
+                        }
+                        if resp.double_clicked() {
+                            if e.is_dir {
+                                toggle = Some(e.rel.clone());
+                            } else {
+                                open = Some(i);
+                            }
+                        }
+                        resp.context_menu(|ui| {
+                            if ui
+                                .add_enabled(e.left.is_some(), egui::Button::new("Copiar a la derecha"))
+                                .clicked()
+                            {
+                                menu_act = Some((i, MenuAct::ToRight));
+                                ui.close_menu();
+                            }
+                            if ui
+                                .add_enabled(e.right.is_some(), egui::Button::new("Copiar a la izquierda"))
+                                .clicked()
+                            {
+                                menu_act = Some((i, MenuAct::ToLeft));
+                                ui.close_menu();
+                            }
+                            if !e.is_dir && ui.button("Ver diferencias").clicked() {
+                                menu_act = Some((i, MenuAct::Diff));
+                                ui.close_menu();
+                            }
+                        });
+                    }
+                });
+        });
+        if let Some(rel) = toggle {
+            if !self.collapsed.remove(&rel) {
+                self.collapsed.insert(rel);
+            }
+        }
+        if let Some((i, multi)) = click {
+            if multi {
+                if !self.selected.remove(&i) {
+                    self.selected.insert(i);
+                }
+            } else {
+                self.selected.clear();
+                self.selected.insert(i);
+            }
+        }
+        if let Some(i) = rclick {
+            if !self.selected.contains(&i) {
+                self.selected.clear();
+                self.selected.insert(i);
+            }
+        }
+        if let Some((i, act)) = menu_act {
+            match act {
+                MenuAct::ToRight => self.request_copy(true, false),
+                MenuAct::ToLeft => self.request_copy(false, false),
+                MenuAct::Diff => open = Some(i),
+            }
+        }
+        if let Some(i) = open {
+            let ctx = ui.ctx().clone();
+            self.open_entry_tab(i, &ctx);
+        }
+    }
+
+}
+
+// ───────────────────────────── Widgets auxiliares ─────────────────────────────
+
+/// Panel de un lado. Devuelve `true` cuando hay que listar su contenido (se eligió una
+/// carpeta, o se pulsó «Listar» en un origen remoto).
+fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[Profile]) -> SideEvent {
+    let mut list = false;
+    let mut site: Option<usize> = None;
+
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).strong());
+        egui::ComboBox::new((id, "sitios"), "")
+            .width(90.0)
+            .selected_text("Sitios")
+            .show_ui(ui, |ui| {
+                if sites.is_empty() {
+                    ui.label(RichText::new("(no hay sitios guardados)").weak());
+                    ui.label(RichText::new("Menú «Administrar sitios»").weak().size(11.5));
+                }
+                for (i, s) in sites.iter().enumerate() {
+                    if ui
+                        .selectable_label(false, &s.name)
+                        .on_hover_text(describe_profile(s, &None))
+                        .clicked()
+                    {
+                        site = Some(i);
+                    }
+                }
+            });
+        let prev = c.kind;
+        egui::ComboBox::new(id, "")
+            .width(110.0)
+            .selected_text(c.kind.name())
+            .show_ui(ui, |ui| {
+                for k in [SrcKind::Local, SrcKind::Sftp, SrcKind::Ftp] {
+                    ui.selectable_value(&mut c.kind, k, k.name());
+                }
+            });
+        if c.kind != prev {
+            match c.kind {
+                SrcKind::Sftp => c.port = "22".into(),
+                SrcKind::Ftp => c.port = "21".into(),
+                SrcKind::Local => {}
+            }
+        }
+        if c.kind == SrcKind::Local {
+            let w = (ui.available_width() - 110.0).max(80.0);
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut c.path)
+                    .desired_width(w)
+                    .hint_text("Ruta de la carpeta (Enter para ver su contenido)"),
+            );
+            if resp.lost_focus() && !c.path.trim().is_empty() {
+                list = true;
+            }
+            if ui.button("Examinar…").clicked() {
+                if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                    c.path = p.display().to_string();
+                    list = true;
+                }
+            }
+        } else {
+            ui.label("Host");
+            ui.add(egui::TextEdit::singleline(&mut c.host).desired_width(160.0).hint_text("servidor.com"));
+            ui.label("Puerto");
+            ui.add(egui::TextEdit::singleline(&mut c.port).desired_width(48.0));
+        }
+    });
+    if c.kind == SrcKind::Local {
+        return SideEvent { list, site };
+    }
+    ui.horizontal(|ui| {
+        ui.label("Usuario");
+        ui.add(egui::TextEdit::singleline(&mut c.user).desired_width(120.0));
+        if c.kind == SrcKind::Sftp {
+            egui::ComboBox::new((id, "auth"), "")
+                .width(120.0)
+                .selected_text(auth_name(c.auth))
+                .show_ui(ui, |ui| {
+                    for a in [Auth::Password, Auth::Key, Auth::Agent] {
+                        ui.selectable_value(&mut c.auth, a, auth_name(a));
+                    }
+                });
+        }
+        if c.kind == SrcKind::Ftp || c.auth == Auth::Password {
+            ui.label("Contraseña");
+            ui.add(egui::TextEdit::singleline(&mut c.password).password(true).desired_width(130.0));
+        }
+    });
+    if c.kind == SrcKind::Sftp && c.auth == Auth::Key {
+        ui.horizontal(|ui| {
+            ui.label("Clave");
+            ui.add(egui::TextEdit::singleline(&mut c.key_path).desired_width(200.0));
+            if ui.button("Elegir…").clicked() {
+                if let Some(p) = rfd::FileDialog::new().pick_file() {
+                    c.key_path = p.display().to_string();
+                }
+            }
+            ui.label("Frase");
+            ui.add(egui::TextEdit::singleline(&mut c.passphrase).password(true).desired_width(110.0));
+        });
+    }
+    if c.kind == SrcKind::Ftp || c.auth != Auth::Agent {
+        ui.checkbox(&mut c.remember_pw, "Recordar contraseña (con la sesión) en el llavero del sistema")
+            .on_hover_text(
+                "Se guarda cifrada en el llavero del sistema (GNOME Keyring/KWallet, Llavero de macOS o\nAdministrador de credenciales de Windows) cuando guardas la sesión. Se rellena sola al cargarla.",
+            );
+    }
+    ui.horizontal(|ui| {
+        ui.label("Ruta remota");
+        let w = (ui.available_width() - 90.0).max(80.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut c.remote_path)
+                .desired_width(w)
+                .hint_text("/var/www  (vacío = carpeta de inicio)"),
+        );
+        if ui
+            .button("Listar")
+            .on_hover_text("Se conecta y muestra el contenido de la carpeta remota")
+            .clicked()
+        {
+            list = true;
+        }
+    });
+    if c.kind == SrcKind::Ftp {
+        ui.label(
+            RichText::new("FTP no cifra la conexión (la contraseña viaja en claro). Usa SFTP si el servidor lo permite.")
+                .size(11.0)
+                .color(ORANGE),
+        );
+    }
+    SideEvent { list, site }
+}
+
+/// Lo que el usuario pidió en el panel de un lado.
+#[derive(Default)]
+struct SideEvent {
+    /// Listar el contenido de la carpeta.
+    list: bool,
+    /// Cargar el sitio guardado con ese número.
+    site: Option<usize>,
+}
+
+/// Texto corto de un origen guardado (sin contraseña) para mostrarlo en pantalla.
+fn describe_profile(p: &Profile, branch: &Option<String>) -> String {
+    let base = match p.kind.as_str() {
+        "sftp" => format!("sftp://{}@{}:{}/{}", p.user, p.host, p.port, p.remote_path.trim_start_matches('/')),
+        "ftp" => format!("ftp://{}@{}:{}/{}", p.user, p.host, p.port, p.remote_path.trim_start_matches('/')),
+        _ => p.path.clone(),
+    };
+    match branch {
+        Some(b) => format!("{base}  [rama: {b}]"),
+        None => base,
+    }
+}
+
+/// Rama que este lado tiene abierta en solo lectura (si corresponde a la carpeta del formulario).
+fn branch_of(cfg: &SourceCfg, spec: &Option<Spec>) -> Option<String> {
+    match spec {
+        Some(Spec::Git { dir, branch }) if cfg.kind == SrcKind::Local && PathBuf::from(cfg.path.trim()) == *dir => {
+            Some(branch.clone())
+        }
+        _ => None,
+    }
+}
+
+fn chip(ui: &mut Ui, text: &str, fill: Color32, fg: Color32) -> egui::Response {
+    Frame::none()
+        .fill(fill)
+        .rounding(10.0)
+        .inner_margin(Margin::symmetric(9.0, 3.0))
+        .show(ui, |ui| ui.label(RichText::new(text).color(fg).size(12.5)))
+        .response
+}
+
+/// Chip en el que se puede hacer clic. Devuelve `true` si se pulsó.
+fn chip_button(ui: &mut Ui, text: &str, fill: Color32, fg: Color32, tip: &str) -> bool {
+    let r = chip(ui, text, fill, fg);
+    ui.interact(r.rect, r.id.with("click"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tip)
+        .clicked()
+}
+
+/// Tarjeta de información de git de un lado. Devuelve la rama pulsada, si hay.
+fn git_card(ui: &mut Ui, info: &Option<GitInfo>, remote: Option<&str>) -> Option<String> {
+    let dark = ui.visuals().dark_mode;
+    let mut clicked: Option<String> = None;
+    Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if let Some(desc) = remote {
+            chip(ui, "servidor remoto", ui.visuals().widgets.inactive.bg_fill, ui.visuals().text_color());
+            ui.label(RichText::new(desc).weak().size(11.5));
+            ui.label(RichText::new("La información de git no está disponible en conexiones remotas").weak().size(11.0));
+            return;
+        }
+        let Some(g) = info else {
+            ui.label(RichText::new("Sin repositorio git").weak());
+            return;
+        };
+        let current = g.snapshot.clone().unwrap_or_else(|| g.head.clone());
+
+        ui.horizontal_wrapped(|ui| {
+            let title = if let Some(s) = &g.snapshot {
+                format!("rama (solo lectura): {s}")
+            } else if g.detached {
+                format!("HEAD desacoplado ({})", g.head)
+            } else {
+                format!("rama: {}", g.head)
+            };
+            chip(ui, &title, accent(dark), Color32::WHITE);
+            if g.snapshot.is_some() {
+                ui.label(RichText::new(format!("tu carpeta de trabajo está en «{}»", g.head)).weak().size(12.0));
+            } else {
+                if let Some((a, b)) = g.branches.iter().find(|b| b.is_head).and_then(|b| b.ahead_behind) {
+                    if a + b > 0 {
+                        ui.label(format!("{a} por delante, {b} por detrás"));
+                    }
+                }
+                let n = g.dirty.len();
+                if n > 0 {
+                    ui.label(RichText::new(format!("{n} cambios sin confirmar")).color(ORANGE));
+                } else {
+                    ui.label(RichText::new("Sin cambios pendientes").weak());
+                }
+            }
+        });
+        if g.snapshot.is_none() && !g.head_summary.is_empty() {
+            ui.label(RichText::new(&g.head_summary).weak().size(12.0));
+        }
+        if g.branches.len() > 1 || g.snapshot.is_some() {
+            egui::CollapsingHeader::new(format!("{} ramas locales — clic para cargar una", g.branches.len()))
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for b in &g.branches {
+                            let (fill, fg) = if b.name == current {
+                                (accent(dark), Color32::WHITE)
+                            } else {
+                                (ui.visuals().widgets.inactive.bg_fill, ui.visuals().text_color())
+                            };
+                            let hint = if b.is_head && g.snapshot.is_some() {
+                                "Clic para volver a la carpeta de trabajo"
+                            } else if b.name == current {
+                                "Rama cargada"
+                            } else {
+                                "Clic para cargar esta rama"
+                            };
+                            let label = if b.is_head && g.snapshot.is_some() {
+                                format!("{} (trabajo)", b.name)
+                            } else {
+                                b.name.clone()
+                            };
+                            if chip_button(ui, &label, fill, fg, &format!("{}\n{hint}", b.summary)) {
+                                clicked = Some(b.name.clone());
+                            }
+                        }
+                    });
+                });
+        }
+        ui.label(RichText::new(g.root.display().to_string()).weak().size(11.0));
+    });
+    clicked
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_side(
+    p: &Painter,
+    rect: Rect,
+    name: &str,
+    depth: usize,
+    is_dir: bool,
+    open: bool,
+    meta: &Meta,
+    dirty: bool,
+    fg: Color32,
+    dim: Color32,
+    font: &FontId,
+) {
+    let cy = rect.center().y;
+    if dirty {
+        p.circle_filled(pos2(rect.left() + 7.0, cy), 3.0, ORANGE);
+    }
+    let clip = Rect::from_min_max(rect.min, pos2(rect.right() - 200.0, rect.bottom()));
+    let x0 = rect.left() + 16.0 + depth as f32 * 16.0;
+    let mut tx = x0;
+    if is_dir {
+        let icon_rect = Rect::from_center_size(pos2(x0 + 4.0, cy), vec2(9.0, 9.0));
+        paint_icon(&p.with_clip_rect(clip), icon_rect, if open { Icon::TriD } else { Icon::TriR }, fg);
+        tx += 14.0;
+    }
+    p.with_clip_rect(clip).text(
+        pos2(tx, cy),
+        Align2::LEFT_CENTER,
+        name.to_string(),
+        font.clone(),
+        fg,
+    );
+    if !is_dir {
+        p.text(pos2(rect.right() - 120.0, cy), Align2::RIGHT_CENTER, human(meta.size), font.clone(), dim);
+    }
+    p.text(pos2(rect.right() - 8.0, cy), Align2::RIGHT_CENTER, fmt_time(meta.modified), font.clone(), dim);
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll(ctx);
+        self.poll_trees();
+        self.poll_tabs();
+        if ctx.input(|i| i.key_pressed(egui::Key::F5)) {
+            self.refresh(ctx);
+        }
+        egui::TopBottomPanel::top("menu").show(ctx, |ui| self.menu_bar(ui));
+        egui::TopBottomPanel::top("top").show(ctx, |ui| self.top_bar(ui));
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+            let text = if self.copying {
+                let verb = match self.op_kind {
+                    OpKind::Save { .. } => "Guardando",
+                    OpKind::Undo => "Restaurando",
+                    OpKind::Copy => "Copiando",
+                };
+                format!("{verb} {}/{}…", self.progress.load(Ordering::Relaxed), self.total)
+            } else {
+                self.msg.clone()
+            };
+            ui.label(RichText::new(text).weak().size(12.0));
+        });
+        egui::CentralPanel::default().show(ctx, |ui| {
+            if self.active == 0 {
+                self.folders_view(ui);
+            } else if self.active <= self.tabs.len() {
+                let idx = self.active;
+                self.file_view(ui, idx);
+            } else {
+                self.active = 0;
+            }
+        });
+        self.branch_window(ctx);
+        self.copy_window(ctx);
+        self.tab_windows(ctx);
+        self.site_windows(ctx);
+    }
+}

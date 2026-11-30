@@ -1,0 +1,642 @@
+//! Abstracción de "origen": carpeta local, SFTP, FTP o una rama de git (solo lectura).
+
+use crate::analysis::FileStat;
+use crate::scan::Meta;
+use git2::{BranchType, ObjectType, Oid, Repository, TreeWalkMode, TreeWalkResult};
+use ssh2::{CheckResult, KnownHostFileKind, Session, Sftp};
+use std::collections::BTreeMap;
+use std::convert::TryFrom;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use suppaftp::list::File as FtpEntry;
+use suppaftp::types::FileType;
+use suppaftp::FtpStream;
+use walkdir::WalkDir;
+
+pub type Listing = BTreeMap<PathBuf, (bool, Meta)>;
+
+pub const CANCELLED: &str = "Cancelado";
+const READ_ONLY: &str = "Una rama de git abierta en solo lectura no se puede modificar";
+
+fn cancelled(c: &AtomicBool) -> bool {
+    c.load(Ordering::Relaxed)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Auth {
+    Password,
+    Key,
+    Agent,
+}
+
+#[derive(Clone)]
+pub struct ConnInfo {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub password: String,
+    pub auth: Auth,
+    pub key_path: String,
+    pub passphrase: String,
+    pub remote_path: String,
+}
+
+#[derive(Clone)]
+pub enum Spec {
+    Local(PathBuf),
+    /// Contenido de una rama local de git, de solo lectura (no toca los archivos).
+    Git { dir: PathBuf, branch: String },
+    Sftp(ConnInfo),
+    Ftp(ConnInfo),
+}
+
+impl Spec {
+    /// Carpeta con repositorio git asociada (carpeta local o snapshot de rama).
+    pub fn git_dir(&self) -> Option<&Path> {
+        match self {
+            Spec::Local(p) => Some(p),
+            Spec::Git { dir, .. } => Some(dir),
+            _ => None,
+        }
+    }
+
+    pub fn is_remote(&self) -> bool {
+        matches!(self, Spec::Sftp(_) | Spec::Ftp(_))
+    }
+
+    /// Las ramas de git se ven en solo lectura.
+    pub fn writable(&self) -> bool {
+        !matches!(self, Spec::Git { .. })
+    }
+
+    /// Texto descriptivo (nunca incluye la contraseña).
+    pub fn describe(&self) -> String {
+        match self {
+            Spec::Local(p) => p.display().to_string(),
+            Spec::Git { dir, branch } => format!("{} @ {branch}", dir.display()),
+            Spec::Sftp(c) => format!("sftp://{}@{}:{}/{}", c.user, c.host, c.port, c.remote_path.trim_start_matches('/')),
+            Spec::Ftp(c) => format!("ftp://{}@{}:{}/{}", c.user, c.host, c.port, c.remote_path.trim_start_matches('/')),
+        }
+    }
+}
+
+pub trait Fs {
+    /// Lista recursivamente la carpeta raíz (ignora `.git`). Debe revisar `cancel`.
+    fn list(&mut self, cancel: &AtomicBool) -> Result<Listing, String>;
+    /// Lee un archivo completo (error si supera `max` bytes).
+    fn read(&mut self, rel: &Path, max: u64) -> Result<Vec<u8>, String>;
+    /// Crea la carpeta y todas las que falten por encima (no falla si ya existe).
+    fn mkdir_all(&mut self, rel: &Path) -> Result<(), String>;
+    /// Escribe (crea o reemplaza) un archivo. Las carpetas padre deben existir.
+    fn write(&mut self, rel: &Path, data: &[u8], mtime: Option<SystemTime>) -> Result<(), String>;
+    /// Borra un archivo (solo se usa para deshacer la creación de un archivo nuevo).
+    fn remove_file(&mut self, rel: &Path) -> Result<(), String>;
+    /// Metadatos de un archivo (mejor esfuerzo: lo que el origen sepa dar).
+    fn stat(&mut self, _rel: &Path) -> FileStat {
+        FileStat::default()
+    }
+    /// Ruta local real si el origen es una carpeta local.
+    fn local_path(&self, _rel: &Path) -> Option<PathBuf> {
+        None
+    }
+    /// `true` si leer archivos implica red (lento).
+    fn is_remote(&self) -> bool {
+        true
+    }
+    /// ¿La fecha de modificación de los archivos es la real? (en una rama de git no lo es).
+    fn has_real_mtime(&self) -> bool {
+        true
+    }
+    /// Diferencia de fechas (en segundos) que se considera igual: algunos servidores
+    /// solo dan la fecha con precisión de minutos.
+    fn mtime_tolerance(&self) -> u64 {
+        2
+    }
+}
+
+pub fn connect(spec: &Spec) -> Result<Box<dyn Fs>, String> {
+    Ok(match spec {
+        Spec::Local(p) => Box::new(LocalFs { root: p.clone() }),
+        Spec::Git { dir, branch } => Box::new(connect_git(dir, branch)?),
+        Spec::Sftp(c) => Box::new(connect_sftp(c)?),
+        Spec::Ftp(c) => Box::new(connect_ftp(c)?),
+    })
+}
+
+// ───────────────────────────── Utilidades ─────────────────────────────
+
+/// Permisos de un archivo local (solo en sistemas Unix).
+#[cfg(unix)]
+fn mode_of(md: &fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt;
+    Some(md.permissions().mode() & 0o7777)
+}
+
+#[cfg(not(unix))]
+fn mode_of(_md: &fs::Metadata) -> Option<u32> {
+    None
+}
+
+fn too_big(max: u64) -> String {
+    format!("Archivo demasiado grande (>{} MB) para la vista de texto", max / (1024 * 1024))
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+}
+
+fn expand(p: &str) -> PathBuf {
+    if let Some(rest) = p.strip_prefix("~/") {
+        if let Some(h) = home() {
+            return h.join(rest);
+        }
+    }
+    PathBuf::from(p)
+}
+
+/// Une una raíz remota con una ruta relativa usando siempre '/'.
+fn rjoin(root: &str, rel: &Path) -> String {
+    let root = if root.is_empty() { "." } else { root };
+    let mut s = root.trim_end_matches('/').to_string();
+    let mut any = false;
+    for c in rel.components() {
+        s.push('/');
+        s.push_str(&c.as_os_str().to_string_lossy());
+        any = true;
+    }
+    if any {
+        s
+    } else {
+        root.to_string()
+    }
+}
+
+fn resolve(host: &str, port: u16) -> Result<SocketAddr, String> {
+    (host, port)
+        .to_socket_addrs()
+        .map_err(|e| format!("No se pudo resolver «{host}»: {e}"))?
+        .next()
+        .ok_or_else(|| format!("No se pudo resolver «{host}»"))
+}
+
+// ───────────────────────────── Local ─────────────────────────────
+
+struct LocalFs {
+    root: PathBuf,
+}
+
+impl Fs for LocalFs {
+    fn list(&mut self, cancel: &AtomicBool) -> Result<Listing, String> {
+        fs::read_dir(&self.root).map_err(|e| format!("{}: {e}", self.root.display()))?;
+        let mut map = Listing::new();
+        let it = WalkDir::new(&self.root)
+            .min_depth(1)
+            .into_iter()
+            .filter_entry(|e| e.file_name().to_string_lossy() != ".git");
+        for e in it.flatten() {
+            if cancelled(cancel) {
+                return Err(CANCELLED.into());
+            }
+            let Ok(rel) = e.path().strip_prefix(&self.root) else { continue };
+            let Ok(md) = e.metadata() else { continue };
+            map.insert(
+                rel.to_path_buf(),
+                (md.is_dir(), Meta { size: md.len(), modified: md.modified().ok(), mode: mode_of(&md) }),
+            );
+        }
+        Ok(map)
+    }
+
+    fn read(&mut self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
+        let p = self.root.join(rel);
+        let md = fs::metadata(&p).map_err(|e| e.to_string())?;
+        if md.len() > max {
+            return Err(too_big(max));
+        }
+        fs::read(&p).map_err(|e| e.to_string())
+    }
+
+    fn local_path(&self, rel: &Path) -> Option<PathBuf> {
+        Some(self.root.join(rel))
+    }
+
+    fn mkdir_all(&mut self, rel: &Path) -> Result<(), String> {
+        fs::create_dir_all(self.root.join(rel)).map_err(|e| e.to_string())
+    }
+
+    fn write(&mut self, rel: &Path, data: &[u8], mtime: Option<SystemTime>) -> Result<(), String> {
+        let p = self.root.join(rel);
+        fs::write(&p, data).map_err(|e| format!("{}: {e}", p.display()))?;
+        if let Some(t) = mtime {
+            if let Ok(f) = fs::OpenOptions::new().write(true).open(&p) {
+                let _ = f.set_modified(t);
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_file(&mut self, rel: &Path) -> Result<(), String> {
+        let p = self.root.join(rel);
+        fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))
+    }
+
+    fn stat(&mut self, rel: &Path) -> FileStat {
+        let Ok(md) = fs::metadata(self.root.join(rel)) else {
+            return FileStat::default();
+        };
+        #[cfg(unix)]
+        let mode = {
+            use std::os::unix::fs::PermissionsExt;
+            Some(md.permissions().mode() & 0o7777)
+        };
+        #[cfg(not(unix))]
+        let mode = None;
+        FileStat { size: md.len(), modified: md.modified().ok(), mode }
+    }
+
+    fn is_remote(&self) -> bool {
+        false
+    }
+}
+
+// ───────────────────────────── Rama de git (solo lectura) ─────────────────────────────
+
+struct GitFs {
+    repo: Repository,
+    tree: Oid,
+    time: Option<SystemTime>,
+}
+
+fn connect_git(dir: &Path, branch: &str) -> Result<GitFs, String> {
+    let repo = Repository::discover(dir).map_err(|e| format!("git: {e}"))?;
+    let wd = repo
+        .workdir()
+        .ok_or("El repositorio no tiene carpeta de trabajo")?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let base = dir.canonicalize().map_err(|e| e.to_string())?;
+    let sub = base.strip_prefix(&wd).map(|p| p.to_path_buf()).unwrap_or_default();
+
+    let (tree, time) = {
+        let b = repo
+            .find_branch(branch, BranchType::Local)
+            .map_err(|e| format!("Rama «{branch}»: {e}"))?;
+        let commit = b.get().peel_to_commit().map_err(|e| e.to_string())?;
+        let time = UNIX_EPOCH + Duration::from_secs(commit.time().seconds().max(0) as u64);
+        let root = commit.tree().map_err(|e| e.to_string())?;
+        let id = if sub.as_os_str().is_empty() {
+            root.id()
+        } else {
+            root.get_path(&sub)
+                .map_err(|_| format!("La carpeta no existe en la rama «{branch}»"))?
+                .id()
+        };
+        (id, time)
+    };
+    Ok(GitFs { repo, tree, time: Some(time) })
+}
+
+impl Fs for GitFs {
+    fn list(&mut self, cancel: &AtomicBool) -> Result<Listing, String> {
+        let tree = self.repo.find_tree(self.tree).map_err(|e| e.to_string())?;
+        let mut out = Listing::new();
+        let (repo, time) = (&self.repo, self.time);
+        let _ = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
+            if cancelled(cancel) {
+                return TreeWalkResult::Abort;
+            }
+            let Some(name) = entry.name() else { return TreeWalkResult::Ok };
+            let rel = PathBuf::from(root).join(name);
+            match entry.kind() {
+                Some(ObjectType::Tree) => {
+                    let mode = Some((entry.filemode() as u32) & 0o777);
+                    out.insert(rel, (true, Meta { size: 0, modified: time, mode }));
+                }
+                Some(ObjectType::Blob) => {
+                    let size = repo.find_blob(entry.id()).map(|b| b.size() as u64).unwrap_or(0);
+                    let mode = Some((entry.filemode() as u32) & 0o777);
+                    out.insert(rel, (false, Meta { size, modified: time, mode }));
+                }
+                _ => {}
+            }
+            TreeWalkResult::Ok
+        });
+        if cancelled(cancel) {
+            return Err(CANCELLED.into());
+        }
+        Ok(out)
+    }
+
+    fn read(&mut self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
+        let tree = self.repo.find_tree(self.tree).map_err(|e| e.to_string())?;
+        let entry = tree.get_path(rel).map_err(|e| e.to_string())?;
+        let blob = self.repo.find_blob(entry.id()).map_err(|e| e.to_string())?;
+        if blob.size() as u64 > max {
+            return Err(too_big(max));
+        }
+        Ok(blob.content().to_vec())
+    }
+
+    fn mkdir_all(&mut self, _rel: &Path) -> Result<(), String> {
+        Err(READ_ONLY.into())
+    }
+
+    fn write(&mut self, _rel: &Path, _data: &[u8], _mtime: Option<SystemTime>) -> Result<(), String> {
+        Err(READ_ONLY.into())
+    }
+
+    fn remove_file(&mut self, _rel: &Path) -> Result<(), String> {
+        Err(READ_ONLY.into())
+    }
+
+    fn stat(&mut self, rel: &Path) -> FileStat {
+        let mode = self
+            .repo
+            .find_tree(self.tree)
+            .ok()
+            .and_then(|t| t.get_path(rel).ok().map(|e| (e.filemode() as u32) & 0o777));
+        FileStat { size: 0, modified: self.time, mode }
+    }
+
+    fn is_remote(&self) -> bool {
+        false
+    }
+
+    fn has_real_mtime(&self) -> bool {
+        false
+    }
+}
+
+// ───────────────────────────── SFTP ─────────────────────────────
+
+struct SftpFs {
+    _sess: Session,
+    sftp: Sftp,
+    root: String,
+}
+
+fn verify_host(sess: &Session, host: &str, port: u16) -> Result<(), String> {
+    let (key, ktype) = sess.host_key().ok_or("El servidor no envió su clave de host")?;
+    let mut kh = sess.known_hosts().map_err(|e| format!("known_hosts: {e}"))?;
+    let path = home().map(|h| h.join(".ssh").join("known_hosts"));
+    let read_ok = match &path {
+        Some(p) if p.exists() => kh.read_file(p, KnownHostFileKind::OpenSSH).is_ok(),
+        Some(_) => true,
+        None => false,
+    };
+    match kh.check_port(host, port, key) {
+        CheckResult::Match => Ok(()),
+        CheckResult::Mismatch => Err(format!(
+            "¡La clave del host «{host}» NO coincide con ~/.ssh/known_hosts! Posible ataque. Conexión cancelada."
+        )),
+        CheckResult::NotFound => {
+            // Primera conexión: se confía y se recuerda (como StrictHostKeyChecking=accept-new).
+            let entry = if port == 22 { host.to_string() } else { format!("[{host}]:{port}") };
+            kh.add(&entry, key, "cotejo", ktype.into())
+                .map_err(|e| format!("known_hosts: {e}"))?;
+            if let (Some(p), true) = (&path, read_ok) {
+                if let Some(dir) = p.parent() {
+                    let _ = fs::create_dir_all(dir);
+                }
+                let _ = kh.write_file(p, KnownHostFileKind::OpenSSH);
+            }
+            Ok(())
+        }
+        CheckResult::Failure => Err("No se pudo verificar la clave del host".into()),
+    }
+}
+
+fn connect_sftp(c: &ConnInfo) -> Result<SftpFs, String> {
+    let addr = resolve(&c.host, c.port)?;
+    let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(15))
+        .map_err(|e| format!("No se pudo conectar a {}:{}: {e}", c.host, c.port))?;
+    let mut sess = Session::new().map_err(|e| format!("SSH: {e}"))?;
+    sess.set_tcp_stream(tcp);
+    sess.set_timeout(60_000);
+    sess.handshake().map_err(|e| format!("Handshake SSH: {e}"))?;
+    verify_host(&sess, &c.host, c.port)?;
+
+    match c.auth {
+        Auth::Password => sess.userauth_password(&c.user, &c.password),
+        Auth::Key => {
+            let pass = if c.passphrase.is_empty() { None } else { Some(c.passphrase.as_str()) };
+            sess.userauth_pubkey_file(&c.user, None, &expand(&c.key_path), pass)
+        }
+        Auth::Agent => sess.userauth_agent(&c.user),
+    }
+    .map_err(|e| format!("Autenticación fallida: {e}"))?;
+    if !sess.authenticated() {
+        return Err("Autenticación fallida".into());
+    }
+    let sftp = sess.sftp().map_err(|e| format!("SFTP: {e}"))?;
+    Ok(SftpFs { _sess: sess, sftp, root: c.remote_path.trim().to_string() })
+}
+
+fn list_sftp(
+    sftp: &Sftp,
+    root: &str,
+    dir: &Path,
+    out: &mut Listing,
+    top: bool,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if cancelled(cancel) {
+        return Err(CANCELLED.into());
+    }
+    let abs = rjoin(root, dir);
+    let items = match sftp.readdir(Path::new(&abs)) {
+        Ok(i) => i,
+        Err(e) if top => return Err(format!("{abs}: {e}")),
+        Err(_) => return Ok(()), // subcarpeta sin permisos: se omite
+    };
+    for (p, st) in items {
+        let Some(name) = p.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
+        if name == "." || name == ".." || name == ".git" {
+            continue;
+        }
+        let rel = dir.join(&name);
+        let is_dir = st.is_dir();
+        out.insert(
+            rel.clone(),
+            (
+                is_dir,
+                Meta {
+                    size: st.size.unwrap_or(0),
+                    modified: st.mtime.map(|t| UNIX_EPOCH + Duration::from_secs(t)),
+                    mode: st.perm.map(|m| m & 0o7777),
+                },
+            ),
+        );
+        if is_dir {
+            list_sftp(sftp, root, &rel, out, false, cancel)?;
+        }
+    }
+    Ok(())
+}
+
+impl Fs for SftpFs {
+    fn list(&mut self, cancel: &AtomicBool) -> Result<Listing, String> {
+        let mut out = Listing::new();
+        list_sftp(&self.sftp, &self.root, Path::new(""), &mut out, true, cancel)?;
+        Ok(out)
+    }
+
+    fn read(&mut self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
+        let abs = rjoin(&self.root, rel);
+        let mut f = self.sftp.open(Path::new(&abs)).map_err(|e| format!("{abs}: {e}"))?;
+        let mut buf = Vec::new();
+        Read::take(&mut f, max + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        if buf.len() as u64 > max {
+            return Err(too_big(max));
+        }
+        Ok(buf)
+    }
+
+    fn mkdir_all(&mut self, rel: &Path) -> Result<(), String> {
+        let mut cur = PathBuf::new();
+        for c in rel.components() {
+            cur.push(c);
+            let abs = rjoin(&self.root, &cur);
+            if self.sftp.stat(Path::new(&abs)).is_ok() {
+                continue;
+            }
+            self.sftp
+                .mkdir(Path::new(&abs), 0o755)
+                .map_err(|e| format!("No se pudo crear {abs}: {e}"))?;
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, rel: &Path, data: &[u8], _mtime: Option<SystemTime>) -> Result<(), String> {
+        let abs = rjoin(&self.root, rel);
+        let mut f = self.sftp.create(Path::new(&abs)).map_err(|e| format!("{abs}: {e}"))?;
+        f.write_all(data).map_err(|e| format!("{abs}: {e}"))
+    }
+
+    fn remove_file(&mut self, rel: &Path) -> Result<(), String> {
+        let abs = rjoin(&self.root, rel);
+        self.sftp.unlink(Path::new(&abs)).map_err(|e| format!("{abs}: {e}"))
+    }
+
+    fn stat(&mut self, rel: &Path) -> FileStat {
+        let abs = rjoin(&self.root, rel);
+        match self.sftp.stat(Path::new(&abs)) {
+            Ok(st) => FileStat {
+                size: st.size.unwrap_or(0),
+                modified: st.mtime.map(|t| UNIX_EPOCH + Duration::from_secs(t)),
+                mode: st.perm.map(|m| m & 0o7777),
+            },
+            Err(_) => FileStat::default(),
+        }
+    }
+}
+
+// ───────────────────────────── FTP ─────────────────────────────
+
+struct FtpFs {
+    ftp: FtpStream,
+    root: String,
+}
+
+fn connect_ftp(c: &ConnInfo) -> Result<FtpFs, String> {
+    let addr = resolve(&c.host, c.port)?;
+    let mut ftp = FtpStream::connect_timeout(addr, Duration::from_secs(15))
+        .map_err(|e| format!("No se pudo conectar a {}:{}: {e}", c.host, c.port))?;
+    let (user, pass) = if c.user.is_empty() {
+        ("anonymous", "anonymous@")
+    } else {
+        (c.user.as_str(), c.password.as_str())
+    };
+    ftp.login(user, pass).map_err(|e| format!("Autenticación FTP fallida: {e}"))?;
+    ftp.transfer_type(FileType::Binary)
+        .map_err(|e| format!("FTP (modo binario): {e}"))?;
+    Ok(FtpFs { ftp, root: c.remote_path.trim().to_string() })
+}
+
+fn list_ftp(
+    ftp: &mut FtpStream,
+    root: &str,
+    dir: &Path,
+    out: &mut Listing,
+    top: bool,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if cancelled(cancel) {
+        return Err(CANCELLED.into());
+    }
+    let abs = rjoin(root, dir);
+    let lines = match ftp.list(Some(abs.as_str())) {
+        Ok(l) => l,
+        Err(e) if top => return Err(format!("{abs}: {e}")),
+        Err(_) => return Ok(()),
+    };
+    for line in lines {
+        let Ok(f) = FtpEntry::try_from(line.as_str()) else { continue };
+        let name = f.name().to_string();
+        if name == "." || name == ".." || name == ".git" {
+            continue;
+        }
+        let rel = dir.join(&name);
+        let is_dir = f.is_directory();
+        out.insert(
+            rel.clone(),
+            (is_dir, Meta { size: f.size() as u64, modified: Some(f.modified()), mode: None }),
+        );
+        if is_dir {
+            list_ftp(ftp, root, &rel, out, false, cancel)?;
+        }
+    }
+    Ok(())
+}
+
+impl Fs for FtpFs {
+    fn mtime_tolerance(&self) -> u64 {
+        120
+    }
+
+    fn list(&mut self, cancel: &AtomicBool) -> Result<Listing, String> {
+        let mut out = Listing::new();
+        list_ftp(&mut self.ftp, &self.root, Path::new(""), &mut out, true, cancel)?;
+        Ok(out)
+    }
+
+    fn read(&mut self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
+        let abs = rjoin(&self.root, rel);
+        let cur = self.ftp.retr_as_buffer(&abs).map_err(|e| format!("{abs}: {e}"))?;
+        let v = cur.into_inner();
+        if v.len() as u64 > max {
+            return Err(too_big(max));
+        }
+        Ok(v)
+    }
+
+    fn mkdir_all(&mut self, rel: &Path) -> Result<(), String> {
+        let mut cur = PathBuf::new();
+        for c in rel.components() {
+            cur.push(c);
+            let abs = rjoin(&self.root, &cur);
+            // Si ya existe, el servidor responde con error: se ignora.
+            // Un fallo real aparecerá al escribir el archivo.
+            let _ = self.ftp.mkdir(abs.as_str());
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, rel: &Path, data: &[u8], _mtime: Option<SystemTime>) -> Result<(), String> {
+        let abs = rjoin(&self.root, rel);
+        let mut cur = std::io::Cursor::new(data);
+        self.ftp
+            .put_file(abs.as_str(), &mut cur)
+            .map(|_| ())
+            .map_err(|e| format!("{abs}: {e}"))
+    }
+
+    fn remove_file(&mut self, rel: &Path) -> Result<(), String> {
+        let abs = rjoin(&self.root, rel);
+        self.ftp.rm(abs.as_str()).map_err(|e| format!("{abs}: {e}"))
+    }
+}

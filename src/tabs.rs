@@ -1,0 +1,1291 @@
+//! Pestañas de comparación de archivos.
+//!
+//! La comparación de carpetas es siempre la pestaña base; cada archivo que se abre
+//! para compararlo va en su propia pestaña. Cada lado de una pestaña puede apuntar a
+//! cualquier archivo (local o remoto), no solo al que salió de la comparación de carpetas.
+
+use crate::analysis::FileInfo;
+use crate::diffview::{paint_diff, DiffAction, DiffView};
+use crate::highlight;
+use crate::icons::{icon_button, icon_only, Icon};
+use crate::remote::{self, Spec};
+use crate::scan;
+use crate::{fmt_time, human, App, OpKind, OpOutcome, SaveRecord, COPY_MAX, ORANGE};
+use eframe::egui::{self, vec2, Align, Align2, Layout, RichText, Ui};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::Arc;
+
+// ───────────────────────────── Tipos ─────────────────────────────
+
+/// Un archivo dentro de un origen (carpeta local, servidor o rama de git).
+#[derive(Clone)]
+pub struct FileRef {
+    pub spec: Spec,
+    pub rel: PathBuf,
+    /// `false` si el archivo todavía no existe en ese lado (se crearía al guardar).
+    pub exists: bool,
+}
+
+impl FileRef {
+    pub fn name(&self) -> String {
+        self.rel
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| self.rel.display().to_string())
+    }
+
+    /// Identidad del archivo (para no abrir dos veces el mismo).
+    pub fn key(&self) -> String {
+        match &self.spec {
+            Spec::Local(p) => p.join(&self.rel).display().to_string(),
+            other => format!("{}/{}", other.describe().trim_end_matches('/'), self.rel.display()),
+        }
+    }
+}
+
+/// Archivo local elegido con el selector de archivos.
+pub fn local_ref(p: &Path) -> FileRef {
+    let dir = p
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(|d| d.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let name = p.file_name().map(PathBuf::from).unwrap_or_default();
+    FileRef { spec: Spec::Local(dir), rel: name, exists: true }
+}
+
+pub struct FileTab {
+    pub id: u64,
+    pub left: FileRef,
+    pub right: FileRef,
+    /// `None` mientras se cargan los archivos.
+    pub diff: Option<DiffView>,
+    pub rx: Option<Receiver<DiffView>>,
+}
+
+impl FileTab {
+    pub fn dirty(&self) -> bool {
+        self.diff.as_ref().is_some_and(|d| d.dirty_l || d.dirty_r)
+    }
+
+    fn title(&self) -> String {
+        let (a, b) = (self.left.name(), self.right.name());
+        let t = if a == b { a } else { format!("{a} vs {b}") };
+        elide(&t, 30)
+    }
+}
+
+/// Acciones que esperan confirmación porque se perderían cambios sin guardar.
+pub enum TabConfirm {
+    Close(u64),
+    Change { id: u64, left: bool, new: FileRef },
+}
+
+/// Ventana para escribir la ruta de un archivo del servidor.
+pub struct PathPrompt {
+    pub tab_id: u64,
+    pub left: bool,
+    pub text: String,
+}
+
+/// Guardado en curso (para anotarlo en el historial cuando termine).
+pub struct PendingSave {
+    pub tab_id: u64,
+    pub file: FileRef,
+    pub left: bool,
+    /// Recargar la pestaña al terminar (copia de archivo completo).
+    pub reload: bool,
+}
+
+enum Payload {
+    Bytes(Vec<u8>),
+    /// Copiar tal cual el contenido de otro archivo.
+    Copy(FileRef),
+}
+
+enum FileChange {
+    Local(PathBuf),
+    Server,
+}
+
+enum MetaAct {
+    Eol(bool, &'static str),
+    Trail(bool, bool),
+    /// Iguala el estilo de saltos de línea del lado indicado al del otro.
+    Match(bool),
+}
+
+fn elide(s: &str, max: usize) -> String {
+    let n = s.chars().count();
+    if n <= max {
+        s.to_string()
+    } else {
+        let tail: String = s.chars().skip(n - (max - 1)).collect();
+        format!("…{tail}")
+    }
+}
+
+// ───────────────────────────── Carga ─────────────────────────────
+
+struct Side {
+    text: String,
+    utf8: bool,
+    info: FileInfo,
+    hl: Option<highlight::Highlighted>,
+}
+
+fn load_side(f: &FileRef) -> Result<Option<Side>, String> {
+    if !f.exists {
+        return Ok(None);
+    }
+    let mut fs = remote::connect(&f.spec)?;
+    let bytes = fs.read(&f.rel, scan::MAX_TEXT)?;
+    let stat = fs.stat(&f.rel);
+    let info = FileInfo::analyze(&bytes, stat);
+    let (text, utf8) = scan::decode(bytes)?;
+    let hl = highlight::highlight(&text, &f.name());
+    Ok(Some(Side { text, utf8, info, hl }))
+}
+
+fn load_diff(l: &FileRef, r: &FileRef) -> DiffView {
+    match (load_side(l), load_side(r)) {
+        (Ok(a), Ok(b)) => {
+            let ta = a.as_ref().map_or("", |s| s.text.as_str());
+            let tb = b.as_ref().map_or("", |s| s.text.as_str());
+            let editable = a.as_ref().map_or(true, |s| s.utf8) && b.as_ref().map_or(true, |s| s.utf8);
+            let mut d = DiffView::from_texts(ta, tb, a.is_some(), b.is_some(), editable);
+            d.info_l = a.as_ref().map(|s| s.info.clone());
+            d.info_r = b.as_ref().map(|s| s.info.clone());
+            let (ha, hb) = (a.and_then(|s| s.hl), b.and_then(|s| s.hl));
+            d.set_highlight(ha, hb);
+            d
+        }
+        (Err(m), _) | (_, Err(m)) => DiffView::with_note(m),
+    }
+}
+
+fn spawn_load(l: &FileRef, r: &FileRef, ctx: &egui::Context) -> Receiver<DiffView> {
+    let (tx, rx) = channel();
+    let (l, r, ctx) = (l.clone(), r.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        let dv = load_diff(&l, &r);
+        let _ = tx.send(dv);
+        ctx.request_repaint();
+    });
+    rx
+}
+
+// ───────────────────────────── Gestión de pestañas ─────────────────────────────
+
+impl App {
+    pub fn tab_index(&self, id: u64) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+
+    /// Abre (o activa, si ya estaba abierta) la comparación de dos archivos.
+    pub fn open_tab(&mut self, left: FileRef, right: FileRef, ctx: &egui::Context) {
+        let (kl, kr) = (left.key(), right.key());
+        if let Some(i) = self.tabs.iter().position(|t| t.left.key() == kl && t.right.key() == kr) {
+            self.active = i + 1;
+            return;
+        }
+        self.next_tab_id += 1;
+        let rx = spawn_load(&left, &right, ctx);
+        self.tabs.push(FileTab { id: self.next_tab_id, left, right, diff: None, rx: Some(rx) });
+        self.active = self.tabs.len();
+    }
+
+    /// Abre en una pestaña el archivo de una fila de la comparación de carpetas.
+    pub fn open_entry_tab(&mut self, i: usize, ctx: &egui::Context) {
+        let (Some(sl), Some(sr)) = (self.spec_l.clone(), self.spec_r.clone()) else {
+            return;
+        };
+        let Some(e) = self.entries.get(i) else {
+            return;
+        };
+        let left = FileRef { spec: sl, rel: e.rel.clone(), exists: e.left.is_some() };
+        let right = FileRef { spec: sr, rel: e.rel.clone(), exists: e.right.is_some() };
+        self.open_tab(left, right, ctx);
+    }
+
+    pub fn reload_tab(&mut self, id: u64, ctx: &egui::Context) {
+        let Some(i) = self.tab_index(id) else {
+            return;
+        };
+        let (l, r) = (self.tabs[i].left.clone(), self.tabs[i].right.clone());
+        self.tabs[i].diff = None;
+        self.tabs[i].rx = Some(spawn_load(&l, &r, ctx));
+    }
+
+    /// Recarga las pestañas (sin cambios pendientes) que muestran este archivo.
+    pub fn reload_matching(&mut self, file: &FileRef, except: Option<u64>, ctx: &egui::Context) {
+        let k = file.key();
+        let ids: Vec<u64> = self
+            .tabs
+            .iter()
+            .filter(|t| Some(t.id) != except && !t.dirty() && (t.left.key() == k || t.right.key() == k))
+            .map(|t| t.id)
+            .collect();
+        for id in ids {
+            self.reload_tab(id, ctx);
+        }
+    }
+
+    /// Recibe los archivos que terminaron de cargarse.
+    pub fn poll_tabs(&mut self) {
+        let (all, context, hl) = (self.diff_show_all, self.diff_context, self.diff_highlight);
+        for t in self.tabs.iter_mut() {
+            match t.rx.as_ref().map(|rx| rx.try_recv()) {
+                Some(Ok(mut dv)) => {
+                    dv.set_view(all, context);
+                    dv.highlight = hl;
+                    t.diff = Some(dv);
+                    t.rx = None;
+                }
+                Some(Err(TryRecvError::Disconnected)) => {
+                    t.diff = Some(DiffView::with_note("No se pudo cargar el archivo".into()));
+                    t.rx = None;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn request_close(&mut self, id: u64, ctx: &egui::Context) {
+        let Some(i) = self.tab_index(id) else {
+            return;
+        };
+        if self.tabs[i].dirty() {
+            self.tab_confirm = Some(TabConfirm::Close(id));
+        } else {
+            self.close_tab(id, ctx);
+        }
+    }
+
+    pub fn close_tab(&mut self, id: u64, ctx: &egui::Context) {
+        let Some(i) = self.tab_index(id) else {
+            return;
+        };
+        let idx = i + 1;
+        self.tabs.remove(i);
+        if self.active == idx {
+            self.active = idx - 1;
+        } else if self.active > idx {
+            self.active -= 1;
+        }
+        if self.active == 0 && self.stale {
+            self.stale = false;
+            self.refresh(ctx);
+        }
+    }
+
+    /// Cambia el archivo de un lado de la pestaña por otro cualquiera.
+    pub fn change_file(&mut self, id: u64, left: bool, new: FileRef, ctx: &egui::Context) {
+        let Some(i) = self.tab_index(id) else {
+            return;
+        };
+        if self.tabs[i].diff.as_ref().is_some_and(|d| d.dirty(left)) {
+            self.tab_confirm = Some(TabConfirm::Change { id, left, new });
+            return;
+        }
+        self.apply_change(id, left, new, ctx);
+    }
+
+    fn apply_change(&mut self, id: u64, left: bool, new: FileRef, ctx: &egui::Context) {
+        let Some(i) = self.tab_index(id) else {
+            return;
+        };
+        if left {
+            self.tabs[i].left = new;
+        } else {
+            self.tabs[i].right = new;
+        }
+        self.reload_tab(id, ctx);
+    }
+
+    // ───────────── Barra de pestañas ─────────────
+
+    pub fn tab_bar(&mut self, ui: &mut Ui) {
+        let mut activate: Option<usize> = None;
+        let mut close: Option<u64> = None;
+        ui.horizontal(|ui| {
+            if ui.selectable_label(self.active == 0, RichText::new("Carpetas").strong()).clicked() {
+                activate = Some(0);
+            }
+            for (i, t) in self.tabs.iter().enumerate() {
+                let idx = i + 1;
+                ui.separator();
+                let title = format!("{}{}", t.title(), if t.dirty() { " *" } else { "" });
+                let tip = format!("{}\n{}", t.left.key(), t.right.key());
+                let r = ui.selectable_label(self.active == idx, title).on_hover_text(tip);
+                if r.clicked() {
+                    activate = Some(idx);
+                }
+                if r.middle_clicked() {
+                    close = Some(t.id);
+                }
+                if icon_only(ui, Icon::Close, "Cerrar pestaña").clicked() {
+                    close = Some(t.id);
+                }
+            }
+        });
+        let ctx = ui.ctx().clone();
+        if let Some(a) = activate {
+            self.active = a;
+            if a == 0 && self.stale {
+                self.stale = false;
+                self.refresh(&ctx);
+            }
+        }
+        if let Some(id) = close {
+            self.request_close(id, &ctx);
+        }
+    }
+
+    // ───────────── Ventanas de confirmación ─────────────
+
+    pub fn tab_windows(&mut self, ctx: &egui::Context) {
+        // Cambios sin guardar
+        if let Some(c) = &self.tab_confirm {
+            let msg = match c {
+                TabConfirm::Close(_) => "Hay cambios sin guardar en esta pestaña. Si la cierras se perderán.",
+                TabConfirm::Change { .. } => {
+                    "Hay cambios sin guardar en este lado. Si cambias de archivo se perderán."
+                }
+            };
+            let mut decision: Option<bool> = None;
+            egui::Window::new("Cambios sin guardar")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.label(msg);
+                    ui.horizontal(|ui| {
+                        if ui.button("Descartar y continuar").clicked() {
+                            decision = Some(true);
+                        }
+                        if ui.button("Cancelar").clicked() {
+                            decision = Some(false);
+                        }
+                    });
+                });
+            match decision {
+                Some(true) => {
+                    if let Some(c) = self.tab_confirm.take() {
+                        match c {
+                            TabConfirm::Close(id) => self.close_tab(id, ctx),
+                            TabConfirm::Change { id, left, new } => self.apply_change(id, left, new, ctx),
+                        }
+                    }
+                }
+                Some(false) => self.tab_confirm = None,
+                None => {}
+            }
+        }
+
+        // Ruta de un archivo del servidor
+        if let Some(p) = self.path_prompt.as_mut() {
+            let (mut ok, mut cancel) = (false, false);
+            egui::Window::new("Archivo del servidor")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(440.0);
+                    ui.label("Ruta del archivo, relativa a la carpeta remota de la conexión:");
+                    let resp = ui.add(egui::TextEdit::singleline(&mut p.text).desired_width(400.0));
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        ok = true;
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Abrir").clicked() {
+                            ok = true;
+                        }
+                        if ui.button("Cancelar").clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            if cancel {
+                self.path_prompt = None;
+            } else if ok {
+                if let Some(p) = self.path_prompt.take() {
+                    let rel = p.text.trim().trim_start_matches('/').to_string();
+                    if rel.is_empty() {
+                        self.msg = "Escribe la ruta del archivo".into();
+                    } else if let Some(i) = self.tab_index(p.tab_id) {
+                        let t = &self.tabs[i];
+                        let spec = if p.left { t.left.spec.clone() } else { t.right.spec.clone() };
+                        let new = FileRef { spec, rel: PathBuf::from(rel), exists: true };
+                        self.change_file(p.tab_id, p.left, new, ctx);
+                    }
+                }
+            }
+        }
+    }
+
+    // ───────────── Guardar, copiar y deshacer ─────────────
+
+    /// Escribe un archivo. Antes de sobrescribir lee y conserva lo que había, para poder
+    /// deshacer el guardado.
+    #[allow(clippy::too_many_arguments)]
+    fn begin_write(
+        &mut self,
+        file: FileRef,
+        existed: bool,
+        payload: Payload,
+        kind: OpKind,
+        tab_id: u64,
+        left: bool,
+        reload: bool,
+        ctx: &egui::Context,
+    ) {
+        if self.busy() {
+            return;
+        }
+        self.pending_save = Some(PendingSave { tab_id, file: file.clone(), left, reload });
+        let (tx, rx) = channel();
+        self.op_rx = Some(rx);
+        self.op_kind = kind;
+        self.copying = true;
+        self.total = 1;
+        self.progress.store(0, Ordering::Relaxed);
+        self.msg = "Guardando…".into();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let run = || -> Result<OpOutcome, String> {
+                let bytes = match payload {
+                    Payload::Bytes(b) => b,
+                    Payload::Copy(src) => {
+                        let mut s = remote::connect(&src.spec)?;
+                        s.read(&src.rel, COPY_MAX)?
+                    }
+                };
+                let mut fs = remote::connect(&file.spec)?;
+                let prev = if existed {
+                    Some(fs.read(&file.rel, COPY_MAX).map_err(|e| {
+                        format!("No se pudo respaldar el archivo antes de guardar (no se guardó nada): {e}")
+                    })?)
+                } else {
+                    None
+                };
+                if let Some(parent) = file.rel.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs.mkdir_all(parent)?;
+                    }
+                }
+                fs.write(&file.rel, &bytes, None)?;
+                Ok(OpOutcome::Saved { prev })
+            };
+            let _ = tx.send(run());
+            ctx.request_repaint();
+        });
+    }
+
+    /// Guarda el contenido fusionado de un lado de la pestaña.
+    pub fn start_save(&mut self, tab_id: u64, left: bool, ctx: &egui::Context) {
+        let Some(i) = self.tab_index(tab_id) else {
+            return;
+        };
+        let t = &self.tabs[i];
+        let Some(d) = &t.diff else {
+            return;
+        };
+        let bytes = d.bytes(left);
+        let existed = if left { d.exists_l } else { d.exists_r };
+        let file = if left { t.left.clone() } else { t.right.clone() };
+        self.begin_write(file, existed, Payload::Bytes(bytes), OpKind::Save { left }, tab_id, left, false, ctx);
+    }
+
+    /// Reemplaza el archivo de un lado por el del otro, tal cual.
+    pub fn copy_whole(&mut self, tab_id: u64, from_left: bool, ctx: &egui::Context) {
+        let Some(i) = self.tab_index(tab_id) else {
+            return;
+        };
+        let t = &self.tabs[i];
+        let Some(d) = &t.diff else {
+            return;
+        };
+        let (src, dst, existed) = if from_left {
+            (t.left.clone(), t.right.clone(), d.exists_r)
+        } else {
+            (t.right.clone(), t.left.clone(), d.exists_l)
+        };
+        let dst_left = !from_left;
+        self.begin_write(dst, existed, Payload::Copy(src), OpKind::Save { left: dst_left }, tab_id, dst_left, true, ctx);
+    }
+
+    /// Restaura un archivo al contenido que tenía antes de un guardado.
+    pub fn undo_save(&mut self, idx: usize, ctx: &egui::Context) {
+        if self.busy() || idx >= self.journal.len() {
+            return;
+        }
+        let rec = &self.journal[idx];
+        let (file, prev) = (rec.file.clone(), rec.prev.clone());
+        self.pending_undo = Some(idx);
+        let (tx, rx) = channel();
+        self.op_rx = Some(rx);
+        self.op_kind = OpKind::Undo;
+        self.copying = true;
+        self.total = 1;
+        self.progress.store(0, Ordering::Relaxed);
+        self.msg = "Restaurando…".into();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let run = || -> Result<OpOutcome, String> {
+                let mut fs = remote::connect(&file.spec)?;
+                match &prev {
+                    Some(bytes) => {
+                        if let Some(parent) = file.rel.parent() {
+                            if !parent.as_os_str().is_empty() {
+                                fs.mkdir_all(parent)?;
+                            }
+                        }
+                        fs.write(&file.rel, bytes, None)?;
+                    }
+                    // El archivo no existía antes de guardar: se vuelve a borrar.
+                    None => fs.remove_file(&file.rel)?,
+                }
+                Ok(OpOutcome::Restored)
+            };
+            let _ = tx.send(run());
+            ctx.request_repaint();
+        });
+    }
+
+    /// Un guardado terminó bien: se anota para poder deshacerlo.
+    pub fn on_saved(&mut self, prev: Option<Vec<u8>>, ctx: &egui::Context) {
+        let Some(ps) = self.pending_save.take() else {
+            return;
+        };
+        self.journal.push(SaveRecord {
+            file: ps.file.clone(),
+            left: ps.left,
+            prev: prev.map(Arc::new),
+            when: chrono::Local::now().format("%H:%M:%S").to_string(),
+        });
+        self.trim_journal();
+        if let Some(i) = self.tab_index(ps.tab_id) {
+            if ps.left {
+                self.tabs[i].left.exists = true;
+            } else {
+                self.tabs[i].right.exists = true;
+            }
+            if !ps.reload {
+                if let Some(d) = self.tabs[i].diff.as_mut() {
+                    d.mark_saved(ps.left);
+                }
+            }
+        }
+        if ps.reload {
+            self.reload_tab(ps.tab_id, ctx);
+        }
+        self.reload_matching(&ps.file, Some(ps.tab_id), ctx);
+        self.stale = true;
+        self.msg = "Archivo guardado. Puedes revertirlo con «Deshacer guardado».".into();
+    }
+
+    /// Un guardado se deshizo: se recargan las pestañas afectadas.
+    pub fn on_restored(&mut self, ctx: &egui::Context) {
+        if let Some(i) = self.pending_undo.take() {
+            if i < self.journal.len() {
+                let rec = self.journal.remove(i);
+                let k = rec.file.key();
+                let exists = rec.prev.is_some();
+                for t in self.tabs.iter_mut() {
+                    if t.left.key() == k {
+                        t.left.exists = exists;
+                    }
+                    if t.right.key() == k {
+                        t.right.exists = exists;
+                    }
+                }
+                self.reload_matching(&rec.file, None, ctx);
+            }
+        }
+        self.stale = true;
+        self.msg = "Guardado deshecho: el archivo volvió a su contenido anterior".into();
+    }
+
+    /// Elige dos archivos cualesquiera y los abre en una pestaña.
+    pub fn pick_two_files(&mut self, ctx: &egui::Context) {
+        if let Some(a) = rfd::FileDialog::new().set_title("Archivo de la izquierda").pick_file() {
+            if let Some(b) = rfd::FileDialog::new().set_title("Archivo de la derecha").pick_file() {
+                self.open_tab(local_ref(&a), local_ref(&b), ctx);
+            }
+        }
+    }
+
+    // ───────────── Vista de una pestaña ─────────────
+    //
+    // Arriba, las opciones que valen para los dos archivos. Debajo, un panel por lado
+    // (alineado con su columna del diff) con todo lo que es de ese archivo: cambiarlo,
+    // guardarlo, buscar, ir a línea, pasar líneas hacia él, metadatos y saltos de línea.
+
+    pub fn file_view(&mut self, ui: &mut Ui, idx: usize) {
+        let ti = idx - 1;
+        let ctx = ui.ctx().clone();
+        if self.tabs[ti].diff.is_none() {
+            ui.add_space(60.0);
+            ui.vertical_centered(|ui| {
+                ui.spinner();
+                ui.label("Cargando los archivos…");
+            });
+            return;
+        }
+
+        let busy = self.busy();
+        let tab_id = self.tabs[ti].id;
+        let (lref, rref) = (self.tabs[ti].left.clone(), self.tabs[ti].right.clone());
+        let (can_l, can_r) = (lref.spec.writable(), rref.spec.writable());
+        let (lkey, rkey) = (lref.key(), rref.key());
+        let diff_highlight = self.diff_highlight;
+
+        // Último guardado de alguno de estos archivos que se puede deshacer.
+        let undo_save_idx = self.journal.iter().rposition(|rec| {
+            let k = rec.file.key();
+            k == lkey || k == rkey
+        });
+        let undo_save_tip = undo_save_idx
+            .map(|i| {
+                let rec = &self.journal[i];
+                format!(
+                    "Restaura «{}» ({}) a como estaba antes de guardar a las {}",
+                    rec.file.rel.display(),
+                    if rec.left { "izquierda" } else { "derecha" },
+                    rec.when
+                )
+            })
+            .unwrap_or_default();
+
+        let (mut discard, mut do_undo, mut do_redo, mut undo_save) = (false, false, false, false);
+        let mut new_view: Option<(bool, usize)> = None;
+        let mut new_hl: Option<bool> = None;
+        let mut nav: Option<bool> = None; // Some(true) = siguiente
+        let mut meta_act: Option<MetaAct> = None;
+        let mut act = DiffAction::default();
+        let (mut out_l, mut out_r) = (SideOut::default(), SideOut::default());
+
+        // Atajos: Ctrl+Z / Ctrl+Y deshacer y rehacer; F4 / Alt+↑↓ diferencias; Ctrl+F buscar;
+        // Ctrl+G ir a línea; F3 siguiente coincidencia (Mayús+F3 anterior).
+        let keys = ui.input(|i| {
+            let z = i.key_pressed(egui::Key::Z) && i.modifiers.command;
+            let y = i.key_pressed(egui::Key::Y) && i.modifiers.command;
+            let f4 = i.key_pressed(egui::Key::F4) && !i.modifiers.alt;
+            let down = i.modifiers.alt && i.key_pressed(egui::Key::ArrowDown);
+            let up = i.modifiers.alt && i.key_pressed(egui::Key::ArrowUp);
+            let f3 = i.key_pressed(egui::Key::F3);
+            Keys {
+                undo: z && !i.modifiers.shift,
+                redo: y || (z && i.modifiers.shift),
+                next_diff: (f4 && !i.modifiers.shift) || down,
+                prev_diff: (f4 && i.modifiers.shift) || up,
+                find: i.modifiers.command && i.key_pressed(egui::Key::F),
+                goto: i.modifiers.command && i.key_pressed(egui::Key::G),
+                next_match: f3 && !i.modifiers.shift,
+                prev_match: f3 && i.modifiers.shift,
+            }
+        });
+
+        {
+            let Some(d) = self.tabs[ti].diff.as_mut() else {
+                return;
+            };
+            let dirty = d.dirty_l || d.dirty_r;
+
+            // ───── Opciones de ambos archivos ─────
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("+{}", d.added)).color(egui::Color32::from_rgb(70, 190, 120)));
+                ui.label(RichText::new(format!("-{}", d.removed)).color(egui::Color32::from_rgb(240, 90, 90)));
+                if dirty {
+                    ui.label(RichText::new("Cambios sin guardar").color(ORANGE));
+                }
+                ui.separator();
+                if icon_button(ui, Icon::Undo, "Deshacer", d.can_undo())
+                    .on_hover_text("Deshace la última fusión aún sin guardar (Ctrl+Z)")
+                    .clicked()
+                {
+                    do_undo = true;
+                }
+                if icon_button(ui, Icon::Redo, "Rehacer", d.can_redo())
+                    .on_hover_text("Ctrl+Y")
+                    .clicked()
+                {
+                    do_redo = true;
+                }
+                if ui
+                    .add_enabled(dirty && !busy, egui::Button::new("Descartar todo"))
+                    .on_hover_text("Vuelve a cargar los archivos de ambos lados")
+                    .clicked()
+                {
+                    discard = true;
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(undo_save_idx.is_some() && !dirty && !busy, egui::Button::new("Deshacer guardado"))
+                    .on_hover_text(if undo_save_idx.is_some() {
+                        undo_save_tip.as_str()
+                    } else {
+                        "No hay guardados de estos archivos que deshacer en esta sesión"
+                    })
+                    .clicked()
+                {
+                    undo_save = true;
+                }
+                ui.separator();
+                let both = d.editable && d.info_l.is_some() && d.info_r.is_some();
+                ui.label("Igualar saltos de línea:");
+                if ui
+                    .add_enabled(both && can_r, egui::Button::new("Derecha como la izquierda"))
+                    .on_hover_text("Usa en la derecha el estilo de saltos de línea de la izquierda (se aplica al guardar)")
+                    .clicked()
+                {
+                    meta_act = Some(MetaAct::Match(false));
+                }
+                if ui
+                    .add_enabled(both && can_l, egui::Button::new("Izquierda como la derecha"))
+                    .on_hover_text("Usa en la izquierda el estilo de saltos de línea de la derecha (se aplica al guardar)")
+                    .clicked()
+                {
+                    meta_act = Some(MetaAct::Match(true));
+                }
+            });
+
+            // Modo de vista, resaltado y navegación entre diferencias.
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Ver:").strong());
+                let mut all = d.show_all;
+                ui.selectable_value(&mut all, true, "Todo el código")
+                    .on_hover_text("Muestra el contenido completo de ambos archivos, con las diferencias resaltadas.\nTras pasar cambios se ve el resultado completo.");
+                ui.selectable_value(&mut all, false, "Solo diferencias")
+                    .on_hover_text("Oculta las líneas iguales (clic en «···» para mostrarlas).\nLas líneas que acabas de pasar siguen visibles.");
+                let mut ctx_lines = d.context;
+                if !all {
+                    ui.label("con");
+                    egui::ComboBox::new("ctx_lines", "")
+                        .width(95.0)
+                        .selected_text(format!("{ctx_lines} líneas"))
+                        .show_ui(ui, |ui| {
+                            for n in [0usize, 1, 2, 3, 5, 10, 20] {
+                                ui.selectable_value(&mut ctx_lines, n, format!("{n} líneas"));
+                            }
+                        });
+                    ui.label("de contexto");
+                }
+                if all != d.show_all || ctx_lines != d.context {
+                    new_view = Some((all, ctx_lines));
+                }
+                ui.separator();
+                let mut hl = diff_highlight;
+                if ui
+                    .checkbox(&mut hl, "Resaltar sintaxis")
+                    .on_hover_text("Colorea el código según el tipo de archivo")
+                    .changed()
+                {
+                    new_hl = Some(hl);
+                }
+                ui.separator();
+                let n = d.hunks.len();
+                let can_nav = n > 0 && d.note.is_none();
+                if icon_button(ui, Icon::ArrowU, "Anterior", can_nav)
+                    .on_hover_text("Diferencia anterior (Mayús+F4 o Alt+Flecha arriba)")
+                    .clicked()
+                {
+                    nav = Some(false);
+                }
+                if icon_button(ui, Icon::ArrowD, "Siguiente", can_nav)
+                    .on_hover_text("Diferencia siguiente (F4 o Alt+Flecha abajo)")
+                    .clicked()
+                {
+                    nav = Some(true);
+                }
+                let text = match (n, d.current_hunk()) {
+                    (0, _) => "Sin diferencias".to_string(),
+                    (n, Some(h)) => format!("Diferencia {} de {n}", h + 1),
+                    (n, None) => format!("{n} diferencias"),
+                };
+                ui.label(RichText::new(text).weak());
+            });
+            let diffs = d.meta_diffs();
+            if d.note.is_none() && !diffs.is_empty() {
+                ui.label(RichText::new(format!("Difieren: {}", diffs.join(", "))).color(ORANGE).size(12.5));
+            }
+            ui.separator();
+
+            // ───── Un panel por archivo, alineado con su columna ─────
+            let total = ui.available_width();
+            let gut = if d.editable { 58.0 } else { 2.0 };
+            let w = ((total - gut) / 2.0).max(220.0);
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
+                        ui.set_width(w);
+                        side_panel(ui, true, d, &lref, can_l, busy, &mut out_l);
+                    });
+                    ui.add_space(gut);
+                    ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
+                        ui.set_width(w);
+                        side_panel(ui, false, d, &rref, can_r, busy, &mut out_r);
+                    });
+                });
+            });
+            ui.add_space(4.0);
+
+            let has_marks = !d.applied_l.is_empty() || !d.applied_r.is_empty();
+            let n_diffs = d.added + d.removed;
+            if let Some(note) = &d.note {
+                ui.label(RichText::new(note).weak());
+            } else {
+                if n_diffs == 0 {
+                    let text = if has_marks {
+                        "Ya no hay diferencias de texto: ambos lados quedaron iguales.".to_string()
+                    } else if diffs.is_empty() {
+                        "El contenido es idéntico, incluidos saltos de línea y metadatos.".to_string()
+                    } else {
+                        format!("El texto es igual, pero difieren: {}.", diffs.join(", "))
+                    };
+                    let color = if diffs.is_empty() { ui.visuals().weak_text_color() } else { ORANGE };
+                    ui.label(RichText::new(text).color(color));
+                }
+                if !d.editable {
+                    ui.label(
+                        RichText::new("Vista de solo lectura: un archivo no es UTF-8. Puedes copiarlo completo.")
+                            .color(ORANGE)
+                            .size(12.0),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new(
+                            "Clic o arrastre: elegir líneas · Mayús/Ctrl+clic: ampliar · Doble clic: bloque entero · Botones centrales: pasar bloque · En turquesa: lo que pasaste · Ctrl+F buscar · Ctrl+G ir a línea",
+                        )
+                        .weak()
+                        .size(12.0),
+                    );
+                }
+                // Con «Todo el código» (o si hay líneas pasadas) se sigue mostrando el contenido
+                // aunque ya no queden diferencias, para poder ver el resultado.
+                if d.show_all || has_marks || n_diffs > 0 {
+                    act = paint_diff(ui, d, can_l, can_r);
+                }
+            }
+        }
+
+        // ───── Acciones (fuera del préstamo de la vista) ─────
+        if let Some(h) = new_hl {
+            self.diff_highlight = h;
+            for t in self.tabs.iter_mut() {
+                if let Some(d) = t.diff.as_mut() {
+                    d.highlight = h;
+                }
+            }
+        }
+        let go_next = nav == Some(true) || keys.next_diff;
+        let go_prev = nav == Some(false) || keys.prev_diff;
+        if let Some(d) = self.tabs[ti].diff.as_mut() {
+            for a in [meta_act.take(), out_l.meta.take(), out_r.meta.take()].into_iter().flatten() {
+                match a {
+                    MetaAct::Eol(left, eol) => d.set_eol(left, eol),
+                    MetaAct::Trail(left, on) => d.set_trailing(left, on),
+                    MetaAct::Match(target_left) => {
+                        let (eol, trail) = if target_left { (d.eol_r, d.trail_r) } else { (d.eol_l, d.trail_l) };
+                        d.set_eol(target_left, eol);
+                        d.set_trailing(target_left, trail);
+                    }
+                }
+            }
+            // Atajos de búsqueda: actúan sobre el último lado en el que se hizo clic.
+            let side = d.focus_left;
+            if keys.find {
+                let s = d.search_mut(side);
+                s.open = true;
+                s.focus = true;
+            }
+            if keys.goto {
+                let s = d.search_mut(side);
+                s.goto_open = true;
+                s.goto_focus = true;
+            }
+            if keys.next_match {
+                d.search_step(side, true);
+            } else if keys.prev_match {
+                d.search_step(side, false);
+            }
+            if go_next {
+                d.goto_next();
+            } else if go_prev {
+                d.goto_prev();
+            }
+            if let Some((all, ctx_lines)) = new_view {
+                self.diff_show_all = all;
+                self.diff_context = ctx_lines;
+                d.set_view(all, ctx_lines);
+            }
+            if keys.undo || do_undo {
+                d.undo();
+            }
+            if keys.redo || do_redo {
+                d.redo();
+            }
+            // Pasar líneas: el panel izquierdo las trae hacia la izquierda y el derecho hacia la derecha.
+            if out_l.sel {
+                d.apply_selection(false);
+            } else if out_r.sel {
+                d.apply_selection(true);
+            } else if let Some(to_right) = act.apply_sel {
+                d.apply_selection(to_right);
+            }
+            if let Some((h, to_right)) = act.hunk {
+                d.apply_hunk(h, to_right);
+            }
+        }
+        if out_l.save {
+            self.start_save(tab_id, true, &ctx);
+        }
+        if out_r.save {
+            self.start_save(tab_id, false, &ctx);
+        }
+        if undo_save {
+            if let Some(i) = undo_save_idx {
+                self.undo_save(i, &ctx);
+            }
+        }
+        if discard {
+            self.reload_tab(tab_id, &ctx);
+        }
+        if out_r.copy {
+            self.copy_whole(tab_id, true, &ctx); // izquierda → derecha
+        } else if out_l.copy {
+            self.copy_whole(tab_id, false, &ctx); // derecha → izquierda
+        }
+        for (left, ch) in [(true, out_l.change.take()), (false, out_r.change.take())] {
+            let Some(ch) = ch else {
+                continue;
+            };
+            match ch {
+                FileChange::Local(p) => self.change_file(tab_id, left, local_ref(&p), &ctx),
+                FileChange::Server => {
+                    let cur = if left { &lref } else { &rref };
+                    self.path_prompt = Some(PathPrompt { tab_id, left, text: cur.rel.display().to_string() });
+                }
+            }
+        }
+    }
+}
+
+// ───────────────────────────── Piezas de la interfaz ─────────────────────────────
+
+struct Keys {
+    undo: bool,
+    redo: bool,
+    next_diff: bool,
+    prev_diff: bool,
+    find: bool,
+    goto: bool,
+    next_match: bool,
+    prev_match: bool,
+}
+
+/// Lo que se pidió en el panel de un lado.
+#[derive(Default)]
+struct SideOut {
+    save: bool,
+    /// Pasar las líneas seleccionadas hacia este lado.
+    sel: bool,
+    /// Reemplazar este archivo por el del otro lado.
+    copy: bool,
+    change: Option<FileChange>,
+    meta: Option<MetaAct>,
+}
+
+/// Panel de un archivo (izquierdo o derecho): todo lo que es de ese lado.
+fn side_panel(ui: &mut Ui, left: bool, d: &mut DiffView, f: &FileRef, can: bool, busy: bool, out: &mut SideOut) {
+    let title = if left { "Izquierda" } else { "Derecha" };
+    let other = if left { "la derecha" } else { "la izquierda" };
+    let syntax = if left { d.syntax_l.clone() } else { d.syntax_r.clone() };
+    if let Some(ch) = pane_header(ui, title, f, syntax.as_deref()) {
+        out.change = Some(ch);
+    }
+
+    let dirty_any = d.dirty_l || d.dirty_r;
+    let has_text = d.note.is_none();
+    let has_sel = d.editable && d.selection_has_changes();
+    let toward = if left { Icon::ArrowL } else { Icon::ArrowR };
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(d.dirty(left) && !busy && can, egui::Button::new("Guardar"))
+            .on_hover_text("Guarda los cambios de este archivo")
+            .clicked()
+        {
+            out.save = true;
+        }
+        if ui
+            .add_enabled(has_text, egui::Button::new("Buscar"))
+            .on_hover_text("Buscar texto en este archivo (Ctrl+F)")
+            .clicked()
+        {
+            let s = d.search_mut(left);
+            s.open = !s.open;
+            s.focus = s.open;
+        }
+        if ui
+            .add_enabled(has_text, egui::Button::new("Ir a línea"))
+            .on_hover_text("Ir a una línea de este archivo (Ctrl+G)")
+            .clicked()
+        {
+            let s = d.search_mut(left);
+            s.goto_open = !s.goto_open;
+            s.goto_focus = s.goto_open;
+        }
+        ui.separator();
+        if icon_button(ui, toward, "Pasar selección", has_sel && can)
+            .on_hover_text(format!("Pasa las líneas seleccionadas de {other} a este archivo"))
+            .clicked()
+        {
+            out.sel = true;
+        }
+        if icon_button(ui, toward, "Copiar archivo completo", !dirty_any && !busy && can)
+            .on_hover_text(format!("Reemplaza este archivo por el de {other}"))
+            .clicked()
+        {
+            out.copy = true;
+        }
+    });
+
+    if d.search(left).open {
+        search_bar(ui, d, left);
+    }
+    if d.search(left).goto_open {
+        goto_bar(ui, d, left);
+    }
+    if has_text {
+        side_meta(ui, d, left, can, out);
+    }
+}
+
+/// Barra de búsqueda de un lado.
+fn search_bar(ui: &mut Ui, d: &mut DiffView, left: bool) {
+    let (mut changed, mut step, mut close) = (false, None::<bool>, false);
+    {
+        let s = d.search_mut(left);
+        ui.horizontal(|ui| {
+            ui.label("Buscar:");
+            let resp = ui.add(egui::TextEdit::singleline(&mut s.query).desired_width(150.0).hint_text("texto…"));
+            if s.focus {
+                resp.request_focus();
+                s.focus = false;
+            }
+            if resp.changed() {
+                changed = true;
+            }
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                step = Some(!ui.input(|i| i.modifiers.shift));
+                resp.request_focus();
+            }
+            if ui
+                .checkbox(&mut s.case, "Aa")
+                .on_hover_text("Distinguir mayúsculas y minúsculas")
+                .changed()
+            {
+                changed = true;
+            }
+            if icon_only(ui, Icon::ArrowU, "Coincidencia anterior").clicked() {
+                step = Some(false);
+            }
+            if icon_only(ui, Icon::ArrowD, "Coincidencia siguiente").clicked() {
+                step = Some(true);
+            }
+            let label = if s.query.is_empty() {
+                String::new()
+            } else if s.matches.is_empty() {
+                "Sin resultados".to_string()
+            } else {
+                format!("{} de {}", s.cur.map_or(0, |c| c + 1), s.matches.len())
+            };
+            ui.label(RichText::new(label).weak().size(12.0));
+            if icon_only(ui, Icon::Close, "Cerrar la búsqueda").clicked() {
+                close = true;
+            }
+        });
+    }
+    if changed {
+        d.run_search(left, false);
+        d.search_jump(left);
+    }
+    if let Some(next) = step {
+        d.search_step(left, next);
+    }
+    if close {
+        d.search_mut(left).open = false;
+    }
+}
+
+/// Barra «Ir a línea» de un lado.
+fn goto_bar(ui: &mut Ui, d: &mut DiffView, left: bool) {
+    let total = d.total_lines(left);
+    let (mut go, mut close) = (false, false);
+    {
+        let s = d.search_mut(left);
+        ui.horizontal(|ui| {
+            ui.label("Ir a línea:");
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut s.goto_text)
+                    .desired_width(80.0)
+                    .hint_text(format!("1 a {total}")),
+            );
+            if s.goto_focus {
+                resp.request_focus();
+                s.goto_focus = false;
+            }
+            if resp.changed() {
+                s.goto_text.retain(|c| c.is_ascii_digit());
+            }
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                go = true;
+            }
+            if ui.button("Ir").clicked() {
+                go = true;
+            }
+            if icon_only(ui, Icon::Close, "Cerrar").clicked() {
+                close = true;
+            }
+        });
+    }
+    if go {
+        let result = match d.search(left).goto_text.trim().parse::<usize>() {
+            Ok(n) => d.goto_line(left, n),
+            Err(_) => Err("Escribe un número de línea".to_string()),
+        };
+        d.search_mut(left).goto_err = result.err();
+    }
+    if let Some(e) = d.search(left).goto_err.clone() {
+        ui.label(RichText::new(e).color(ORANGE).size(12.0));
+    }
+    if close {
+        let s = d.search_mut(left);
+        s.goto_open = false;
+        s.goto_err = None;
+    }
+}
+
+/// Cabecera de un lado: nombre, ruta, lenguaje y menú «Cambiar archivo».
+fn pane_header(ui: &mut Ui, label: &str, f: &FileRef, syntax: Option<&str>) -> Option<FileChange> {
+    let mut out = None;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).strong());
+        ui.label(RichText::new(f.name()).strong()).on_hover_text(f.key());
+        if !f.exists {
+            ui.label(RichText::new("(no existe: se creará al guardar)").color(ORANGE).size(12.0));
+        }
+        if let Some(s) = syntax {
+            ui.label(RichText::new(s).weak().size(12.0));
+        }
+        ui.menu_button("Cambiar archivo", |ui| {
+            if ui.button("Elegir archivo local…").clicked() {
+                if let Some(p) = rfd::FileDialog::new().pick_file() {
+                    out = Some(FileChange::Local(p));
+                }
+                ui.close_menu();
+            }
+            if f.spec.is_remote() && ui.button("Ruta en el servidor…").clicked() {
+                out = Some(FileChange::Server);
+                ui.close_menu();
+            }
+        });
+    });
+    ui.label(RichText::new(elide(&f.key(), 70)).weak().size(11.0));
+    out
+}
+
+const META_LABELS: [&str; 7] = [
+    "Tamaño",
+    "Modificado",
+    "Permisos",
+    "Saltos de línea",
+    "Fin de archivo",
+    "Codificación",
+    "Líneas",
+];
+
+/// Valores de la tabla de metadatos de un lado (`None` si el archivo no existe).
+fn meta_fields(d: &DiffView, left: bool) -> Option<[String; 7]> {
+    let i = d.info(left)?;
+    let eol = d.eol_now(left).unwrap_or(i.eol).label();
+    let eol = if d.dirty(left) { format!("{eol} (al guardar)") } else { eol };
+    let fin = if d.final_newline_now(left).unwrap_or(i.final_newline) {
+        "Con salto de línea final"
+    } else {
+        "Sin salto de línea final"
+    };
+    let enc = if !i.utf8 {
+        "No es UTF-8"
+    } else if i.bom {
+        "UTF-8 con BOM"
+    } else {
+        "UTF-8"
+    };
+    let modified = fmt_time(i.stat.modified);
+    Some([
+        format!("{} ({} bytes)", human(i.stat.size), i.stat.size),
+        if modified.is_empty() { "—".into() } else { modified },
+        i.stat.mode.map_or("—".to_string(), |m| format!("{m:04o}")),
+        eol,
+        fin.to_string(),
+        enc.to_string(),
+        i.lines.to_string(),
+    ])
+}
+
+/// Metadatos de UN archivo (lo que difiere del otro, en naranja) y botones para convertir
+/// sus saltos de línea.
+fn side_meta(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &mut SideOut) {
+    let (mine, other) = (meta_fields(d, left), meta_fields(d, !left));
+    let id = if left { "meta_izq" } else { "meta_der" };
+    ui.push_id(id, |ui| {
+        egui::CollapsingHeader::new("Metadatos y saltos de línea")
+            .default_open(true)
+            .show(ui, |ui| {
+                let normal = ui.visuals().text_color();
+                match &mine {
+                    None => {
+                        ui.label(RichText::new("El archivo no existe todavía.").weak());
+                    }
+                    Some(vals) => {
+                        egui::Grid::new(id).num_columns(2).spacing([20.0, 3.0]).striped(true).show(ui, |ui| {
+                            for (k, name) in META_LABELS.iter().enumerate() {
+                                let differs = other.as_ref().is_some_and(|o| o[k] != vals[k]) && k != 6;
+                                let color = if differs { ORANGE } else { normal };
+                                ui.label(*name);
+                                ui.label(RichText::new(&vals[k]).color(color));
+                                ui.end_row();
+                            }
+                        });
+                    }
+                }
+                let ok = d.editable && can && d.info(left).is_some();
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(ok, egui::Button::new("Pasar a LF"))
+                        .on_hover_text("Convierte los saltos de línea a LF (Unix y macOS) al guardar")
+                        .clicked()
+                    {
+                        out.meta = Some(MetaAct::Eol(left, "\n"));
+                    }
+                    if ui
+                        .add_enabled(ok, egui::Button::new("Pasar a CRLF"))
+                        .on_hover_text("Convierte los saltos de línea a CRLF (Windows) al guardar")
+                        .clicked()
+                    {
+                        out.meta = Some(MetaAct::Eol(left, "\r\n"));
+                    }
+                    let trailing = d.final_newline_now(left).unwrap_or(true);
+                    let text = if trailing { "Quitar salto final" } else { "Poner salto final" };
+                    if ui.add_enabled(ok, egui::Button::new(text)).clicked() {
+                        out.meta = Some(MetaAct::Trail(left, !trailing));
+                    }
+                });
+            });
+    });
+}
