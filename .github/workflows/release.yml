@@ -27,21 +27,25 @@ jobs:
             target: x86_64-unknown-linux-gnu
             asset: linux-x86_64
             archive: tar.gz
+            features: "--features vendored"
           - name: macOS Apple Silicon
             os: macos-latest
             target: aarch64-apple-darwin
             asset: macos-arm64
             archive: tar.gz
+            features: ""
           - name: macOS Intel
-            os: macos-latest        # se compila de forma cruzada desde el runner ARM
+            os: macos-latest        # compilación cruzada desde runner ARM
             target: x86_64-apple-darwin
             asset: macos-x86_64
             archive: tar.gz
+            features: ""
           - name: Windows x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
             asset: windows-x86_64
             archive: zip
+            features: ""
 
     steps:
       - uses: actions/checkout@v4
@@ -65,22 +69,27 @@ jobs:
             libgl1-mesa-dev libdbus-1-dev
 
       - name: Compilar
-        run: cargo build --release --features vendored --target ${{ matrix.target }}
+        run: cargo build --release ${{ matrix.features }} --target ${{ matrix.target }}
 
       - name: Empaquetar
         shell: bash
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then VER="$GITHUB_REF_NAME"; else VER="dev-${GITHUB_SHA::7}"; fi
-          NAME="cotejo-${VER}-${{ matrix.asset }}"
+          NAME="${BIN}-${VER}-${{ matrix.asset }}"
           EXE="$BIN"; [[ "$RUNNER_OS" == "Windows" ]] && EXE="$BIN.exe"
 
           mkdir -p "dist/$NAME"
           cp "target/${{ matrix.target }}/release/$EXE" "dist/$NAME/"
           cp README.md LICENSE "dist/$NAME/"
+
+          if [[ "$RUNNER_OS" != "Windows" ]]; then
+            chmod +x "dist/$NAME/$EXE"
+          fi
+
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            cp packaging/linux/cotejo.desktop packaging/linux/install.sh "dist/$NAME/"
-            chmod +x "dist/$NAME/install.sh" "dist/$NAME/$EXE"
+            cp "packaging/linux/${BIN}.desktop" packaging/linux/install.sh "dist/$NAME/"
+            chmod +x "dist/$NAME/install.sh"
           fi
 
           cd dist
@@ -92,8 +101,13 @@ jobs:
             FILE="$NAME.tar.gz"
           fi
           rm -rf "$NAME"
-          if command -v sha256sum > /dev/null; then sha256sum "$FILE" > "$FILE.sha256"; else shasum -a 256 "$FILE" > "$FILE.sha256"; fi
-          ls -l
+
+          if command -v sha256sum > /dev/null; then
+            sha256sum "$FILE" > "$FILE.sha256"
+          else
+            shasum -a 256 "$FILE" > "$FILE.sha256"
+          fi
+          ls -lh
 
       - name: Guardar resultado
         uses: actions/upload-artifact@v4
@@ -118,7 +132,10 @@ jobs:
       - name: Crear release en GitHub
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*
+          files: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           body: |
