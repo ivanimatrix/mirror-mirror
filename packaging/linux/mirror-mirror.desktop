@@ -1,7 +1,7 @@
 [Desktop Entry]
-Name=Cotejo
+Name=Mirror Mirror
 Comment=Comparador de carpetas y archivos con soporte para git, SFTP y FTP
-Exec=cotejo
+Exec=mirror-mirror
 Terminal=false
 Type=Application
 Categories=Development;Utility;

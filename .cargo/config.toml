@@ -1,0 +1,5 @@
+# En Windows, enlaza el runtime de C estáticamente. Así el .exe no depende
+# del paquete "Visual C++ Redistributable" (VCRUNTIME140.dll) en el equipo
+# del usuario, que es una causa habitual de que el programa no arranque.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

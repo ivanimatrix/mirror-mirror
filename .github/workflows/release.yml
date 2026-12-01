@@ -12,7 +12,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  BIN: cotejo
+  BIN: mirror-mirror
 
 jobs:
   build:
@@ -71,6 +71,43 @@ jobs:
       - name: Compilar
         run: cargo build --release ${{ matrix.features }} --target ${{ matrix.target }}
 
+      # Firma Authenticode del .exe con un certificado en formato PFX.
+      # Si no existe el secreto WINDOWS_PFX_BASE64, el paso se omite sin fallar.
+      # Para proyectos open source sin certificado propio, SignPath Foundation
+      # ofrece firma gratuita (ver README, sección «Publicar una versión»).
+      - name: Firmar el ejecutable (Windows)
+        if: runner.os == 'Windows' && github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_PFX_BASE64)) {
+            Write-Host "::warning::No hay certificado de firma (WINDOWS_PFX_BASE64); el .exe quedará sin firmar."
+            exit 0
+          }
+          if ([string]::IsNullOrEmpty($env:WINDOWS_PFX_PASSWORD)) {
+            throw "Falta el secreto WINDOWS_PFX_PASSWORD"
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "mirror-mirror.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_PFX_BASE64))
+            $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+            $signtool = Get-ChildItem $kits -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1
+            if (-not $signtool) { throw "No se encontró signtool.exe en $kits" }
+            $exe = Join-Path $env:GITHUB_WORKSPACE "target\${{ matrix.target }}\release\${{ env.BIN }}.exe"
+            & $signtool.FullName sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $pfx /p $env:WINDOWS_PFX_PASSWORD /a $exe
+            if ($LASTEXITCODE -ne 0) { throw "signtool sign falló con código $LASTEXITCODE" }
+            & $signtool.FullName verify /pa /v $exe
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify falló con código $LASTEXITCODE" }
+            Write-Host "Ejecutable firmado y verificado."
+          } finally {
+            if (Test-Path $pfx) { Remove-Item $pfx -Force }
+          }
+
       - name: Empaquetar
         shell: bash
         run: |
@@ -112,7 +149,7 @@ jobs:
       - name: Guardar resultado
         uses: actions/upload-artifact@v4
         with:
-          name: cotejo-${{ matrix.asset }}
+          name: mirror-mirror-${{ matrix.asset }}
           path: dist/*
           if-no-files-found: error
 
@@ -139,6 +176,6 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           body: |
-            Descarga el archivo de tu sistema, descomprímelo y ejecuta `cotejo`.
+            Descarga el archivo de tu sistema, descomprímelo y ejecuta `mirror-mirror`.
             Los archivos `.sha256` sirven para verificar la descarga.
             Más detalles en el README del repositorio.

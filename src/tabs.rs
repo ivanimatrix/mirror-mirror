@@ -8,6 +8,7 @@ use crate::analysis::FileInfo;
 use crate::diffview::{paint_diff, DiffAction, DiffView};
 use crate::highlight;
 use crate::icons::{icon_button, icon_only, Icon};
+use crate::profiles::Profile;
 use crate::remote::{self, Spec};
 use crate::scan;
 use crate::{fmt_time, human, App, OpKind, OpOutcome, SaveRecord, COPY_MAX, ORANGE};
@@ -63,6 +64,12 @@ pub struct FileTab {
     /// `None` mientras se cargan los archivos.
     pub diff: Option<DiffView>,
     pub rx: Option<Receiver<DiffView>>,
+    /// Resaltado de sintaxis calculándose en segundo plano.
+    pub hl_rx: Option<Receiver<HlResult>>,
+    /// El resaltado ya se intentó (aunque el tipo no tenga sintaxis).
+    pub hl_done: bool,
+    /// Versión de contenido para la que se está calculando el resaltado.
+    pub hl_version: u64,
 }
 
 impl FileTab {
@@ -88,6 +95,8 @@ pub struct PathPrompt {
     pub tab_id: u64,
     pub left: bool,
     pub text: String,
+    /// Origen nuevo (p. ej. un sitio guardado); si es `None` se usa el actual del lado.
+    pub spec: Option<Spec>,
 }
 
 /// Guardado en curso (para anotarlo en el historial cuando termine).
@@ -108,6 +117,8 @@ enum Payload {
 enum FileChange {
     Local(PathBuf),
     Server,
+    /// Cargar el archivo desde un sitio guardado (índice en `App::sites`).
+    Site(usize),
 }
 
 enum MetaAct {
@@ -133,7 +144,6 @@ struct Side {
     text: String,
     utf8: bool,
     info: FileInfo,
-    hl: Option<highlight::Highlighted>,
 }
 
 fn load_side(f: &FileRef) -> Result<Option<Side>, String> {
@@ -145,12 +155,20 @@ fn load_side(f: &FileRef) -> Result<Option<Side>, String> {
     let stat = fs.stat(&f.rel);
     let info = FileInfo::analyze(&bytes, stat);
     let (text, utf8) = scan::decode(bytes)?;
-    let hl = highlight::highlight(&text, &f.name());
-    Ok(Some(Side { text, utf8, info, hl }))
+    // El resaltado de sintaxis NO se calcula al cargar: así el archivo aparece al instante.
+    Ok(Some(Side { text, utf8, info }))
 }
 
 fn load_diff(l: &FileRef, r: &FileRef) -> DiffView {
-    match (load_side(l), load_side(r)) {
+    // Carga los dos lados en paralelo (conexión, lectura y análisis independientes).
+    let (a, b) = std::thread::scope(|s| {
+        let ha = s.spawn(|| load_side(l));
+        let hb = s.spawn(|| load_side(r));
+        let a = ha.join().unwrap_or_else(|_| Err("Falló la carga del archivo izquierdo".into()));
+        let b = hb.join().unwrap_or_else(|_| Err("Falló la carga del archivo derecho".into()));
+        (a, b)
+    });
+    match (a, b) {
         (Ok(a), Ok(b)) => {
             let ta = a.as_ref().map_or("", |s| s.text.as_str());
             let tb = b.as_ref().map_or("", |s| s.text.as_str());
@@ -158,8 +176,6 @@ fn load_diff(l: &FileRef, r: &FileRef) -> DiffView {
             let mut d = DiffView::from_texts(ta, tb, a.is_some(), b.is_some(), editable);
             d.info_l = a.as_ref().map(|s| s.info.clone());
             d.info_r = b.as_ref().map(|s| s.info.clone());
-            let (ha, hb) = (a.and_then(|s| s.hl), b.and_then(|s| s.hl));
-            d.set_highlight(ha, hb);
             d
         }
         (Err(m), _) | (_, Err(m)) => DiffView::with_note(m),
@@ -177,11 +193,55 @@ fn spawn_load(l: &FileRef, r: &FileRef, ctx: &egui::Context) -> Receiver<DiffVie
     rx
 }
 
+type HlResult = (Option<highlight::Highlighted>, Option<highlight::Highlighted>);
+
+/// Calcula el resaltado de sintaxis de los dos archivos en segundo plano.
+/// Así activarlo no bloquea la interfaz.
+fn spawn_highlight(
+    ltext: String,
+    lname: String,
+    rtext: String,
+    rname: String,
+    ctx: &egui::Context,
+) -> Receiver<HlResult> {
+    let (tx, rx) = channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        // Los dos archivos se resaltan a la vez.
+        let (l, r) = std::thread::scope(|s| {
+            let hl = s.spawn(|| highlight::highlight(&ltext, &lname));
+            let hr = s.spawn(|| highlight::highlight(&rtext, &rname));
+            (hl.join().unwrap_or(None), hr.join().unwrap_or(None))
+        });
+        let _ = tx.send((l, r));
+        ctx.request_repaint();
+    });
+    rx
+}
+
 // ───────────────────────────── Gestión de pestañas ─────────────────────────────
 
 impl App {
     pub fn tab_index(&self, id: u64) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
+    }
+
+    /// Construye el origen de un sitio guardado, recuperando la contraseña del llavero
+    /// si el sitio la recuerda. Reutiliza la misma lógica que el formulario de carpetas.
+    fn spec_from_site(site: &Profile) -> Result<Spec, String> {
+        let mut cfg = crate::SourceCfg::new();
+        let mut p = site.clone();
+        p.name = format!("sitio:{}", site.name);
+        if let Some(note) = cfg.apply_profile(&p) {
+            return Err(note);
+        }
+        if cfg.secret().is_some_and(|s| s.is_empty()) {
+            return Err(format!(
+                "El sitio «{}» necesita contraseña: cárgalo primero en la pestaña Carpetas",
+                site.name
+            ));
+        }
+        cfg.to_spec()
     }
 
     /// Abre (o activa, si ya estaba abierta) la comparación de dos archivos.
@@ -193,7 +253,7 @@ impl App {
         }
         self.next_tab_id += 1;
         let rx = spawn_load(&left, &right, ctx);
-        self.tabs.push(FileTab { id: self.next_tab_id, left, right, diff: None, rx: Some(rx) });
+        self.tabs.push(FileTab { id: self.next_tab_id, left, right, diff: None, rx: Some(rx), hl_rx: None, hl_done: false, hl_version: 0 });
         self.active = self.tabs.len();
     }
 
@@ -216,6 +276,8 @@ impl App {
         };
         let (l, r) = (self.tabs[i].left.clone(), self.tabs[i].right.clone());
         self.tabs[i].diff = None;
+        self.tabs[i].hl_rx = None;
+        self.tabs[i].hl_done = false;
         self.tabs[i].rx = Some(spawn_load(&l, &r, ctx));
     }
 
@@ -233,9 +295,10 @@ impl App {
         }
     }
 
-    /// Recibe los archivos que terminaron de cargarse.
-    pub fn poll_tabs(&mut self) {
+    /// Recibe los archivos que terminaron de cargarse y el resaltado en segundo plano.
+    pub fn poll_tabs(&mut self, ctx: &egui::Context) {
         let (all, context, hl) = (self.diff_show_all, self.diff_context, self.diff_highlight);
+        let mut repaint = false;
         for t in self.tabs.iter_mut() {
             match t.rx.as_ref().map(|rx| rx.try_recv()) {
                 Some(Ok(mut dv)) => {
@@ -243,14 +306,43 @@ impl App {
                     dv.highlight = hl;
                     t.diff = Some(dv);
                     t.rx = None;
+                    t.hl_done = false;
+                    t.hl_rx = None;
                 }
                 Some(Err(TryRecvError::Disconnected)) => {
                     t.diff = Some(DiffView::with_note("No se pudo cargar el archivo".into()));
                     t.rx = None;
+                    t.hl_done = true;
                 }
                 _ => {}
             }
+            if let Some(rx) = t.hl_rx.as_ref() {
+                match rx.try_recv() {
+                    Ok((l, r)) => {
+                        if let Some(d) = t.diff.as_mut() {
+                            d.set_highlight(l, r);
+                        }
+                        let stale = t.diff.as_ref().is_some_and(|d| d.edit_version != t.hl_version);
+                        t.hl_rx = None;
+                        t.hl_done = !stale;
+                        repaint = true;
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        t.hl_rx = None;
+                        t.hl_done = true;
+                    }
+                    Err(TryRecvError::Empty) => {}
+                }
+            }
         }
+        if repaint {
+            self.ctx_repaint(ctx);
+        }
+    }
+
+    /// Pide repintar (el resaltado llegó tarde).
+    fn ctx_repaint(&self, ctx: &egui::Context) {
+        ctx.request_repaint();
     }
 
     pub fn request_close(&mut self, id: u64, ctx: &egui::Context) {
@@ -347,6 +439,84 @@ impl App {
     // ───────────── Ventanas de confirmación ─────────────
 
     pub fn tab_windows(&mut self, ctx: &egui::Context) {
+        // Ventana de atajos de teclado
+        if self.show_shortcuts {
+            let mut close = false;
+            egui::Window::new("Atajos de teclado")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(460.0);
+                    ui.label(RichText::new("Comparación de archivos").strong());
+                    ui.add_space(4.0);
+                    egui::Grid::new("atajos_archivos").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
+                        for (keys, what) in [
+                            ("Ctrl+Z", "Deshacer la última edición o fusión"),
+                            ("Ctrl+Y / Ctrl+Mayús+Z", "Rehacer"),
+                            ("Ctrl+C / Ctrl+X / Ctrl+V", "Copiar, cortar y pegar texto"),
+                            ("Intro / Retroceso", "Editar el texto como en un editor"),
+                            ("F4 / Alt+↓", "Siguiente diferencia"),
+                            ("Mayús+F4 / Alt+↑", "Diferencia anterior"),
+                            ("Ctrl+F", "Buscar texto"),
+                            ("F3 / Mayús+F3", "Siguiente / anterior coincidencia"),
+                            ("Ctrl+G", "Ir a una línea"),
+                            ("Ctrl+S", "Guardar cambios (lado izquierdo; si no, el derecho)"),
+                            ("Flechas / Inicio / Fin", "Mover el cursor de texto"),
+                            ("Enter", "Aceptar en los diálogos"),
+                        ] {
+                            ui.label(RichText::new(keys).monospace());
+                            ui.label(what);
+                            ui.end_row();
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Comparación de carpetas").strong());
+                    ui.add_space(4.0);
+                    egui::Grid::new("atajos_carpetas").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
+                        ui.label(RichText::new("F5").monospace());
+                        ui.label("Refrescar la comparación");
+                        ui.end_row();
+                        ui.label(RichText::new("Doble clic").monospace());
+                        ui.label("Abrir un archivo en su propia pestaña");
+                        ui.end_row();
+                    });
+                    ui.add_space(8.0);
+                    ui.separator();
+                    if ui.button("Cerrar").clicked() {
+                        close = true;
+                    }
+                });
+            if close {
+                self.show_shortcuts = false;
+            }
+        }
+
+        // Acerca del programa
+        if self.show_about {
+            let mut close = false;
+            egui::Window::new("Acerca de Mirror Mirror")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(420.0);
+                    ui.heading("Mirror Mirror");
+                    ui.label(RichText::new(format!("Versión {}", env!("CARGO_PKG_VERSION"))).weak());
+                    ui.add_space(6.0);
+                    ui.label("Comparador de carpetas, archivos y servidores remotos (SFTP/FTP), con soporte para ramas de git, sesiones guardadas y edición con fusión de diferencias.");
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Licencia MIT.").weak());
+                    ui.add_space(8.0);
+                    if ui.button("Cerrar").clicked() {
+                        close = true;
+                    }
+                });
+            if close {
+                self.show_about = false;
+            }
+        }
+
         // Cambios sin guardar
         if let Some(c) = &self.tab_confirm {
             let msg = match c {
@@ -417,7 +587,9 @@ impl App {
                         self.msg = "Escribe la ruta del archivo".into();
                     } else if let Some(i) = self.tab_index(p.tab_id) {
                         let t = &self.tabs[i];
-                        let spec = if p.left { t.left.spec.clone() } else { t.right.spec.clone() };
+                        let spec = p.spec.unwrap_or_else(|| {
+                            if p.left { t.left.spec.clone() } else { t.right.spec.clone() }
+                        });
                         let new = FileRef { spec, rel: PathBuf::from(rel), exists: true };
                         self.change_file(p.tab_id, p.left, new, ctx);
                     }
@@ -496,7 +668,7 @@ impl App {
         let bytes = d.bytes(left);
         let existed = if left { d.exists_l } else { d.exists_r };
         let file = if left { t.left.clone() } else { t.right.clone() };
-        self.begin_write(file, existed, Payload::Bytes(bytes), OpKind::Save { left }, tab_id, left, false, ctx);
+        self.begin_write(file, existed, Payload::Bytes(bytes), OpKind::Save, tab_id, left, false, ctx);
     }
 
     /// Reemplaza el archivo de un lado por el del otro, tal cual.
@@ -514,7 +686,7 @@ impl App {
             (t.right.clone(), t.left.clone(), d.exists_l)
         };
         let dst_left = !from_left;
-        self.begin_write(dst, existed, Payload::Copy(src), OpKind::Save { left: dst_left }, tab_id, dst_left, true, ctx);
+        self.begin_write(dst, existed, Payload::Copy(src), OpKind::Save, tab_id, dst_left, true, ctx);
     }
 
     /// Restaura un archivo al contenido que tenía antes de un guardado.
@@ -642,6 +814,16 @@ impl App {
         let (can_l, can_r) = (lref.spec.writable(), rref.spec.writable());
         let (lkey, rkey) = (lref.key(), rref.key());
         let diff_highlight = self.diff_highlight;
+        let hl_pending = self.tabs[ti].hl_rx.is_some();
+        // Con un diálogo encima no se edita el archivo que queda detrás.
+        let modal_open = self.tab_confirm.is_some()
+            || self.path_prompt.is_some()
+            || self.copy_prompt.is_some()
+            || self.branch_prompt.is_some()
+            || self.site_manager
+            || self.site_editor.is_some()
+            || self.show_shortcuts
+            || self.show_about;
 
         // Último guardado de alguno de estos archivos que se puede deshacer.
         let undo_save_idx = self.journal.iter().rposition(|rec| {
@@ -662,6 +844,8 @@ impl App {
 
         let (mut discard, mut do_undo, mut do_redo, mut undo_save) = (false, false, false, false);
         let mut new_view: Option<(bool, usize)> = None;
+        // Hay que volver a calcular el resaltado (se editó o se fusionó algo).
+        let mut hl_stale = false;
         let mut new_hl: Option<bool> = None;
         let mut nav: Option<bool> = None; // Some(true) = siguiente
         let mut meta_act: Option<MetaAct> = None;
@@ -686,6 +870,7 @@ impl App {
                 goto: i.modifiers.command && i.key_pressed(egui::Key::G),
                 next_match: f3 && !i.modifiers.shift,
                 prev_match: f3 && i.modifiers.shift,
+                save: i.modifiers.command && i.key_pressed(egui::Key::S),
             }
         });
 
@@ -696,7 +881,7 @@ impl App {
             let dirty = d.dirty_l || d.dirty_r;
 
             // ───── Opciones de ambos archivos ─────
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(format!("+{}", d.added)).color(egui::Color32::from_rgb(70, 190, 120)));
                 ui.label(RichText::new(format!("-{}", d.removed)).color(egui::Color32::from_rgb(240, 90, 90)));
                 if dirty {
@@ -704,7 +889,7 @@ impl App {
                 }
                 ui.separator();
                 if icon_button(ui, Icon::Undo, "Deshacer", d.can_undo())
-                    .on_hover_text("Deshace la última fusión aún sin guardar (Ctrl+Z)")
+                    .on_hover_text("Deshace la última edición o fusión aún sin guardar (Ctrl+Z).")
                     .clicked()
                 {
                     do_undo = true;
@@ -753,12 +938,37 @@ impl App {
                 }
             });
 
-            // Modo de vista, resaltado y navegación entre diferencias.
-            ui.horizontal(|ui| {
+            // Las diferencias se recalculan al dejar de escribir, no en cada tecla.
+            if let Some(t) = d.last_edit {
+                let now = ui.input(|i| i.time);
+                let wait = 0.30 - (now - t);
+                if wait <= 0.0 {
+                    d.refresh_diff();
+                    hl_stale = true;
+                } else {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait));
+                }
+            }
+
+            // Opciones comunes: resaltado, forma de ver el código y navegación.
+            ui.horizontal_wrapped(|ui| {
+                let mut hl = diff_highlight;
+                if ui
+                    .checkbox(&mut hl, "Resaltar sintaxis")
+                    .on_hover_text("Colorea el código de ambos archivos según su tipo.\nSe calcula en segundo plano para no retrasar la carga.")
+                    .changed()
+                {
+                    new_hl = Some(hl);
+                }
+                if hl_pending {
+                    ui.add(egui::Spinner::new().size(12.0));
+                    ui.label(RichText::new("Resaltando…").weak().size(12.0));
+                }
+                ui.separator();
                 ui.label(RichText::new("Ver:").strong());
                 let mut all = d.show_all;
                 ui.selectable_value(&mut all, true, "Todo el código")
-                    .on_hover_text("Muestra el contenido completo de ambos archivos, con las diferencias resaltadas.\nTras pasar cambios se ve el resultado completo.");
+                    .on_hover_text("Muestra el contenido completo de ambos archivos, con las diferencias resaltadas.");
                 ui.selectable_value(&mut all, false, "Solo diferencias")
                     .on_hover_text("Oculta las líneas iguales (clic en «···» para mostrarlas).\nLas líneas que acabas de pasar siguen visibles.");
                 let mut ctx_lines = d.context;
@@ -776,15 +986,6 @@ impl App {
                 }
                 if all != d.show_all || ctx_lines != d.context {
                     new_view = Some((all, ctx_lines));
-                }
-                ui.separator();
-                let mut hl = diff_highlight;
-                if ui
-                    .checkbox(&mut hl, "Resaltar sintaxis")
-                    .on_hover_text("Colorea el código según el tipo de archivo")
-                    .changed()
-                {
-                    new_hl = Some(hl);
                 }
                 ui.separator();
                 let n = d.hunks.len();
@@ -823,12 +1024,12 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(w);
-                        side_panel(ui, true, d, &lref, can_l, busy, &mut out_l);
+                        side_panel(ui, true, d, &lref, can_l, busy, &mut out_l, &self.sites);
                     });
                     ui.add_space(gut);
                     ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(w);
-                        side_panel(ui, false, d, &rref, can_r, busy, &mut out_r);
+                        side_panel(ui, false, d, &rref, can_r, busy, &mut out_r, &self.sites);
                     });
                 });
             });
@@ -859,16 +1060,15 @@ impl App {
                 } else {
                     ui.label(
                         RichText::new(
-                            "Clic o arrastre: elegir líneas · Mayús/Ctrl+clic: ampliar · Doble clic: bloque entero · Botones centrales: pasar bloque · En turquesa: lo que pasaste · Ctrl+F buscar · Ctrl+G ir a línea",
+                            "Haz clic en el texto para escribir directamente; el cursor y la selección funcionan como en un editor. Doble clic: palabra · Clic en el margen o Ctrl+clic: fila · Doble clic en el margen: bloque · Flechas ◀ ▶: pasar el bloque · En turquesa: lo que pasaste · Ctrl+F buscar · Ctrl+G ir a línea",
                         )
                         .weak()
                         .size(12.0),
                     );
-                }
-                // Con «Todo el código» (o si hay líneas pasadas) se sigue mostrando el contenido
-                // aunque ya no queden diferencias, para poder ver el resultado.
-                if d.show_all || has_marks || n_diffs > 0 {
-                    act = paint_diff(ui, d, can_l, can_r);
+                    // La misma vista alineada sirve para ver las diferencias y editar.
+                    if !modal_open {
+                        act = paint_diff(ui, d, can_l, can_r);
+                    }
                 }
             }
         }
@@ -879,6 +1079,9 @@ impl App {
             for t in self.tabs.iter_mut() {
                 if let Some(d) = t.diff.as_mut() {
                     d.highlight = h;
+                }
+                if h {
+                    t.hl_done = false;
                 }
             }
         }
@@ -925,20 +1128,49 @@ impl App {
             }
             if keys.undo || do_undo {
                 d.undo();
+                hl_stale = true;
             }
             if keys.redo || do_redo {
                 d.redo();
+                hl_stale = true;
+            }
+            // Ctrl+S: guarda el lado izquierdo si tiene cambios; si no, el derecho.
+            if keys.save && !busy {
+                if d.dirty_l {
+                    out_l.save = true;
+                } else if d.dirty_r {
+                    out_r.save = true;
+                }
             }
             // Pasar líneas: el panel izquierdo las trae hacia la izquierda y el derecho hacia la derecha.
             if out_l.sel {
                 d.apply_selection(false);
+                hl_stale = true;
             } else if out_r.sel {
                 d.apply_selection(true);
+                hl_stale = true;
             } else if let Some(to_right) = act.apply_sel {
                 d.apply_selection(to_right);
+                hl_stale = true;
             }
             if let Some((h, to_right)) = act.hunk {
                 d.apply_hunk(h, to_right);
+                hl_stale = true;
+            }
+        }
+        // Resaltado de sintaxis en segundo plano para la vista alineada.
+        if hl_stale {
+            self.tabs[ti].hl_done = false;
+        }
+        if self.diff_highlight && !hl_pending && self.tabs[ti].hl_rx.is_none() && !self.tabs[ti].hl_done {
+            let snap = self.tabs[ti]
+                .diff
+                .as_ref()
+                .map(|d| (d.edit_version, d.buf_l.clone(), d.buf_r.clone()));
+            if let Some((version, ltext, rtext)) = snap {
+                self.tabs[ti].hl_version = version;
+                let rx = spawn_highlight(ltext, lref.name(), rtext, rref.name(), &ctx);
+                self.tabs[ti].hl_rx = Some(rx);
             }
         }
         if out_l.save {
@@ -968,7 +1200,24 @@ impl App {
                 FileChange::Local(p) => self.change_file(tab_id, left, local_ref(&p), &ctx),
                 FileChange::Server => {
                     let cur = if left { &lref } else { &rref };
-                    self.path_prompt = Some(PathPrompt { tab_id, left, text: cur.rel.display().to_string() });
+                    self.path_prompt = Some(PathPrompt { tab_id, left, text: cur.rel.display().to_string(), spec: None });
+                }
+                FileChange::Site(i) => {
+                    let Some(site) = self.sites.get(i).cloned() else {
+                        continue;
+                    };
+                    match Self::spec_from_site(&site) {
+                        Ok(spec) => {
+                            let cur = if left { &lref } else { &rref };
+                            self.path_prompt = Some(PathPrompt {
+                                tab_id,
+                                left,
+                                text: cur.rel.display().to_string(),
+                                spec: Some(spec),
+                            });
+                        }
+                        Err(e) => self.msg = e,
+                    }
                 }
             }
         }
@@ -986,6 +1235,7 @@ struct Keys {
     goto: bool,
     next_match: bool,
     prev_match: bool,
+    save: bool,
 }
 
 /// Lo que se pidió en el panel de un lado.
@@ -1001,11 +1251,14 @@ struct SideOut {
 }
 
 /// Panel de un archivo (izquierdo o derecho): todo lo que es de ese lado.
-fn side_panel(ui: &mut Ui, left: bool, d: &mut DiffView, f: &FileRef, can: bool, busy: bool, out: &mut SideOut) {
+fn side_panel(ui: &mut Ui, left: bool, d: &mut DiffView, f: &FileRef, can: bool, busy: bool, out: &mut SideOut, remote_profiles: &[Profile]) {
     let title = if left { "Izquierda" } else { "Derecha" };
     let other = if left { "la derecha" } else { "la izquierda" };
     let syntax = if left { d.syntax_l.clone() } else { d.syntax_r.clone() };
-    if let Some(ch) = pane_header(ui, title, f, syntax.as_deref()) {
+    // El panel de columnas usa espaciado 0 para alinearse; aquí lo restauramos
+    // para que el nombre, el lenguaje y el botón no queden pegados.
+    ui.spacing_mut().item_spacing.x = 6.0;
+    if let Some(ch) = pane_header(ui, title, f, syntax.as_deref(), remote_profiles) {
         out.change = Some(ch);
     }
 
@@ -1015,8 +1268,8 @@ fn side_panel(ui: &mut Ui, left: bool, d: &mut DiffView, f: &FileRef, can: bool,
     let toward = if left { Icon::ArrowL } else { Icon::ArrowR };
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(d.dirty(left) && !busy && can, egui::Button::new("Guardar"))
-            .on_hover_text("Guarda los cambios de este archivo")
+            .add_enabled(d.dirty(left) && !busy && can, egui::Button::new("Guardar cambios"))
+            .on_hover_text("Guarda los cambios de este archivo (Ctrl+S). Se activa solo si hay cambios pendientes.")
             .clicked()
         {
             out.save = true;
@@ -1171,11 +1424,12 @@ fn goto_bar(ui: &mut Ui, d: &mut DiffView, left: bool) {
 }
 
 /// Cabecera de un lado: nombre, ruta, lenguaje y menú «Cambiar archivo».
-fn pane_header(ui: &mut Ui, label: &str, f: &FileRef, syntax: Option<&str>) -> Option<FileChange> {
+fn pane_header(ui: &mut Ui, label: &str, f: &FileRef, syntax: Option<&str>, sites: &[Profile]) -> Option<FileChange> {
     let mut out = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(label).strong());
-        ui.label(RichText::new(f.name()).strong()).on_hover_text(f.key());
+        ui.add(egui::Label::new(RichText::new(f.name()).strong()).truncate())
+            .on_hover_text(f.key());
         if !f.exists {
             ui.label(RichText::new("(no existe: se creará al guardar)").color(ORANGE).size(12.0));
         }
@@ -1193,9 +1447,30 @@ fn pane_header(ui: &mut Ui, label: &str, f: &FileRef, syntax: Option<&str>) -> O
                 out = Some(FileChange::Server);
                 ui.close_menu();
             }
+            if !sites.is_empty() {
+                ui.separator();
+                ui.menu_button("Desde un sitio guardado", |ui| {
+                    for (i, site) in sites.iter().enumerate() {
+                        let kind = match site.kind.as_str() {
+                            "sftp" => "SFTP",
+                            "ftp" => "FTP",
+                            _ => "local",
+                        };
+                        if ui
+                            .button(format!("{} ({kind})", site.name))
+                            .on_hover_text("Pide la ruta del archivo en este sitio y lo carga en este lado")
+                            .clicked()
+                        {
+                            out = Some(FileChange::Site(i));
+                            ui.close_menu();
+                        }
+                    }
+                });
+            }
         });
     });
-    ui.label(RichText::new(elide(&f.key(), 70)).weak().size(11.0));
+    ui.add(egui::Label::new(RichText::new(elide(&f.key(), 70)).weak().size(11.0)).truncate())
+        .on_hover_text(f.key());
     out
 }
 

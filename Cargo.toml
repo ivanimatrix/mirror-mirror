@@ -1,5 +1,5 @@
 [package]
-name = "cotejo"
+name = "mirror-mirror"
 version = "0.1.0"
 edition = "2021"
 description = "Comparador open source de carpetas y archivos con soporte de ramas git"
@@ -37,4 +37,5 @@ vendored = ["ssh2/vendored-openssl"]
 [profile.release]
 opt-level = 3
 lto = "thin"
+codegen-units = 1
 strip = true

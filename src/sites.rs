@@ -18,6 +18,7 @@ pub struct SiteEditor {
 }
 
 enum MenuAct {
+    New,
     PickFiles,
     Quit,
     AddSite,
@@ -39,6 +40,10 @@ impl App {
         let mut act: Option<MenuAct> = None;
         egui::menu::bar(ui, |ui| {
             ui.menu_button("Archivo", |ui| {
+                if ui.button("Nueva comparación").clicked() {
+                    act = Some(MenuAct::New);
+                    ui.close_menu();
+                }
                 if ui.button("Comparar archivos…").clicked() {
                     act = Some(MenuAct::PickFiles);
                     ui.close_menu();
@@ -46,6 +51,12 @@ impl App {
                 ui.separator();
                 if ui.button("Salir").clicked() {
                     act = Some(MenuAct::Quit);
+                    ui.close_menu();
+                }
+            });
+            ui.menu_button("Editar", |ui| {
+                if ui.button("Intercambiar lados").clicked() {
+                    std::mem::swap(&mut self.cfg_l, &mut self.cfg_r);
                     ui.close_menu();
                 }
             });
@@ -77,6 +88,16 @@ impl App {
                     }
                 }
             });
+            ui.menu_button("Ayuda", |ui| {
+                if ui.button("Atajos de teclado").clicked() {
+                    self.show_shortcuts = true;
+                    ui.close_menu();
+                }
+                if ui.button("Acerca de Mirror Mirror").clicked() {
+                    self.show_about = true;
+                    ui.close_menu();
+                }
+            });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let label = if self.dark { "Tema claro" } else { "Tema oscuro" };
                 if ui.button(label).clicked() {
@@ -88,6 +109,26 @@ impl App {
 
         let ctx = ui.ctx().clone();
         match act {
+            Some(MenuAct::New) => {
+                self.cfg_l = SourceCfg::new();
+                self.cfg_r = SourceCfg::new();
+                self.spec_l = None;
+                self.spec_r = None;
+                self.entries.clear();
+                self.git_l = None;
+                self.git_r = None;
+                self.selected.clear();
+                self.collapsed.clear();
+                self.session_name.clear();
+                for t in [&mut self.tree_l, &mut self.tree_r] {
+                    t.rows.clear();
+                    t.expanded.clear();
+                    t.error = None;
+                    t.label.clear();
+                }
+                self.active = 0;
+                self.msg = "Nueva comparación: elige una carpeta a cada lado".into();
+            }
             Some(MenuAct::PickFiles) => self.pick_two_files(&ctx),
             Some(MenuAct::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Some(MenuAct::AddSite) => self.open_site_editor(None),

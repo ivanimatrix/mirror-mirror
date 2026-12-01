@@ -34,6 +34,8 @@ pub struct Profile {
     pub remember_pw: bool,
 }
 
+/// Carpeta de datos del programa. Conserva el nombre interno «cotejo» (el nombre
+/// original del programa) para no perder las sesiones y sitios ya guardados.
 fn config_dir() -> Option<PathBuf> {
     if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(x).join("cotejo"));
@@ -127,6 +129,8 @@ pub fn save_sites(sites: &[Profile]) -> Result<(), String> {
 
 // ───────────────────────────── Llavero del sistema ─────────────────────────────
 
+/// Nombre del servicio en el llavero. Se mantiene «cotejo» (nombre original del
+/// programa) para seguir leyendo las contraseñas ya guardadas.
 const SERVICE: &str = "cotejo";
 
 fn entry(profile: &str) -> Result<keyring::Entry, String> {

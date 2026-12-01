@@ -32,18 +32,18 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 const ROW_H: f32 = 24.0;
-const ORANGE: Color32 = Color32::from_rgb(240, 160, 40);
+const ORANGE: Color32 = Color32::from_rgb(224, 170, 72);
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 840.0])
             .with_min_inner_size([900.0, 600.0])
-            .with_title("Cotejo"),
+            .with_title("Mirror Mirror"),
         ..Default::default()
     };
     eframe::run_native(
-        "Cotejo",
+        "Mirror Mirror",
         options,
         Box::new(|cc| {
             apply_style(&cc.egui_ctx, true);
@@ -56,9 +56,9 @@ fn main() -> eframe::Result<()> {
 
 fn accent(dark: bool) -> Color32 {
     if dark {
-        Color32::from_rgb(79, 134, 247)
+        Color32::from_rgb(96, 140, 214)
     } else {
-        Color32::from_rgb(45, 100, 220)
+        Color32::from_rgb(52, 100, 176)
     }
 }
 
@@ -82,17 +82,41 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     });
 }
 
-fn status_color(s: Status, dark: bool) -> Color32 {
-    let a = if dark { 48 } else { 60 };
+/// Relleno translúcido y sobrio de cada estado en la tabla de carpetas.
+pub(crate) fn status_color(s: Status, dark: bool) -> Color32 {
+    let (r, g, b, ad, al) = match s {
+        // Contenido distinto: ámbar cálido.
+        Status::Different => (206, 156, 78, 30, 24),
+        // Igual contenido, distintos metadatos: violeta empolvado.
+        Status::MetaOnly => (150, 128, 198, 28, 22),
+        // Mismo texto, distintos saltos de línea: verde azulado.
+        Status::EolOnly => (78, 162, 156, 26, 20),
+        // Solo a un lado: azul y verde desaturados.
+        Status::LeftOnly => (92, 132, 202, 28, 22),
+        Status::RightOnly => (82, 156, 118, 26, 20),
+        Status::Same => return Color32::TRANSPARENT,
+    };
+    Color32::from_rgba_unmultiplied(r, g, b, if dark { ad } else { al })
+}
+
+/// Color legible de texto/icono para cada estado en el tema actual.
+pub(crate) fn status_text(s: Status, dark: bool) -> Color32 {
+    let pick = |d: (u8, u8, u8), l: (u8, u8, u8)| {
+        let (r, g, b) = if dark { d } else { l };
+        Color32::from_rgb(r, g, b)
+    };
     match s {
-        Status::Different => Color32::from_rgba_unmultiplied(255, 170, 40, a + 8),
-        // Igual contenido, distintos metadatos (fecha o permisos)
-        Status::MetaOnly => Color32::from_rgba_unmultiplied(160, 110, 255, a + 6),
-        // Mismo texto, distintos saltos de línea
-        Status::EolOnly => Color32::from_rgba_unmultiplied(0, 185, 190, a + 6),
-        Status::LeftOnly => Color32::from_rgba_unmultiplied(70, 130, 255, a),
-        Status::RightOnly => Color32::from_rgba_unmultiplied(60, 190, 120, a),
-        Status::Same => Color32::TRANSPARENT,
+        // Ámbar cálido.
+        Status::Different => pick((224, 184, 106), (128, 88, 16)),
+        // Violeta empolvado.
+        Status::MetaOnly => pick((184, 164, 232), (108, 86, 162)),
+        // Verde azulado.
+        Status::EolOnly => pick((116, 200, 194), (36, 128, 124)),
+        // Azul desaturado.
+        Status::LeftOnly => pick((136, 168, 232), (56, 102, 172)),
+        // Verde desaturado.
+        Status::RightOnly => pick((126, 196, 158), (42, 126, 88)),
+        Status::Same => pick((168, 122, 34), (128, 88, 16)),
     }
 }
 
@@ -349,7 +373,7 @@ struct CopyReport {
 #[derive(Clone, Copy)]
 enum OpKind {
     Copy,
-    Save { left: bool },
+    Save,
     Undo,
 }
 
@@ -469,11 +493,16 @@ struct App {
     msg: String,
     dark: bool,
     autostart: bool,
+    show_shortcuts: bool,
+    show_about: bool,
 }
 
 impl App {
     fn new() -> Self {
-        // Uso: cotejo <carpeta_izq> <carpeta_der>
+        // Prepara el motor de resaltado mientras se abre la ventana: el primer
+        // archivo con sintaxis ya no paga ese coste.
+        crate::highlight::prewarm();
+        // Uso: mirror-mirror <carpeta_izq> <carpeta_der>
         let args: Vec<String> = std::env::args().skip(1).collect();
         let autostart = args.len() >= 2;
         let mut cfg_l = SourceCfg::new();
@@ -533,6 +562,8 @@ impl App {
             msg: "Listo".into(),
             dark: true,
             autostart,
+            show_shortcuts: false,
+            show_about: false,
         }
     }
 
@@ -606,8 +637,17 @@ impl App {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let run = || -> Result<ScanResult, String> {
-                let mut fl = remote::connect(&sl).map_err(|e| format!("Izquierda: {e}"))?;
-                let mut fr = remote::connect(&sr).map_err(|e| format!("Derecha: {e}"))?;
+                // Conecta los dos lados en paralelo (el handshake remoto puede ser lento).
+                let (fl, fr) = std::thread::scope(|s| {
+                    let hl = s.spawn(|| remote::connect(&sl));
+                    let hr = s.spawn(|| remote::connect(&sr));
+                    (
+                        hl.join().unwrap_or_else(|_| Err("Falló la conexión izquierda".into())),
+                        hr.join().unwrap_or_else(|_| Err("Falló la conexión derecha".into())),
+                    )
+                });
+                let mut fl = fl.map_err(|e| format!("Izquierda: {e}"))?;
+                let mut fr = fr.map_err(|e| format!("Derecha: {e}"))?;
                 let entries = scan::compare(&mut *fl, &mut *fr, deep, meta_check, &cancel)?;
                 Ok(ScanResult { entries, git_l: git_for(&sl), git_r: git_for(&sr) })
             };
@@ -1122,7 +1162,7 @@ impl App {
         let (mut start, mut refresh, mut cancel) = (false, false, false);
         let mut pick_files = false;
         ui.horizontal(|ui| {
-            ui.heading(RichText::new("Cotejo").strong());
+            ui.heading(RichText::new("Mirror Mirror").strong());
             ui.label(RichText::new("comparador de carpetas, archivos y servidores remotos").weak());
         });
         ui.add_space(2.0);
@@ -1287,10 +1327,10 @@ impl App {
         if self.git_l.is_some() || self.git_r.is_some() || remote_l.is_some() || remote_r.is_some() {
             let mut clicked: Option<(bool, String)> = None;
             ui.columns(2, |c| {
-                if let Some(b) = git_card(&mut c[0], &self.git_l, remote_l.as_deref()) {
+                if let Some(b) = git_card(&mut c[0], "git_izq", &self.git_l, remote_l.as_deref()) {
                     clicked = Some((true, b));
                 }
-                if let Some(b) = git_card(&mut c[1], &self.git_r, remote_r.as_deref()) {
+                if let Some(b) = git_card(&mut c[1], "git_der", &self.git_r, remote_r.as_deref()) {
                     clicked = Some((false, b));
                 }
             });
@@ -1306,19 +1346,19 @@ impl App {
         let count = |s: Status| self.entries.iter().filter(|e| !e.is_dir && e.status == s).count();
         ui.horizontal(|ui| {
             chip(ui, &format!("{} iguales", count(Status::Same)), ui.visuals().widgets.inactive.bg_fill, ui.visuals().text_color());
-            chip(ui, &format!("{} diferentes", count(Status::Different)), status_color(Status::Different, dark), ui.visuals().text_color())
+            chip(ui, &format!("{} diferentes", count(Status::Different)), status_color(Status::Different, dark), status_text(Status::Different, dark))
                 .on_hover_text("El contenido es distinto");
             let (n_meta, n_eol) = (count(Status::MetaOnly), count(Status::EolOnly));
             if n_meta > 0 {
-                chip(ui, &format!("{n_meta} solo metadatos"), status_color(Status::MetaOnly, dark), ui.visuals().text_color())
+                chip(ui, &format!("{n_meta} solo metadatos"), status_color(Status::MetaOnly, dark), status_text(Status::MetaOnly, dark))
                     .on_hover_text("Contenido idéntico; difieren la fecha de modificación o los permisos");
             }
             if n_eol > 0 {
-                chip(ui, &format!("{n_eol} solo saltos de línea"), status_color(Status::EolOnly, dark), ui.visuals().text_color())
+                chip(ui, &format!("{n_eol} solo saltos de línea"), status_color(Status::EolOnly, dark), status_text(Status::EolOnly, dark))
                     .on_hover_text("El texto es igual; difieren los saltos de línea (LF, CRLF…)");
             }
-            chip(ui, &format!("{} solo a la izquierda", count(Status::LeftOnly)), status_color(Status::LeftOnly, dark), ui.visuals().text_color());
-            chip(ui, &format!("{} solo a la derecha", count(Status::RightOnly)), status_color(Status::RightOnly, dark), ui.visuals().text_color());
+            chip(ui, &format!("{} solo a la izquierda", count(Status::LeftOnly)), status_color(Status::LeftOnly, dark), status_text(Status::LeftOnly, dark));
+            chip(ui, &format!("{} solo a la derecha", count(Status::RightOnly)), status_color(Status::RightOnly, dark), status_text(Status::RightOnly, dark));
             ui.label(RichText::new("Clic: seleccionar · Ctrl+clic: varios · Doble clic: diferencias · Clic derecho: copiar").weak().size(12.0));
         });
         ui.add_space(2.0);
@@ -1438,6 +1478,7 @@ impl App {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             egui::ScrollArea::vertical()
+                .id_salt("tabla_carpetas")
                 .auto_shrink([false, false])
                 .show_rows(ui, ROW_H, visible.len(), |ui, range| {
                     for &i in &visible[range] {
@@ -1446,19 +1487,30 @@ impl App {
                             ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
                         let p = ui.painter().clone();
                         p.rect_filled(rect, 0.0, status_color(e.status, dark));
+                        // Carpeta que contiene diferencias (aunque ella misma exista en ambos lados).
+                        let folder_diff = e.is_dir && e.has_diff && e.status == Status::Same;
+                        if folder_diff {
+                            p.rect_filled(rect, 0.0, status_color(Status::Different, dark));
+                        }
                         if resp.hovered() {
                             p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(128, 128, 128, 22));
                         }
                         if self.selected.contains(&i) {
-                            p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(79, 134, 247, 38));
-                            p.rect_stroke(rect, 0.0, Stroke::new(1.0, acc));
+                            p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(96, 140, 214, if dark { 52 } else { 40 }));
+                            p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, acc));
                         }
 
                         let mid = 40.0;
                         let half = (rect.width() - mid) / 2.0;
                         let lr = Rect::from_min_size(rect.min, vec2(half, ROW_H));
                         let rr = Rect::from_min_size(pos2(rect.min.x + half + mid, rect.min.y), vec2(half, ROW_H));
-                        let text_col = if e.status == Status::Same { dim } else { fg };
+                        let text_col = if folder_diff {
+                            status_text(Status::Different, dark)
+                        } else if e.status == Status::Same {
+                            dim
+                        } else {
+                            fg
+                        };
                         let name = e.rel.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
 
                         if let Some(m) = &e.left {
@@ -1477,7 +1529,14 @@ impl App {
                             Status::LeftOnly => Icon::TriL,
                             Status::RightOnly => Icon::TriR,
                         };
-                        paint_icon(&p, Rect::from_center_size(rect.center(), vec2(12.0, 12.0)), glyph, text_col);
+                        let icon_col = if folder_diff {
+                            status_text(Status::Different, dark)
+                        } else if e.status == Status::Same {
+                            dim
+                        } else {
+                            status_text(e.status, dark)
+                        };
+                        paint_icon(&p, Rect::from_center_size(rect.center(), vec2(12.0, 12.0)), glyph, icon_col);
 
                         // ¿El clic fue sobre el triángulo de una carpeta?
                         let on_tri = |side: Rect| -> bool {
@@ -1735,17 +1794,8 @@ fn chip(ui: &mut Ui, text: &str, fill: Color32, fg: Color32) -> egui::Response {
         .response
 }
 
-/// Chip en el que se puede hacer clic. Devuelve `true` si se pulsó.
-fn chip_button(ui: &mut Ui, text: &str, fill: Color32, fg: Color32, tip: &str) -> bool {
-    let r = chip(ui, text, fill, fg);
-    ui.interact(r.rect, r.id.with("click"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(tip)
-        .clicked()
-}
-
 /// Tarjeta de información de git de un lado. Devuelve la rama pulsada, si hay.
-fn git_card(ui: &mut Ui, info: &Option<GitInfo>, remote: Option<&str>) -> Option<String> {
+fn git_card(ui: &mut Ui, id: &str, info: &Option<GitInfo>, remote: Option<&str>) -> Option<String> {
     let dark = ui.visuals().dark_mode;
     let mut clicked: Option<String> = None;
     Frame::group(ui.style()).show(ui, |ui| {
@@ -1791,34 +1841,40 @@ fn git_card(ui: &mut Ui, info: &Option<GitInfo>, remote: Option<&str>) -> Option
             ui.label(RichText::new(&g.head_summary).weak().size(12.0));
         }
         if g.branches.len() > 1 || g.snapshot.is_some() {
-            egui::CollapsingHeader::new(format!("{} ramas locales — clic para cargar una", g.branches.len()))
-                .default_open(true)
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
+            // Lista desplegable para elegir la rama que se carga en este lado.
+            let current_label = if let Some(s) = &g.snapshot {
+                format!("{s} (solo lectura)")
+            } else {
+                current.clone()
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Rama:").weak());
+                egui::ComboBox::from_id_salt(id)
+                    .selected_text(current_label)
+                    .width(220.0)
+                    .show_ui(ui, |ui| {
                         for b in &g.branches {
-                            let (fill, fg) = if b.name == current {
-                                (accent(dark), Color32::WHITE)
-                            } else {
-                                (ui.visuals().widgets.inactive.bg_fill, ui.visuals().text_color())
-                            };
-                            let hint = if b.is_head && g.snapshot.is_some() {
-                                "Clic para volver a la carpeta de trabajo"
-                            } else if b.name == current {
-                                "Rama cargada"
-                            } else {
-                                "Clic para cargar esta rama"
-                            };
                             let label = if b.is_head && g.snapshot.is_some() {
-                                format!("{} (trabajo)", b.name)
+                                format!("{} (carpeta de trabajo)", b.name)
                             } else {
                                 b.name.clone()
                             };
-                            if chip_button(ui, &label, fill, fg, &format!("{}\n{hint}", b.summary)) {
+                            let hint = if b.is_head && g.snapshot.is_some() {
+                                "Volver a la carpeta de trabajo"
+                            } else if b.name == current {
+                                "Rama cargada"
+                            } else {
+                                "Cargar esta rama"
+                            };
+                            let resp = ui
+                                .selectable_label(b.name == current, label)
+                                .on_hover_text(format!("{}\n{hint}", b.summary));
+                            if resp.clicked() {
                                 clicked = Some(b.name.clone());
                             }
                         }
                     });
-                });
+            });
         }
         ui.label(RichText::new(g.root.display().to_string()).weak().size(11.0));
     });
@@ -1868,7 +1924,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll(ctx);
         self.poll_trees();
-        self.poll_tabs();
+        self.poll_tabs(ctx);
         if ctx.input(|i| i.key_pressed(egui::Key::F5)) {
             self.refresh(ctx);
         }
@@ -1877,7 +1933,7 @@ impl eframe::App for App {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             let text = if self.copying {
                 let verb = match self.op_kind {
-                    OpKind::Save { .. } => "Guardando",
+                    OpKind::Save => "Guardando",
                     OpKind::Undo => "Restaurando",
                     OpKind::Copy => "Copiando",
                 };

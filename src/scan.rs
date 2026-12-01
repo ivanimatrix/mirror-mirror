@@ -1,4 +1,4 @@
-use crate::remote::{Fs, CANCELLED};
+use crate::remote::{Fs, Listing, CANCELLED};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::collections::{BTreeSet, HashSet};
 use std::fs::File;
@@ -12,6 +12,8 @@ pub const MAX_TEXT: u64 = 10 * 1024 * 1024;
 const DEEP_MAX: u64 = 64 * 1024 * 1024;
 /// Tamaño máximo de archivo para averiguar si solo difiere en saltos de línea.
 const EOL_MAX: u64 = 8 * 1024 * 1024;
+/// Hasta este tamaño se lee una sola vez en memoria (comparar contenido y saltos de línea).
+const LOCAL_READ: u64 = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
@@ -121,8 +123,73 @@ fn meta_differs(left: &dyn Fs, right: &dyn Fs, m1: &Meta, m2: &Meta) -> bool {
     false
 }
 
-/// Estado de un archivo que existe en los dos lados: igual, distinto de contenido,
-/// distinto solo en saltos de línea, o igual salvo metadatos.
+/// ¿Difieren los metadatos locales (permisos o fecha de modificación)?
+fn local_meta_differs(m1: &Meta, m2: &Meta) -> bool {
+    if let (Some(a), Some(b)) = (m1.mode, m2.mode) {
+        if a & 0o777 != b & 0o777 {
+            return true;
+        }
+    }
+    if let (Some(a), Some(b)) = (m1.modified, m2.modified) {
+        // LocalFs considera iguales fechas con 2 s de diferencia.
+        let diff = match a.duration_since(b) {
+            Ok(d) => d,
+            Err(e) => e.duration(),
+        };
+        if diff.as_secs() > 2 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Clasifica dos archivos locales leyendo cada uno una sola vez.
+/// Se usa en paralelo desde varios hilos, sin tocar los orígenes (`Fs`).
+fn classify_local(
+    pa: &Path,
+    pb: &Path,
+    m1: &Meta,
+    m2: &Meta,
+    meta_check: bool,
+) -> Status {
+    if m1.size != m2.size {
+        return Status::Different;
+    }
+    let equal = if m1.size <= LOCAL_READ {
+        match (std::fs::read(pa), std::fs::read(pb)) {
+            (Ok(x), Ok(y)) => {
+                if x == y {
+                    true
+                } else if looks_text(&x) && looks_text(&y) && normalize_eol(&x) == normalize_eol(&y) {
+                    return Status::EolOnly;
+                } else {
+                    return Status::Different;
+                }
+            }
+            _ => false,
+        }
+    } else {
+        files_equal(pa, pb)
+    };
+    if !equal {
+        // Archivos grandes: comprobar si solo cambian los saltos de línea.
+        if m1.size <= EOL_MAX {
+            if let (Ok(x), Ok(y)) = (std::fs::read(pa), std::fs::read(pb)) {
+                if looks_text(&x) && looks_text(&y) && normalize_eol(&x) == normalize_eol(&y) {
+                    return Status::EolOnly;
+                }
+            }
+        }
+        return Status::Different;
+    }
+    if meta_check && local_meta_differs(m1, m2) {
+        Status::MetaOnly
+    } else {
+        Status::Same
+    }
+}
+
+
 fn classify_file(
     left: &mut dyn Fs,
     right: &mut dyn Fs,
@@ -181,10 +248,30 @@ pub fn compare(
     meta_check: bool,
     cancel: &AtomicBool,
 ) -> Result<Vec<Entry>, String> {
-    let a = left.list(cancel).map_err(|e| format!("Izquierda: {e}"))?;
-    let b = right.list(cancel).map_err(|e| format!("Derecha: {e}"))?;
+    // Lista las dos carpetas en paralelo (cada una en su propio hilo).
+    let (a, b) = std::thread::scope(|s| -> Result<(Listing, Listing), String> {
+        let ha = s.spawn(|| left.list(cancel));
+        let hb = s.spawn(|| right.list(cancel));
+        let a = ha
+            .join()
+            .map_err(|_| "Izquierda: falló el listado".to_string())?
+            .map_err(|e| format!("Izquierda: {e}"))?;
+        let b = hb
+            .join()
+            .map_err(|_| "Derecha: falló el listado".to_string())?
+            .map_err(|e| format!("Derecha: {e}"))?;
+        Ok((a, b))
+    })?;
     let keys: BTreeSet<&PathBuf> = a.keys().chain(b.keys()).collect();
 
+    struct Pending {
+        idx: usize,
+        pa: PathBuf,
+        pb: PathBuf,
+        m1: Meta,
+        m2: Meta,
+    }
+    let mut pending: Vec<Pending> = Vec::new();
     let mut out = Vec::with_capacity(keys.len());
     for k in keys {
         if cancel.load(Ordering::Relaxed) {
@@ -199,6 +286,11 @@ pub fn compare(
                 if d1 != d2 {
                     Status::Different
                 } else if *d1 {
+                    Status::Same
+                } else if let (Some(pa), Some(pb)) = (left.local_path(k), right.local_path(k)) {
+                    // Archivos locales en ambos lados: se clasifican después, en paralelo.
+                    let idx = out.len();
+                    pending.push(Pending { idx, pa, pb, m1: m1.clone(), m2: m2.clone() });
                     Status::Same
                 } else {
                     classify_file(left, right, k, m1, m2, deep, meta_check)
@@ -215,6 +307,35 @@ pub fn compare(
             status,
             has_diff: false,
         });
+    }
+
+    // Compara en paralelo el contenido de los archivos locales (lo más costoso).
+    if !pending.is_empty() {
+        let nthreads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, 8)
+            .min(pending.len());
+        let chunk = pending.len().div_ceil(nthreads);
+        let results: Vec<(usize, Status)> = std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for part in pending.chunks(chunk) {
+                handles.push(s.spawn(move || {
+                    part.iter()
+                        .map(|p| (p.idx, classify_local(&p.pa, &p.pb, &p.m1, &p.m2, meta_check)))
+                        .collect::<Vec<_>>()
+                }));
+            }
+            handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        });
+        for (idx, status) in results {
+            if let Some(e) = out.get_mut(idx) {
+                e.status = status;
+            }
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
     }
 
     // Marca las carpetas que contienen diferencias.

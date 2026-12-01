@@ -3,8 +3,8 @@
 //! En cuanto se elige una carpeta (a la izquierda o a la derecha) se muestra su contenido
 //! en el panel, sin esperar a pulsar «Comparar».
 
-use crate::scan::Meta;
-use crate::{paint_side, App, ORANGE};
+use crate::scan::{Entry, Meta, Status};
+use crate::{paint_side, status_color, status_text, App, ORANGE};
 use eframe::egui::{self, vec2, FontId, Frame, RichText, Sense, Ui};
 use crate::remote;
 use std::collections::HashSet;
@@ -184,15 +184,27 @@ impl App {
             return;
         }
         ui.columns(2, |c| {
-            tree_side(&mut c[0], "arbol_izq", "Izquierda", &mut self.tree_l);
-            tree_side(&mut c[1], "arbol_der", "Derecha", &mut self.tree_r);
+            tree_side(&mut c[0], "arbol_izq", "Izquierda", &mut self.tree_l, &self.entries);
+            tree_side(&mut c[1], "arbol_der", "Derecha", &mut self.tree_r, &self.entries);
         });
     }
 }
 
+/// Rutas (archivos y carpetas) que tienen diferencias, según la última comparación.
+/// `Entry::has_diff` ya marca tanto los archivos distintos como las carpetas que los contienen.
+fn paths_with_diffs(entries: &[Entry]) -> HashSet<PathBuf> {
+    entries
+        .iter()
+        .filter(|e| e.has_diff)
+        .map(|e| e.rel.clone())
+        .collect()
+}
+
 /// Un lado del listado: cabecera y árbol de carpetas que se pueden expandir y contraer.
-fn tree_side(ui: &mut Ui, id: &str, title: &str, t: &mut SideTree) {
+fn tree_side(ui: &mut Ui, id: &str, title: &str, t: &mut SideTree, entries: &[Entry]) {
     let (mut expand_all, mut collapse_all) = (false, false);
+    // Carpetas (y archivos) con diferencias: se resaltan en el listado.
+    let diffs = paths_with_diffs(entries);
     Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -253,6 +265,7 @@ fn tree_side(ui: &mut Ui, id: &str, title: &str, t: &mut SideTree) {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             egui::ScrollArea::vertical()
+                .id_salt(id)
                 .auto_shrink([false, false])
                 .show_rows(ui, TREE_ROW_H, visible.len(), |ui, range| {
                     for &i in &visible[range] {
@@ -260,13 +273,20 @@ fn tree_side(ui: &mut Ui, id: &str, title: &str, t: &mut SideTree) {
                         let (rect, resp) =
                             ui.allocate_exact_size(vec2(ui.available_width(), TREE_ROW_H), Sense::click());
                         let p = ui.painter().clone();
+                        let name = r.rel.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        // Resaltado de carpetas (y archivos) con diferencias.
+                        let dark = ui.visuals().dark_mode;
+                        let has_diff = diffs.contains(&r.rel);
+                        if has_diff {
+                            p.rect_filled(rect, 0.0, status_color(Status::Different, dark));
+                        }
                         if resp.hovered() {
                             p.rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(128, 128, 128, 24));
                         }
-                        let name = r.rel.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         let meta = Meta { size: r.size, modified: r.modified, mode: None };
                         let open = t.expanded.contains(&r.rel);
-                        paint_side(&p, rect, &name, r.depth, r.is_dir, open, &meta, false, fg, dim, &font);
+                        let name_fg = if has_diff { status_text(Status::Different, dark) } else { fg };
+                        paint_side(&p, rect, &name, r.depth, r.is_dir, open, &meta, false, name_fg, dim, &font);
                         if r.is_dir && resp.clicked() {
                             toggle = Some(r.rel.clone());
                         }

@@ -29,6 +29,13 @@ fn sets() -> &'static (SyntaxSet, ThemeSet) {
     SETS.get_or_init(|| (SyntaxSet::load_defaults_newlines(), ThemeSet::load_defaults()))
 }
 
+/// Carga el motor de resaltado en segundo plano para que el primer uso sea rápido.
+pub fn prewarm() {
+    std::thread::spawn(|| {
+        let _ = sets();
+    });
+}
+
 /// Resalta `text` según la extensión (o el nombre) de `file_name`. `None` si el tipo
 /// no se reconoce o el archivo es demasiado grande.
 pub fn highlight(text: &str, file_name: &str) -> Option<Highlighted> {

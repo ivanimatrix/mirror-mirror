@@ -84,7 +84,7 @@ impl Spec {
     }
 }
 
-pub trait Fs {
+pub trait Fs: Send {
     /// Lista recursivamente la carpeta raíz (ignora `.git`). Debe revisar `cancel`.
     fn list(&mut self, cancel: &AtomicBool) -> Result<Listing, String>;
     /// Lee un archivo completo (error si supera `max` bytes).
@@ -196,7 +196,7 @@ impl Fs for LocalFs {
         let it = WalkDir::new(&self.root)
             .min_depth(1)
             .into_iter()
-            .filter_entry(|e| e.file_name().to_string_lossy() != ".git");
+            .filter_entry(|e| e.file_name() != std::ffi::OsStr::new(".git"));
         for e in it.flatten() {
             if cancelled(cancel) {
                 return Err(CANCELLED.into());

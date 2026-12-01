@@ -1,5 +1,6 @@
-//! Vista de diferencias de un archivo con fusión por bloques y por líneas
-//! seleccionadas (como en Beyond Compare), con deshacer/rehacer en memoria.
+//! Vista única de comparación de archivos (como en Beyond Compare): filas
+//! alineadas con números de línea, edición directa en cualquiera de los dos lados
+//! y fusión por bloques o líneas seleccionadas, con deshacer/rehacer en memoria.
 
 use crate::analysis::{Eol, FileInfo};
 use crate::highlight::{Highlighted, Line};
@@ -22,8 +23,9 @@ pub enum Kind {
 }
 
 pub struct Row {
-    pub l: Option<(usize, String)>,
-    pub r: Option<(usize, String)>,
+    /// Número de línea (base 1) de cada lado; el texto vive en `lines_l`/`lines_r`.
+    pub l: Option<usize>,
+    pub r: Option<usize>,
     pub kind: Kind,
 }
 
@@ -53,6 +55,42 @@ pub struct Search {
     pub goto_focus: bool,
 }
 
+fn char_to_byte(s: &str, col: usize) -> usize {
+    s.char_indices().nth(col).map_or(s.len(), |(i, _)| i)
+}
+
+fn slice_chars(s: &str, a: usize, b: usize) -> String {
+    let start = char_to_byte(s, a);
+    let end = char_to_byte(s, b);
+    s.get(start..end.min(s.len())).unwrap_or("").to_string()
+}
+
+/// Ancho en celdas de un carácter (los tabuladores ocupan cuatro).
+fn cell_width(c: char) -> usize {
+    if c == '\t' { 4 } else { 1 }
+}
+
+/// Posición horizontal (en píxeles) de la columna `col` dentro del texto.
+fn col_to_x(text: &str, col: usize, cw: f32) -> f32 {
+    text.chars().take(col).map(cell_width).sum::<usize>() as f32 * cw
+}
+
+/// Columna más cercana a una posición horizontal dentro del texto.
+fn x_to_col(text: &str, x: f32, cw: f32) -> usize {
+    if x <= 0.0 {
+        return 0;
+    }
+    let mut acc = 0.0;
+    for (i, c) in text.chars().enumerate() {
+        let w = cell_width(c) as f32 * cw;
+        if x < acc + w * 0.5 {
+            return i;
+        }
+        acc += w;
+    }
+    text.chars().count()
+}
+
 fn item_row(it: &Item) -> usize {
     match it {
         Item::Row(i) => *i,
@@ -60,12 +98,61 @@ fn item_row(it: &Item) -> usize {
     }
 }
 
+/// Límites (en caracteres) de la palabra que está en la columna `col`.
+fn word_bounds(text: &str, col: usize) -> (usize, usize) {
+    let chars: Vec<char> = text.chars().collect();
+    let len = chars.len();
+    if len == 0 {
+        return (0, 0);
+    }
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let c = col.min(len.saturating_sub(1));
+    if col >= len || !is_word(chars[c]) {
+        // Sin palabra: se elige el carácter bajo el cursor.
+        return (c, (c + 1).min(len));
+    }
+    let mut start = c;
+    while start > 0 && is_word(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = c;
+    while end < len && is_word(chars[end]) {
+        end += 1;
+    }
+    (start, end)
+}
+
+/// Posición del cursor de edición dentro de la vista alineada.
+#[derive(Clone, Copy, Debug)]
+pub struct Caret {
+    pub left: bool,
+    /// Línea base 0 del archivo de ese lado.
+    pub line: usize,
+    /// Columna en caracteres (no bytes).
+    pub col: usize,
+    pub anchor_line: usize,
+    pub anchor_col: usize,
+    /// Columna que se intenta conservar al subir o bajar.
+    pub preferred_col: Option<usize>,
+}
+
+impl Default for Caret {
+    fn default() -> Self {
+        Self {
+            left: true,
+            line: 0,
+            col: 0,
+            anchor_line: 0,
+            anchor_col: 0,
+            preferred_col: None,
+        }
+    }
+}
+
 /// Estado del contenido antes de una fusión (para deshacer/rehacer).
 struct Snap {
     lines_l: Vec<String>,
     lines_r: Vec<String>,
-    dirty_l: bool,
-    dirty_r: bool,
     applied_l: BTreeSet<usize>,
     applied_r: BTreeSet<usize>,
     eol_l: &'static str,
@@ -87,6 +174,32 @@ pub struct DiffView {
     pub note: Option<String>,
     /// `false` si el archivo no es UTF-8 válido: se puede ver pero no editar.
     pub editable: bool,
+    /// Texto que se edita en cada lado (se sincroniza con `lines_l`/`lines_r`).
+    pub buf_l: String,
+    pub buf_r: String,
+    /// Cursor de edición de la vista alineada (el mismo editor para ver y escribir).
+    pub caret: Caret,
+    /// Momento de la última edición de texto, para recalcular las diferencias al pausar.
+    pub last_edit: Option<f64>,
+    /// Sube con cada cambio de contenido; la pestaña lo usa para refrescar el resaltado.
+    pub edit_version: u64,
+    /// Dar el foco al editor en el próximo dibujo (tras «Ir a línea» o navegar).
+    pub focus_editor: bool,
+    /// Control de la ráfaga de escritura para agrupar el deshacer.
+    typing_time: f64,
+    typing_side: bool,
+    typing_line: usize,
+    /// Texto de referencia (cargado o guardado) para saber si hay cambios pendientes.
+    /// Comparar cadenas es mucho más rápido que comparar línea a línea en cada tecla.
+    saved_buf_l: String,
+    saved_buf_r: String,
+    /// Las líneas de edición están desfasadas respecto al buffer (hay que materializarlas).
+    lines_stale_l: bool,
+    lines_stale_r: bool,
+    saved_eol_l: &'static str,
+    saved_eol_r: &'static str,
+    saved_trail_l: bool,
+    saved_trail_r: bool,
     pub eol_l: &'static str,
     pub eol_r: &'static str,
     pub trail_l: bool,
@@ -109,6 +222,8 @@ pub struct DiffView {
     /// Filas seleccionadas.
     pub sel: BTreeSet<usize>,
     pub anchor: Option<usize>,
+    /// Mostrar la selección como filas completas (no como selección de texto).
+    pub row_sel: bool,
     /// Líneas (base 0) que se pasaron desde el otro lado: se marcan para ver el resultado.
     pub applied_l: BTreeSet<usize>,
     pub applied_r: BTreeSet<usize>,
@@ -120,8 +235,10 @@ pub struct DiffView {
     expanded: Vec<(usize, usize)>,
     /// Fila de inicio de la última diferencia a la que se navegó.
     pub nav_row: Option<usize>,
-    /// Fila a la que hay que desplazar la vista en el próximo dibujo.
+    /// Fila a la que hay que desplazar la vista en el próximo dibujo (navegación).
     pub scroll_to: Option<usize>,
+    /// Fila del cursor que quedó fuera de la vista y hay que mostrar.
+    caret_scroll: Option<usize>,
     /// Búsqueda y «Ir a línea» de cada lado.
     pub search_l: Search,
     pub search_r: Search,
@@ -133,6 +250,8 @@ pub struct DiffView {
     view_first: usize,
     view_len: usize,
     dragging: bool,
+    /// El arrastre actual selecciona texto (no filas completas).
+    text_drag: bool,
     history: Vec<Snap>,
     future: Vec<Snap>,
 }
@@ -148,6 +267,23 @@ impl DiffView {
             removed: 0,
             note: Some(note),
             editable: false,
+            buf_l: String::new(),
+            buf_r: String::new(),
+            caret: Caret::default(),
+            last_edit: None,
+            edit_version: 0,
+            focus_editor: false,
+            typing_time: f64::NEG_INFINITY,
+            typing_side: true,
+            typing_line: 0,
+            saved_buf_l: String::new(),
+            saved_buf_r: String::new(),
+            lines_stale_l: false,
+            lines_stale_r: false,
+            saved_eol_l: "\n",
+            saved_eol_r: "\n",
+            saved_trail_l: true,
+            saved_trail_r: true,
             eol_l: "\n",
             eol_r: "\n",
             trail_l: true,
@@ -166,6 +302,7 @@ impl DiffView {
             span_cache: HashMap::new(),
             sel: BTreeSet::new(),
             anchor: None,
+            row_sel: false,
             applied_l: BTreeSet::new(),
             applied_r: BTreeSet::new(),
             show_all: true,
@@ -178,9 +315,11 @@ impl DiffView {
             goto_mark: None,
             nav_row: None,
             scroll_to: None,
+            caret_scroll: None,
             view_first: 0,
             view_len: 0,
             dragging: false,
+            text_drag: false,
             history: vec![],
             future: vec![],
         }
@@ -201,8 +340,8 @@ impl DiffView {
         }
         let mut d = Self::with_note(String::new());
         d.note = None;
-        d.lines_l = a.lines().map(String::from).collect();
-        d.lines_r = b.lines().map(String::from).collect();
+        d.lines_l = Self::lines_of(a);
+        d.lines_r = Self::lines_of(b);
         d.editable = editable;
         d.eol_l = eol_l;
         d.eol_r = eol_r;
@@ -210,20 +349,108 @@ impl DiffView {
         d.trail_r = trail_r;
         d.exists_l = has_l;
         d.exists_r = has_r;
+        d.refresh_buffers();
+        // Referencia inicial: lo recién cargado. Cualquier edición posterior se considera cambio.
+        d.saved_buf_l = d.buf_l.clone();
+        d.saved_buf_r = d.buf_r.clone();
+        d.saved_eol_l = eol_l;
+        d.saved_eol_r = eol_r;
+        d.saved_trail_l = trail_l;
+        d.saved_trail_r = trail_r;
         d.recompute();
         d
     }
 
+    /// Divide el texto en líneas; un archivo vacío conserva una línea vacía editable.
+    fn lines_of(text: &str) -> Vec<String> {
+        if text.is_empty() {
+            vec![String::new()]
+        } else {
+            text.lines().map(String::from).collect()
+        }
+    }
+
+    /// Escribe el texto de un lado reutilizando el buffer (evita reservar en cada tecla).
+    fn write_text_of(lines: &[String], trail: bool, out: &mut String) {
+        out.clear();
+        let mut len = 0usize;
+        for line in lines {
+            len += line.len() + 1;
+        }
+        out.reserve(len + usize::from(trail));
+        for (i, line) in lines.iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            out.push_str(line);
+        }
+        if trail && !lines.is_empty() {
+            out.push('\n');
+        }
+    }
+
+    /// Regenera los buffers de edición desde el contenido actual.
+    fn refresh_buffers(&mut self) {
+        Self::write_text_of(&self.lines_l, self.trail_l, &mut self.buf_l);
+        Self::write_text_of(&self.lines_r, self.trail_r, &mut self.buf_r);
+        self.lines_stale_l = false;
+        self.lines_stale_r = false;
+    }
+
+    /// Materializa las líneas desde el buffer de edición si quedaron desfasadas.
+    fn sync_lines(&mut self, left: bool) {
+        let stale = if left { self.lines_stale_l } else { self.lines_stale_r };
+        if !stale {
+            return;
+        }
+        let buf = if left { &self.buf_l } else { &self.buf_r };
+        let trail = if left { self.trail_l } else { self.trail_r };
+        let lines: Vec<String> = if buf.is_empty() {
+            vec![String::new()]
+        } else {
+            let mut v: Vec<String> = buf.split('\n').map(String::from).collect();
+            if trail {
+                v.pop();
+            }
+            v
+        };
+        if left {
+            self.lines_l = lines;
+            self.lines_stale_l = false;
+        } else {
+            self.lines_r = lines;
+            self.lines_stale_r = false;
+        }
+    }
+
+    /// Materializa las líneas de los dos lados.
+    fn sync_lines_all(&mut self) {
+        self.sync_lines(true);
+        self.sync_lines(false);
+    }
+
+    /// Recalcula si hay cambios pendientes comparando con lo cargado/guardado.
+    /// Compara el texto completo (rápido) en vez de línea a línea en cada tecla.
+    fn refresh_dirty(&mut self) {
+        self.dirty_l = self.buf_l != self.saved_buf_l
+            || self.eol_l != self.saved_eol_l
+            || self.trail_l != self.saved_trail_l;
+        self.dirty_r = self.buf_r != self.saved_buf_r
+            || self.eol_r != self.saved_eol_r
+            || self.trail_r != self.saved_trail_r;
+    }
+
     /// Recalcula filas y bloques a partir del contenido actual de ambos lados.
     pub fn recompute(&mut self) {
+        self.sync_lines_all();
         let (rows, added, removed) = {
             let al: Vec<&str> = self.lines_l.iter().map(|s| s.as_str()).collect();
             let bl: Vec<&str> = self.lines_r.iter().map(|s| s.as_str()).collect();
             let ops = capture_diff_slices(Algorithm::Myers, &al[..], &bl[..]);
             let mut rows = Vec::new();
             let (mut added, mut removed) = (0usize, 0usize);
-            let left = |i: usize| Some((i + 1, al[i].to_string()));
-            let right = |i: usize| Some((i + 1, bl[i].to_string()));
+            let left = |i: usize| Some(i + 1);
+            let right = |i: usize| Some(i + 1);
 
             for op in ops {
                 match op {
@@ -315,12 +542,15 @@ impl DiffView {
         let needle = if case { query } else { query.to_lowercase() };
         let mut matches = Vec::new();
         if !needle.is_empty() {
+            let lines = if left { &self.lines_l } else { &self.lines_r };
             for (i, row) in self.rows.iter().enumerate() {
-                let line = if left { &row.l } else { &row.r };
-                if let Some((_, t)) = line {
-                    let hit = if case { t.contains(&needle) } else { t.to_lowercase().contains(&needle) };
-                    if hit {
-                        matches.push(i);
+                let line = if left { row.l } else { row.r };
+                if let Some(n) = line {
+                    if let Some(t) = lines.get(n - 1) {
+                        let hit = if case { t.contains(&needle) } else { t.to_lowercase().contains(&needle) };
+                        if hit {
+                            matches.push(i);
+                        }
                     }
                 }
             }
@@ -344,6 +574,13 @@ impl DiffView {
         };
         if let Some(row) = row {
             self.focus_left = left;
+            let line = self
+                .rows
+                .get(row)
+                .and_then(|r| if left { r.l } else { r.r });
+            if let Some(n) = line {
+                self.set_caret(left, n.saturating_sub(1), 0, false);
+            }
             self.reveal_row(row);
             self.scroll_to = Some(row);
         }
@@ -375,14 +612,16 @@ impl DiffView {
             return Err(format!("La línea debe estar entre 1 y {total}"));
         }
         let row = self.rows.iter().position(|r| {
-            let l = if left { &r.l } else { &r.r };
-            l.as_ref().is_some_and(|(k, _)| *k == n)
+            let l = if left { r.l } else { r.r };
+            l == Some(n)
         });
         let Some(row) = row else {
             return Err("No se encontró la línea".into());
         };
         self.goto_mark = Some((left, row));
         self.focus_left = left;
+        self.set_caret(left, n - 1, 0, false);
+        self.focus_editor = true;
         self.reveal_row(row);
         self.scroll_to = Some(row);
         Ok(())
@@ -437,6 +676,14 @@ impl DiffView {
     fn go_hunk(&mut self, idx: usize) {
         let start = self.hunks[idx].0;
         self.nav_row = Some(start);
+        self.focus_editor = true;
+        if let Some(row) = self.rows.get(start) {
+            if let Some(n) = row.l {
+                self.set_caret(true, n.saturating_sub(1), 0, false);
+            } else if let Some(n) = row.r {
+                self.set_caret(false, n.saturating_sub(1), 0, false);
+            }
+        }
         self.scroll_to = Some(start);
     }
 
@@ -489,8 +736,8 @@ impl DiffView {
             mark(&mut keep, s, e);
         }
         for (i, row) in self.rows.iter().enumerate() {
-            let applied = row.l.as_ref().is_some_and(|(x, _)| self.applied_l.contains(&(x - 1)))
-                || row.r.as_ref().is_some_and(|(x, _)| self.applied_r.contains(&(x - 1)));
+            let applied = row.l.is_some_and(|x| self.applied_l.contains(&(x - 1)))
+                || row.r.is_some_and(|x| self.applied_r.contains(&(x - 1)));
             if applied {
                 mark(&mut keep, i, i + 1);
             }
@@ -530,43 +777,52 @@ impl DiffView {
         let mut new_applied: BTreeSet<usize> = BTreeSet::new();
         for (i, row) in self.rows.iter().enumerate() {
             let take_src = chosen.contains(&i);
-            let src = match (to_right, take_src) {
-                (true, true) | (false, false) => &row.l,
-                (true, false) | (false, true) => &row.r,
+            // El texto se toma del modelo actual, no de la copia guardada en la fila.
+            let src_left = to_right == take_src;
+            let src_n = match (to_right, take_src) {
+                (true, true) | (false, false) => row.l,
+                (true, false) | (false, true) => row.r,
             };
-            let dest_n = if to_right { row.r.as_ref() } else { row.l.as_ref() }.map(|(n, _)| *n);
-            if let Some((_, t)) = src {
-                let idx = out.len();
-                out.push(t.clone());
-                let replaced = take_src && row.kind != Kind::Same;
-                let keep_mark = !replaced && dest_n.is_some_and(|n| old_applied.contains(&(n - 1)));
-                if replaced || keep_mark {
-                    new_applied.insert(idx);
+            let dest_n = if to_right { row.r } else { row.l };
+            if let Some(n) = src_n {
+                let text = if src_left {
+                    self.lines_l.get(n - 1)
+                } else {
+                    self.lines_r.get(n - 1)
+                };
+                if let Some(t) = text {
+                    let idx = out.len();
+                    out.push(t.clone());
+                    let replaced = take_src && row.kind != Kind::Same;
+                    let keep_mark = !replaced && dest_n.is_some_and(|n| old_applied.contains(&(n - 1)));
+                    if replaced || keep_mark {
+                        new_applied.insert(idx);
+                    }
                 }
             }
         }
         let unchanged = if to_right { self.lines_r == out } else { self.lines_l == out };
         self.sel.clear();
         self.anchor = None;
+        self.row_sel = false;
         if unchanged {
             return;
         }
-        let snap = self.snap();
-        self.history.push(snap);
-        if self.history.len() > HISTORY_MAX {
-            self.history.remove(0);
-        }
-        self.future.clear();
+        self.push_history();
         if to_right {
             self.lines_r = out;
-            self.dirty_r = true;
             self.applied_r = new_applied;
         } else {
             self.lines_l = out;
-            self.dirty_l = true;
             self.applied_l = new_applied;
         }
+        self.refresh_buffers();
+        self.refresh_dirty();
         self.recompute();
+        self.clamp_caret();
+        self.clear_text_selection();
+        self.last_edit = None;
+        self.edit_version = self.edit_version.wrapping_add(1);
     }
 
     /// Pasa un bloque completo de diferencias.
@@ -591,14 +847,651 @@ impl DiffView {
             .any(|&i| self.rows.get(i).is_some_and(|r| r.kind != Kind::Same))
     }
 
+    /// Si el cursor quedó fuera de la parte visible, pide desplazar la vista hasta él.
+    fn ensure_caret_visible(&mut self) {
+        let Some(row) = self.row_for_line(self.caret.left, self.caret.line) else {
+            return;
+        };
+        let it = self.item_of_row(row);
+        if it < self.view_first || it >= self.view_first + self.view_len.max(1) {
+            self.caret_scroll = Some(row);
+        }
+    }
+
+    /// Fila de la vista que contiene la línea indicada (o la más cercana de ese lado).
+    pub fn row_for_line(&self, left: bool, line0: usize) -> Option<usize> {
+        let target = line0 + 1;
+        let mut best: Option<(usize, usize)> = None;
+        for (i, row) in self.rows.iter().enumerate() {
+            let side = if left { row.l } else { row.r };
+            let Some(n) = side else {
+                continue;
+            };
+            if n == target {
+                return Some(i);
+            }
+            let dist = n.abs_diff(target);
+            if best.map_or(true, |(d, _)| dist < d) {
+                best = Some((dist, i));
+            }
+        }
+        best.map(|(_, i)| i)
+    }
+
+    // ───────────── Edición dentro de la vista alineada ─────────────
+
+    fn line_len(&self, left: bool, line: usize) -> usize {
+        let lines = if left { &self.lines_l } else { &self.lines_r };
+        lines.get(line).map_or(0, |s| s.chars().count())
+    }
+
+    /// Ajusta el cursor y el ancla a líneas y columnas existentes.
+    pub fn clamp_caret(&mut self) {
+        let left = self.caret.left;
+        let n = if left { self.lines_l.len() } else { self.lines_r.len() };
+        let n = n.max(1);
+        let clamp = |line: usize, col: usize, s: &Self| {
+            let line = line.min(n - 1);
+            (line, col.min(s.line_len(left, line)))
+        };
+        let (line, col) = clamp(self.caret.line, self.caret.col, self);
+        let (al, ac) = clamp(self.caret.anchor_line, self.caret.anchor_col, self);
+        self.caret.line = line;
+        self.caret.col = col;
+        self.caret.anchor_line = al;
+        self.caret.anchor_col = ac;
+    }
+
+    fn selection_bounds(&self) -> Option<(usize, usize, usize, usize)> {
+        let (l1, c1, l2, c2) = (
+            self.caret.anchor_line,
+            self.caret.anchor_col,
+            self.caret.line,
+            self.caret.col,
+        );
+        if l1 == l2 && c1 == c2 {
+            None
+        } else if (l1, c1) < (l2, c2) {
+            Some((l1, c1, l2, c2))
+        } else {
+            Some((l2, c2, l1, c1))
+        }
+    }
+
+    /// ¿Hay una selección de texto (no solo una fila elegida)?
+    pub fn has_text_selection(&self) -> bool {
+        self.selection_bounds().is_some()
+    }
+
+    fn clear_text_selection(&mut self) {
+        self.caret.anchor_line = self.caret.line;
+        self.caret.anchor_col = self.caret.col;
+    }
+
+    /// Texto seleccionado del lado del cursor.
+    pub fn selected_text(&self) -> Option<String> {
+        let (l1, c1, l2, c2) = self.selection_bounds()?;
+        let lines = if self.caret.left { &self.lines_l } else { &self.lines_r };
+        let get = |i: usize| lines.get(i).map(String::as_str).unwrap_or("");
+        if l1 == l2 {
+            return Some(slice_chars(get(l1), c1, c2));
+        }
+        let mut out = slice_chars(get(l1), c1, usize::MAX);
+        for i in l1 + 1..l2 {
+            out.push('\n');
+            out.push_str(get(i));
+        }
+        out.push('\n');
+        out.push_str(&slice_chars(get(l2), 0, c2));
+        Some(out)
+    }
+
+    /// Borra el texto seleccionado (si hay) y deja el cursor al principio.
+    fn delete_selection_raw(&mut self) -> Option<bool> {
+        let (l1, c1, l2, c2) = self.selection_bounds()?;
+        let left = self.caret.left;
+        let structural = l1 != l2;
+        {
+            let lines = if left { &mut self.lines_l } else { &mut self.lines_r };
+            if l1 == l2 {
+                let s = lines.get(l1)?.clone();
+                lines[l1] = format!("{}{}", slice_chars(&s, 0, c1), slice_chars(&s, c2, usize::MAX));
+            } else {
+                let first = lines.get(l1)?.clone();
+                let last = lines.get(l2)?.clone();
+                lines[l1] = format!(
+                    "{}{}",
+                    slice_chars(&first, 0, c1),
+                    slice_chars(&last, c2, usize::MAX)
+                );
+                if l2 < lines.len() {
+                    lines.drain(l1 + 1..=l2);
+                }
+            }
+        }
+        self.caret.line = l1;
+        self.caret.col = c1;
+        self.caret.anchor_line = l1;
+        self.caret.anchor_col = c1;
+        Some(structural)
+    }
+
+    fn push_edit_history(&mut self, left: bool, now: f64) {
+        let line = self.caret.line;
+        let burst = now - self.typing_time < 0.7
+            && self.typing_side == left
+            && self.typing_line == line
+            && self.selection_bounds().is_none();
+        if !burst {
+            self.push_history();
+        }
+        self.typing_time = now;
+        self.typing_side = left;
+        self.typing_line = line;
+    }
+
+    fn rebuild_side(&mut self, left: bool) {
+        if left {
+            Self::write_text_of(&self.lines_l, self.trail_l, &mut self.buf_l);
+            self.lines_stale_l = false;
+            self.applied_l.clear();
+        } else {
+            Self::write_text_of(&self.lines_r, self.trail_r, &mut self.buf_r);
+            self.lines_stale_r = false;
+            self.applied_r.clear();
+        }
+    }
+
+    /// Cierra una edición: actualiza buffer, estado de cambios y diferencias.
+    fn after_edit(&mut self, left: bool, structural: bool, now: f64) {
+        self.clamp_caret();
+        self.rebuild_side(left);
+        self.refresh_dirty();
+        self.last_edit = Some(now);
+        self.edit_version = self.edit_version.wrapping_add(1);
+        if structural {
+            self.recompute();
+        } else {
+            let line = self.caret.line;
+            let spans = if left { &mut self.spans_l } else { &mut self.spans_r };
+            if let Some(sp) = spans.get_mut(line) {
+                *sp = None;
+            }
+        }
+        self.clamp_caret();
+        // La selección de filas pasa a ser la línea donde quedó el cursor.
+        self.row_sel = false;
+        self.sel.clear();
+        if let Some(row) = self.row_for_line(self.caret.left, self.caret.line) {
+            self.sel.insert(row);
+            self.anchor = Some(row);
+            self.reveal_row(row);
+        } else {
+            self.anchor = None;
+        }
+        self.ensure_caret_visible();
+    }
+
+    /// Inserta texto en el cursor, reemplazando la selección si la hay.
+    pub fn insert_text(&mut self, text: &str, now: f64) {
+        if !self.editable {
+            return;
+        }
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        if text.is_empty() {
+            return;
+        }
+        self.clamp_caret();
+        let left = self.caret.left;
+        let mut structural = self.selection_bounds().is_some_and(|(l1, _, l2, _)| l1 != l2);
+        if self.selection_bounds().is_some() {
+            self.push_edit_history(left, now);
+            self.delete_selection_raw();
+        } else {
+            self.push_edit_history(left, now);
+        }
+        let line = self.caret.line;
+        let col = self.caret.col;
+        let parts: Vec<&str> = text.split('\n').collect();
+        {
+            let lines = if left { &mut self.lines_l } else { &mut self.lines_r };
+            if lines.is_empty() {
+                lines.push(String::new());
+            }
+            let line = line.min(lines.len() - 1);
+            let cur = lines[line].clone();
+            let pre = slice_chars(&cur, 0, col);
+            let suf = slice_chars(&cur, col, usize::MAX);
+            if parts.len() == 1 {
+                lines[line] = format!("{pre}{}{suf}", parts[0]);
+                self.caret.col = col + parts[0].chars().count();
+                self.caret.line = line;
+            } else {
+                structural = true;
+                let mut new_lines = Vec::with_capacity(parts.len());
+                new_lines.push(format!("{pre}{}", parts[0]));
+                for mid in &parts[1..parts.len() - 1] {
+                    new_lines.push((*mid).to_string());
+                }
+                let last = parts[parts.len() - 1];
+                new_lines.push(format!("{last}{suf}"));
+                lines.splice(line..=line, new_lines);
+                self.caret.line = line + parts.len() - 1;
+                self.caret.col = last.chars().count();
+            }
+        }
+        self.caret.anchor_line = self.caret.line;
+        self.caret.anchor_col = self.caret.col;
+        self.after_edit(left, structural, now);
+    }
+
+    /// Borra hacia atrás; al principio de una línea une con la anterior.
+    pub fn backspace(&mut self, now: f64) {
+        if !self.editable {
+            return;
+        }
+        self.clamp_caret();
+        let left = self.caret.left;
+        if let Some((l1, _, l2, _)) = self.selection_bounds() {
+            self.push_edit_history(left, now);
+            self.delete_selection_raw();
+            self.after_edit(left, l1 != l2, now);
+            return;
+        }
+        let line = self.caret.line;
+        let col = self.caret.col;
+        if col > 0 {
+            self.push_edit_history(left, now);
+            {
+                let lines = if left { &mut self.lines_l } else { &mut self.lines_r };
+                if let Some(s) = lines.get_mut(line) {
+                    let a = char_to_byte(s, col - 1);
+                    let b = char_to_byte(s, col);
+                    s.replace_range(a..b, "");
+                }
+            }
+            self.caret.col -= 1;
+        } else if line > 0 {
+            self.push_edit_history(left, now);
+            {
+                let lines = if left { &mut self.lines_l } else { &mut self.lines_r };
+                if line < lines.len() {
+                    let cur = lines.remove(line);
+                    let prev_len = lines[line - 1].chars().count();
+                    lines[line - 1].push_str(&cur);
+                    self.caret.line = line - 1;
+                    self.caret.col = prev_len;
+                }
+            }
+            self.after_edit(left, true, now);
+            return;
+        } else {
+            return;
+        }
+        self.caret.anchor_line = self.caret.line;
+        self.caret.anchor_col = self.caret.col;
+        self.after_edit(left, false, now);
+    }
+
+    /// Borra hacia delante; al final de una línea une con la siguiente.
+    pub fn delete_forward(&mut self, now: f64) {
+        if !self.editable {
+            return;
+        }
+        self.clamp_caret();
+        let left = self.caret.left;
+        if let Some((l1, _, l2, _)) = self.selection_bounds() {
+            self.push_edit_history(left, now);
+            self.delete_selection_raw();
+            self.after_edit(left, l1 != l2, now);
+            return;
+        }
+        let line = self.caret.line;
+        let col = self.caret.col;
+        let len = self.line_len(left, line);
+        if col < len {
+            self.push_edit_history(left, now);
+            {
+                let lines = if left { &mut self.lines_l } else { &mut self.lines_r };
+                if let Some(s) = lines.get_mut(line) {
+                    let a = char_to_byte(s, col);
+                    let b = char_to_byte(s, col + 1);
+                    s.replace_range(a..b, "");
+                }
+            }
+        } else {
+            let count = if left { self.lines_l.len() } else { self.lines_r.len() };
+            if line + 1 >= count {
+                return;
+            }
+            self.push_edit_history(left, now);
+            {
+                let lines = if left { &mut self.lines_l } else { &mut self.lines_r };
+                let next = lines.remove(line + 1);
+                lines[line].push_str(&next);
+            }
+            self.after_edit(left, true, now);
+            return;
+        }
+        self.after_edit(left, false, now);
+    }
+
+    /// Coloca el cursor; `extend` mantiene el ancla para ampliar la selección.
+    pub fn set_caret(&mut self, left: bool, line: usize, col: usize, extend: bool) {
+        if !self.editable {
+            return;
+        }
+        // No se puede ampliar una selección cambiando de archivo.
+        let extend = extend && self.caret.left == left;
+        self.caret.left = left;
+        self.focus_left = left;
+        let n = if left { self.lines_l.len() } else { self.lines_r.len() };
+        let line = line.min(n.saturating_sub(1));
+        let col = col.min(self.line_len(left, line));
+        self.caret.line = line;
+        self.caret.col = col;
+        if !extend {
+            self.caret.anchor_line = line;
+            self.caret.anchor_col = col;
+        }
+        self.caret.preferred_col = None;
+        if let Some(row) = self.row_for_line(left, line) {
+            self.reveal_row(row);
+        }
+        self.ensure_caret_visible();
+    }
+
+    pub fn select_all(&mut self) {
+        let left = self.caret.left;
+        let n = if left { self.lines_l.len() } else { self.lines_r.len() };
+        let last = n.saturating_sub(1);
+        self.caret.left = left;
+        self.caret.anchor_line = 0;
+        self.caret.anchor_col = 0;
+        self.caret.line = last;
+        self.caret.col = self.line_len(left, last);
+        self.focus_left = left;
+    }
+
+    fn set_caret_pos(&mut self, line: usize, col: usize, extend: bool) {
+        let left = self.caret.left;
+        self.caret.line = line;
+        self.caret.col = col;
+        if !extend {
+            self.caret.anchor_line = line;
+            self.caret.anchor_col = col;
+        }
+        self.clamp_caret();
+        let _ = left;
+        if let Some(row) = self.row_for_line(left, line) {
+            self.reveal_row(row);
+        }
+        self.ensure_caret_visible();
+    }
+
+    fn collapse_to(&mut self, start: bool) {
+        if let Some((l1, c1, l2, c2)) = self.selection_bounds() {
+            let (l, c) = if start { (l1, c1) } else { (l2, c2) };
+            self.caret.line = l;
+            self.caret.col = c;
+            self.caret.anchor_line = l;
+            self.caret.anchor_col = c;
+        }
+    }
+
+    fn move_h(&mut self, delta: isize, extend: bool) {
+        if !extend {
+            if self.selection_bounds().is_some() {
+                self.collapse_to(delta > 0);
+                return;
+            }
+        }
+        let line = self.caret.line;
+        let col = self.caret.col;
+        let len = self.line_len(self.caret.left, line);
+        if delta < 0 {
+            if col > 0 {
+                self.set_caret_pos(line, col - 1, extend);
+            } else if line > 0 {
+                let prev = line - 1;
+                let col = self.line_len(self.caret.left, prev);
+                self.set_caret_pos(prev, col, extend);
+            }
+        } else if col < len {
+            self.set_caret_pos(line, col + 1, extend);
+        } else {
+            let count = if self.caret.left { self.lines_l.len() } else { self.lines_r.len() };
+            if line + 1 < count {
+                self.set_caret_pos(line + 1, 0, extend);
+            }
+        }
+        self.caret.preferred_col = None;
+    }
+
+    fn move_v(&mut self, delta: isize, extend: bool) {
+        if !extend && self.selection_bounds().is_some() {
+            self.collapse_to(delta > 0);
+        }
+        let left = self.caret.left;
+        let n = if left { self.lines_l.len() } else { self.lines_r.len() };
+        if n == 0 {
+            return;
+        }
+        let preferred = self.caret.preferred_col.unwrap_or(self.caret.col);
+        let line = if delta < 0 {
+            self.caret.line.saturating_sub((-delta) as usize)
+        } else {
+            (self.caret.line + delta as usize).min(n - 1)
+        };
+        let col = preferred.min(self.line_len(left, line));
+        self.set_caret_pos(line, col, extend);
+        self.caret.preferred_col = Some(preferred);
+    }
+
+    fn doc_edge(&mut self, start: bool, extend: bool) {
+        let left = self.caret.left;
+        let n = if left { self.lines_l.len() } else { self.lines_r.len() };
+        let line = if start { 0 } else { n.saturating_sub(1) };
+        let col = if start { 0 } else { self.line_len(left, line) };
+        self.set_caret_pos(line, col, extend);
+        self.caret.preferred_col = None;
+    }
+
+    fn line_edge(&mut self, start: bool, extend: bool) {
+        let col = if start { 0 } else { self.line_len(self.caret.left, self.caret.line) };
+        self.set_caret_pos(self.caret.line, col, extend);
+        self.caret.preferred_col = None;
+    }
+
+    fn word_h(&mut self, right: bool, extend: bool) {
+        if !extend {
+            self.collapse_to(right);
+        }
+        let left = self.caret.left;
+        let lines = if left { &self.lines_l } else { &self.lines_r };
+        let line = self.caret.line.min(lines.len().saturating_sub(1));
+        let text: Vec<char> = lines.get(line).map(|s| s.chars().collect()).unwrap_or_default();
+        let mut col = self.caret.col.min(text.len());
+        if right {
+            while col < text.len() && text[col].is_alphanumeric() {
+                col += 1;
+            }
+            while col < text.len() && !text[col].is_alphanumeric() {
+                col += 1;
+            }
+        } else {
+            while col > 0 && !text[col - 1].is_alphanumeric() {
+                col -= 1;
+            }
+            while col > 0 && text[col - 1].is_alphanumeric() {
+                col -= 1;
+            }
+        }
+        self.set_caret_pos(line, col, extend);
+        self.caret.preferred_col = None;
+    }
+
+    /// Mueve el cursor al principio o al final del párrafo (bloque entre líneas vacías).
+    fn paragraph_v(&mut self, up: bool, extend: bool) {
+        if !extend && self.selection_bounds().is_some() {
+            self.collapse_to(!up);
+        }
+        let left = self.caret.left;
+        let lines = if left { &self.lines_l } else { &self.lines_r };
+        let n = lines.len();
+        if n == 0 {
+            return;
+        }
+        let line = self.caret.line.min(n - 1);
+        let (target_line, target_col) = if up {
+            let mut l = line;
+            while l > 0 && !lines[l - 1].trim().is_empty() {
+                l -= 1;
+            }
+            if l == line && self.caret.col == 0 && l > 0 {
+                l -= 1;
+                while l > 0 && !lines[l - 1].trim().is_empty() {
+                    l -= 1;
+                }
+            }
+            (l, 0)
+        } else {
+            let mut l = line;
+            while l + 1 < n && !lines[l + 1].trim().is_empty() {
+                l += 1;
+            }
+            (l, lines.get(l).map_or(0, |s| s.chars().count()))
+        };
+        self.set_caret_pos(target_line, target_col, extend);
+        self.caret.preferred_col = None;
+    }
+
+    fn copy_selection(&self, ui: &Ui) {
+        let text = self.selected_text().unwrap_or_else(|| {
+            let lines = if self.caret.left { &self.lines_l } else { &self.lines_r };
+            lines.get(self.caret.line).cloned().unwrap_or_default()
+        });
+        ui.ctx().copy_text(text);
+    }
+
+    fn cut_selection(&mut self, ui: &Ui, now: f64) {
+        if self.selection_bounds().is_none() {
+            return;
+        }
+        self.copy_selection(ui);
+        let left = self.caret.left;
+        let (l1, _, l2, _) = self.selection_bounds().unwrap();
+        self.push_edit_history(left, now);
+        self.delete_selection_raw();
+        self.after_edit(left, l1 != l2, now);
+    }
+
+    /// Procesa teclado y portapapeles cuando el editor tiene el foco.
+    pub fn handle_editor_keys(&mut self, ui: &Ui, focused: bool) {
+        if !focused || !self.editable {
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        let events = ui.input(|i| i.events.clone());
+        let mut consumed: Vec<usize> = Vec::new();
+        for (idx, event) in events.iter().enumerate() {
+            match event {
+                egui::Event::Text(t) => {
+                    // El tabulador llega como tecla; se inserta una sola vez.
+                    if !t.is_empty() && t != "\t" {
+                        self.insert_text(t, now);
+                        consumed.push(idx);
+                    }
+                }
+                egui::Event::Paste(t) => {
+                    self.insert_text(t, now);
+                    consumed.push(idx);
+                }
+                egui::Event::Copy => {
+                    self.copy_selection(ui);
+                    consumed.push(idx);
+                }
+                egui::Event::Cut => {
+                    self.cut_selection(ui, now);
+                    consumed.push(idx);
+                }
+                egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                    // Alt+Flecha y otras combinaciones son atajos globales de la pestaña.
+                    if modifiers.alt {
+                        continue;
+                    }
+                    let shift = modifiers.shift;
+                    let handled = if modifiers.command {
+                        match key {
+                            egui::Key::A => { self.select_all(); true }
+                            egui::Key::C => { self.copy_selection(ui); true }
+                            egui::Key::X => { self.cut_selection(ui, now); true }
+                            egui::Key::Home => { self.doc_edge(true, shift); true }
+                            egui::Key::End => { self.doc_edge(false, shift); true }
+                            egui::Key::ArrowLeft => { self.word_h(false, shift); true }
+                            egui::Key::ArrowRight => { self.word_h(true, shift); true }
+                            egui::Key::ArrowUp => { self.paragraph_v(true, shift); true }
+                            egui::Key::ArrowDown => { self.paragraph_v(false, shift); true }
+                            _ => false,
+                        }
+                    } else {
+                        match key {
+                            egui::Key::ArrowLeft => { self.move_h(-1, shift); true }
+                            egui::Key::ArrowRight => { self.move_h(1, shift); true }
+                            egui::Key::ArrowUp => { self.move_v(-1, shift); true }
+                            egui::Key::ArrowDown => { self.move_v(1, shift); true }
+                            egui::Key::Home => { self.line_edge(true, shift); true }
+                            egui::Key::End => { self.line_edge(false, shift); true }
+                            egui::Key::PageUp => {
+                                self.move_v(-(self.view_len.max(5) as isize), shift);
+                                true
+                            }
+                            egui::Key::PageDown => {
+                                self.move_v(self.view_len.max(5) as isize, shift);
+                                true
+                            }
+                            egui::Key::Backspace => { self.backspace(now); true }
+                            egui::Key::Delete => { self.delete_forward(now); true }
+                            egui::Key::Enter => { self.insert_text("\n", now); true }
+                            egui::Key::Tab => { self.insert_text("\t", now); true }
+                            egui::Key::Escape => {
+                                self.collapse_to(true);
+                                true
+                            }
+                            _ => false,
+                        }
+                    };
+                    if handled {
+                        consumed.push(idx);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !consumed.is_empty() {
+            ui.input_mut(|i| {
+                for idx in consumed.into_iter().rev() {
+                    if idx < i.events.len() {
+                        i.events.remove(idx);
+                    }
+                }
+            });
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Recalcula las diferencias tras una pausa al escribir.
+    pub fn refresh_diff(&mut self) {
+        self.recompute();
+        self.last_edit = None;
+    }
+
     // ───────────── Deshacer / rehacer en memoria ─────────────
 
     fn snap(&self) -> Snap {
         Snap {
             lines_l: self.lines_l.clone(),
             lines_r: self.lines_r.clone(),
-            dirty_l: self.dirty_l,
-            dirty_r: self.dirty_r,
             applied_l: self.applied_l.clone(),
             applied_r: self.applied_r.clone(),
             eol_l: self.eol_l,
@@ -611,8 +1504,6 @@ impl DiffView {
     fn restore(&mut self, s: Snap) {
         self.lines_l = s.lines_l;
         self.lines_r = s.lines_r;
-        self.dirty_l = s.dirty_l;
-        self.dirty_r = s.dirty_r;
         self.applied_l = s.applied_l;
         self.applied_r = s.applied_r;
         self.eol_l = s.eol_l;
@@ -621,7 +1512,16 @@ impl DiffView {
         self.trail_r = s.trail_r;
         self.sel.clear();
         self.anchor = None;
+        self.row_sel = false;
+        self.refresh_buffers();
+        self.refresh_dirty();
         self.recompute();
+        self.last_edit = None;
+        self.edit_version = self.edit_version.wrapping_add(1);
+        self.typing_time = f64::NEG_INFINITY;
+        self.clamp_caret();
+        self.caret.anchor_line = self.caret.line;
+        self.caret.anchor_col = self.caret.col;
     }
 
     pub fn can_undo(&self) -> bool {
@@ -650,16 +1550,23 @@ impl DiffView {
 
     /// Se guardó un lado: ya no hay cambios pendientes en él.
     pub fn mark_saved(&mut self, left: bool) {
+        self.sync_lines_all();
         if left {
-            self.dirty_l = false;
+            self.saved_buf_l = self.buf_l.clone();
+            self.saved_eol_l = self.eol_l;
+            self.saved_trail_l = self.trail_l;
             self.exists_l = true;
         } else {
-            self.dirty_r = false;
+            self.saved_buf_r = self.buf_r.clone();
+            self.saved_eol_r = self.eol_r;
+            self.saved_trail_r = self.trail_r;
             self.exists_r = true;
         }
+        self.refresh_dirty();
         // Lo guardado se deshace desde el historial de guardados, no desde aquí.
         self.history.clear();
         self.future.clear();
+        self.typing_time = f64::NEG_INFINITY;
 
         // Los metadatos pasan a reflejar lo que se escribió.
         let len = self.bytes(left).len() as u64;
@@ -774,11 +1681,10 @@ impl DiffView {
         self.push_history();
         if left {
             self.eol_l = eol;
-            self.dirty_l = true;
         } else {
             self.eol_r = eol;
-            self.dirty_r = true;
         }
+        self.refresh_dirty();
     }
 
     /// Pone o quita el salto de línea del final del archivo (se aplica al guardar).
@@ -790,11 +1696,14 @@ impl DiffView {
         self.push_history();
         if left {
             self.trail_l = on;
-            self.dirty_l = true;
         } else {
             self.trail_r = on;
-            self.dirty_r = true;
         }
+        // El salto final es parte del texto que se guarda: se regenera el buffer.
+        self.refresh_buffers();
+        self.refresh_dirty();
+        self.recompute();
+        self.edit_version = self.edit_version.wrapping_add(1);
     }
 
     fn push_history(&mut self) {
@@ -804,6 +1713,8 @@ impl DiffView {
             self.history.remove(0);
         }
         self.future.clear();
+        // La siguiente edición de texto abre una ráfaga nueva de deshacer.
+        self.typing_time = f64::NEG_INFINITY;
     }
 
     // ───────────── Resaltado de sintaxis ─────────────
@@ -840,16 +1751,16 @@ impl DiffView {
 
     /// Contenido del lado indicado listo para escribir en disco.
     pub fn bytes(&self, left: bool) -> Vec<u8> {
-        let (lines, eol, trail) = if left {
-            (&self.lines_l, self.eol_l, self.trail_l)
+        let (buf, eol) = if left {
+            (&self.buf_l, self.eol_l)
         } else {
-            (&self.lines_r, self.eol_r, self.trail_r)
+            (&self.buf_r, self.eol_r)
         };
-        let mut s = lines.join(eol);
-        if trail && !lines.is_empty() {
-            s.push_str(eol);
+        if eol == "\n" {
+            buf.clone().into_bytes()
+        } else {
+            buf.replace('\n', eol).into_bytes()
         }
-        s.into_bytes()
     }
 }
 
@@ -866,6 +1777,12 @@ pub struct DiffAction {
 enum Ev {
     Click(usize, bool, bool, bool),
     DragStart(usize, bool),
+    /// Clic en el texto: (izquierda, línea, columna, ampliar).
+    CaretClick(bool, usize, usize, bool),
+    /// Inicio de arrastre de texto: (izquierda, línea, columna).
+    CaretStart(bool, usize, usize),
+    /// Arrastre de texto: (izquierda, línea, columna).
+    CaretMove(bool, usize, usize),
     Over(usize),
     Double(usize),
     Right(usize),
@@ -873,8 +1790,9 @@ enum Ev {
     Expand(usize, usize),
 }
 
-/// Dibuja las dos columnas y gestiona la selección de líneas
-/// (clic, Mayús+clic, Ctrl+clic, arrastre, doble clic = bloque entero).
+/// Dibuja la vista alineada editable: texto, cursor, selección de texto y de
+/// filas, flechas de fusión y búsqueda. También procesa el teclado cuando el
+/// editor tiene el foco.
 pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> DiffAction {
     let dark = ui.visuals().dark_mode;
     let fg = ui.visuals().text_color();
@@ -886,17 +1804,60 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
     let green = Color32::from_rgba_unmultiplied(60, 190, 120, a);
     let empty = Color32::from_rgba_unmultiplied(128, 128, 128, 18);
     let selected = Color32::from_rgba_unmultiplied(79, 134, 247, if dark { 60 } else { 50 });
+    let text_sel_bg = Color32::from_rgba_unmultiplied(79, 134, 247, if dark { 90 } else { 70 });
     let gut = if d.editable { GUTTER } else { 2.0 };
+    let text_off = 48.0;
+    let focus_id = ui.id().with("diff_editor_focus");
+    // Hay que registrar el foco como un widget de este fotograma; si no, egui lo
+    // descarta al final del pase y el teclado deja de llegar al editor.
+    let editor_rect = ui.available_rect_before_wrap();
+    let _focus_slot = ui.interact(editor_rect, focus_id, egui::Sense::focusable_noninteractive());
+    if d.focus_editor {
+        ui.memory_mut(|m| m.request_focus(focus_id));
+        d.focus_editor = false;
+    }
+    let focused = ui.memory(|m| m.has_focus(focus_id));
+    if focused {
+        // Sin esto, egui usa las flechas (y Ctrl+flechas) para moverse entre
+        // widgets y el foco salta a los botones mientras se selecciona texto.
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                focus_id,
+                egui::EventFilter {
+                    tab: true,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    escape: true,
+                },
+            );
+        });
+    }
+    d.handle_editor_keys(ui, focused);
+    // Ancho real de una celda alineada al píxel. `glyph_width` devuelve el avance
+    // sin redondear y acumulaba un desfase del cursor a lo largo de la línea.
+    let cw = ui.fonts(|f| f.layout_no_wrap("0000".to_owned(), font.clone(), Color32::WHITE).size().x / 4.0);
 
     let mut act = DiffAction::default();
     let mut evs: Vec<Ev> = Vec::new();
     let down = ui.input(|i| i.pointer.primary_down());
 
-    // Desplazamiento pedido (ir a una diferencia): se deja la fila con 2 líneas de margen arriba.
-    let scroll_off = d
-        .scroll_to
-        .take()
-        .map(|row| d.item_of_row(row).saturating_sub(2) as f32 * DIFF_ROW_H);
+    // Desplazamiento pedido: al navegar se deja margen arriba; si es el cursor,
+    // se mueve lo justo para que quede visible.
+    let nav_scroll = d.scroll_to.take();
+    let caret_scroll = d.caret_scroll.take();
+    let scroll_off = nav_scroll
+        .map(|row| d.item_of_row(row).saturating_sub(2) as f32 * DIFF_ROW_H)
+        .or_else(|| {
+            caret_scroll.map(|row| {
+                let it = d.item_of_row(row);
+                let len = d.view_len.max(1);
+                if it < d.view_first {
+                    it.saturating_sub(1) as f32 * DIFF_ROW_H
+                } else {
+                    (it + 1).saturating_sub(len) as f32 * DIFF_ROW_H
+                }
+            })
+        });
     let cur_hunk = d.current_hunk().map(|h| d.hunks[h]);
     let (mut seen_first, mut seen_len) = (d.view_first, d.view_len);
 
@@ -950,20 +1911,61 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                             Kind::Removed => (red, empty),
                             Kind::Added => (empty, green),
                         };
-                        let app_l = row.l.as_ref().is_some_and(|(n, _)| dv.applied_l.contains(&(n - 1)));
-                        let app_r = row.r.as_ref().is_some_and(|(n, _)| dv.applied_r.contains(&(n - 1)));
+                        let app_l = row.l.is_some_and(|n| dv.applied_l.contains(&(n - 1)));
+                        let app_r = row.r.is_some_and(|n| dv.applied_r.contains(&(n - 1)));
                         let sp_l = if dv.highlight {
-                            row.l.as_ref().and_then(|(n, _)| dv.spans_l.get(n - 1)).and_then(|o| o.as_ref())
+                            row.l.and_then(|n| dv.spans_l.get(n - 1)).and_then(|o| o.as_ref())
                         } else {
                             None
                         };
                         let sp_r = if dv.highlight {
-                            row.r.as_ref().and_then(|(n, _)| dv.spans_r.get(n - 1)).and_then(|o| o.as_ref())
+                            row.r.and_then(|n| dv.spans_r.get(n - 1)).and_then(|o| o.as_ref())
                         } else {
                             None
                         };
-                        paint_line(&p, lr, lbg, &row.l, app_l, sp_l, dark, fg, dim, &font);
-                        paint_line(&p, rr, rbg, &row.r, app_r, sp_r, dark, fg, dim, &font);
+                        // El texto se lee del modelo actual, así las ediciones se ven al instante.
+                        let lno = row.l;
+                        let rno = row.r;
+                        let ltxt = lno.and_then(|n| dv.lines_l.get(n - 1)).map(String::as_str);
+                        let rtxt = rno.and_then(|n| dv.lines_r.get(n - 1)).map(String::as_str);
+                        // Fondo de la selección de texto del lado activo.
+                        let sel = dv.selection_bounds();
+                        for (left_side, pane, line_no, text) in
+                            [(true, lr, lno, ltxt), (false, rr, rno, rtxt)]
+                        {
+                            if dv.caret.left != left_side {
+                                continue;
+                            }
+                            let Some((l1, c1, l2, c2)) = sel else { continue };
+                            let Some(text) = text else { continue };
+                            let Some(n) = line_no else { continue };
+                            let l0 = n - 1;
+                            if l0 < l1 || l0 > l2 {
+                                continue;
+                            }
+                            let len = text.chars().count();
+                            let (a, b) = if l1 == l2 {
+                                (c1, c2)
+                            } else if l0 == l1 {
+                                (c1, len)
+                            } else if l0 == l2 {
+                                (0, c2)
+                            } else {
+                                (0, len)
+                            };
+                            let x0 = pane.left() + text_off + col_to_x(text, a, cw);
+                            let x1 = pane.left() + text_off + col_to_x(text, b, cw);
+                            p.with_clip_rect(pane).rect_filled(
+                                Rect::from_min_max(
+                                    pos2(x0, pane.top() + 1.0),
+                                    pos2((x1).max(x0 + 2.0), pane.bottom() - 1.0),
+                                ),
+                                0.0,
+                                text_sel_bg,
+                            );
+                        }
+                        paint_line(&p, lr, lbg, lno.zip(ltxt), app_l, sp_l, dark, fg, dim, &font);
+                        paint_line(&p, rr, rbg, rno.zip(rtxt), app_r, sp_r, dark, fg, dim, &font);
                         // Coincidencias de la búsqueda (amarillo) y línea a la que se saltó (contorno)
                         let found = |s: &Search, row: usize| -> (bool, bool) {
                             if !s.open || s.query.is_empty() {
@@ -979,13 +1981,13 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                                 let a = if cur { 150 } else { 70 };
                                 p.rect_filled(pane, 0.0, Color32::from_rgba_unmultiplied(255, 205, 0, a));
                                 if cur {
-                                    p.rect_stroke(pane, 0.0, Stroke::new(1.5, Color32::from_rgb(255, 190, 0)));
+                                    p.rect_stroke(pane, 0.0, Stroke::new(1.5_f32, Color32::from_rgb(255, 190, 0)));
                                 }
                             }
                         }
                         if let Some((side_left, mrow)) = dv.goto_mark {
                             if mrow == i {
-                                p.rect_stroke(if side_left { lr } else { rr }, 0.0, Stroke::new(2.0, acc));
+                                p.rect_stroke(if side_left { lr } else { rr }, 0.0, Stroke::new(2.0_f32, acc));
                             }
                         }
                         if let Some((s, e)) = cur_hunk {
@@ -1003,8 +2005,31 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                                 }
                             }
                         }
-                        if dv.sel.contains(&i) {
+                        if dv.row_sel && dv.sel.contains(&i) && !dv.has_text_selection() {
                             p.rect_filled(rect, 0.0, selected);
+                        }
+                        // Cursor de texto del lado activo.
+                        if focused {
+                            let (pane, line_no, text) = if dv.caret.left {
+                                (lr, lno, ltxt)
+                            } else {
+                                (rr, rno, rtxt)
+                            };
+                            if line_no.is_some_and(|n| n - 1 == dv.caret.line) {
+                                if let Some(text) = text {
+                                    let x = pane.left()
+                                        + text_off
+                                        + col_to_x(text, dv.caret.col, cw);
+                                    let pc = p.with_clip_rect(pane);
+                                    pc.line_segment(
+                                        [
+                                            pos2(x, pane.top() + 2.0),
+                                            pos2(x, pane.bottom() - 2.0),
+                                        ],
+                                        Stroke::new(1.6_f32, fg),
+                                    );
+                                }
+                            }
                         }
                         if !dv.editable {
                             continue;
@@ -1014,23 +2039,82 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                             p.rect_filled(gr, 0.0, Color32::from_rgba_unmultiplied(128, 128, 128, 14));
                         }
 
-                        // Selección de líneas
-                        // ¿El clic fue en el panel izquierdo o en el derecho?
-                        let on_left = resp.interact_pointer_pos().map_or(true, |pp| pp.x < rect.center().x);
+                        // Clic y arrastre: cursor de texto, o selección de filas en el
+                        // margen / con Ctrl / con Mayús.
+                        let ptr = ui.input(|i| i.pointer.interact_pos());
+                        let press = ui.input(|i| i.pointer.press_origin()).or(ptr);
+                        if ptr.is_some_and(|p| {
+                            (p.x >= lr.left() + 44.0 && p.x <= lr.right())
+                                || (p.x >= rr.left() + 44.0 && p.x <= rr.right())
+                        }) {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+                        }
+                        let (shift, cmd) = ui.input(|inp| (inp.modifiers.shift, inp.modifiers.command));
+                        let on_left = press.map_or(true, |pp| pp.x < rect.center().x);
+                        let in_gutter = press.is_some_and(|pp| {
+                            gr.contains(pp)
+                                || (pp.x >= lr.left() && pp.x < lr.left() + 44.0)
+                                || (pp.x >= rr.left() && pp.x < rr.left() + 44.0)
+                        });
+                        let map_caret = |x: Option<f32>| -> Option<(bool, usize, usize)> {
+                            let x = x?;
+                            if x >= lr.left() && x <= lr.right() {
+                                lno.zip(ltxt).map(|(n, t)| {
+                                    (true, n - 1, x_to_col(t, x - (lr.left() + text_off), cw))
+                                })
+                            } else if x >= rr.left() && x <= rr.right() {
+                                rno.zip(rtxt).map(|(n, t)| {
+                                    (false, n - 1, x_to_col(t, x - (rr.left() + text_off), cw))
+                                })
+                            } else {
+                                None
+                            }
+                        };
+                        let caret_at = map_caret(press.map(|p| p.x));
+                        let hover_caret_at = map_caret(ptr.map(|p| p.x));
                         if resp.drag_started() {
-                            evs.push(Ev::DragStart(i, on_left));
+                            if let (Some((left_side, line, col)), false, false) =
+                                (caret_at, cmd, in_gutter)
+                            {
+                                evs.push(Ev::CaretStart(left_side, line, col));
+                                ui.memory_mut(|m| m.request_focus(focus_id));
+                            } else {
+                                evs.push(Ev::DragStart(i, on_left));
+                            }
                         } else if resp.clicked() {
-                            let (shift, cmd) = ui.input(|inp| (inp.modifiers.shift, inp.modifiers.command));
-                            evs.push(Ev::Click(i, shift, cmd, on_left));
+                            if cmd || in_gutter {
+                                evs.push(Ev::Click(i, shift, cmd, on_left));
+                            } else if let Some((left_side, line, col)) = caret_at {
+                                evs.push(Ev::CaretClick(left_side, line, col, shift));
+                                ui.memory_mut(|m| m.request_focus(focus_id));
+                            } else {
+                                evs.push(Ev::Click(i, shift, false, on_left));
+                            }
                         }
                         if resp.double_clicked() {
-                            evs.push(Ev::Double(i));
+                            if !in_gutter && !cmd {
+                                if let Some((left_side, line, col)) = caret_at {
+                                    let text = if left_side { ltxt } else { rtxt }.unwrap_or("");
+                                    let (a, b) = word_bounds(text, col);
+                                    evs.push(Ev::CaretClick(left_side, line, a, false));
+                                    evs.push(Ev::CaretClick(left_side, line, b, true));
+                                    ui.memory_mut(|m| m.request_focus(focus_id));
+                                }
+                            } else {
+                                evs.push(Ev::Double(i));
+                            }
                         }
                         if resp.secondary_clicked() {
                             evs.push(Ev::Right(i));
                         }
                         if dv.dragging && down && ui.rect_contains_pointer(rect) {
-                            evs.push(Ev::Over(i));
+                            if dv.text_drag {
+                                if let Some((left_side, line, col)) = hover_caret_at {
+                                    evs.push(Ev::CaretMove(left_side, line, col));
+                                }
+                            } else {
+                                evs.push(Ev::Over(i));
+                            }
                         }
                         resp.context_menu(|ui| {
                             let has = dv.selection_has_changes();
@@ -1097,6 +2181,9 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
     for ev in evs {
         match ev {
             Ev::Click(i, shift, cmd, on_left) => {
+                d.text_drag = false;
+                d.row_sel = true;
+                d.clear_text_selection();
                 d.focus_left = on_left;
                 d.goto_mark = None;
                 if shift {
@@ -1124,12 +2211,65 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                 }
             }
             Ev::DragStart(i, on_left) => {
+                d.clear_text_selection();
+                d.row_sel = true;
                 d.focus_left = on_left;
                 d.goto_mark = None;
                 d.sel.clear();
                 d.sel.insert(i);
                 d.anchor = Some(i);
                 d.dragging = true;
+                d.text_drag = false;
+            }
+            Ev::CaretClick(left_side, line, col, shift) => {
+                d.goto_mark = None;
+                d.set_caret(left_side, line, col, shift);
+                d.text_drag = false;
+                d.row_sel = false;
+                if let Some(i) = d.row_for_line(left_side, line) {
+                    if shift {
+                        if let Some(a) = d.anchor {
+                            d.sel.clear();
+                            for k in a.min(i)..=a.max(i) {
+                                d.sel.insert(k);
+                            }
+                        } else {
+                            d.sel.clear();
+                            d.sel.insert(i);
+                            d.anchor = Some(i);
+                        }
+                    } else {
+                        d.sel.clear();
+                        d.sel.insert(i);
+                        d.anchor = Some(i);
+                    }
+                }
+            }
+            Ev::CaretStart(left_side, line, col) => {
+                d.goto_mark = None;
+                d.row_sel = false;
+                d.set_caret(left_side, line, col, false);
+                d.sel.clear();
+                if let Some(i) = d.row_for_line(left_side, line) {
+                    d.sel.insert(i);
+                    d.anchor = Some(i);
+                }
+                d.dragging = true;
+                d.text_drag = true;
+            }
+            Ev::CaretMove(left_side, line, col) => {
+                if d.caret.left != left_side {
+                    continue;
+                }
+                d.set_caret(left_side, line, col, true);
+                if let Some(i) = d.row_for_line(left_side, line) {
+                    if let Some(a) = d.anchor {
+                        d.sel.clear();
+                        for k in a.min(i)..=a.max(i) {
+                            d.sel.insert(k);
+                        }
+                    }
+                }
             }
             Ev::Over(i) => {
                 if let Some(a) = d.anchor {
@@ -1140,6 +2280,8 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                 }
             }
             Ev::Double(i) => {
+                d.clear_text_selection();
+                d.row_sel = true;
                 if let Some(&(s, e)) = d.hunks.iter().find(|h| i >= h.0 && i < h.1) {
                     d.sel.clear();
                     for k in s..e {
@@ -1149,13 +2291,18 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                 }
             }
             Ev::Right(i) => {
+                d.clear_text_selection();
+                d.row_sel = true;
                 if !d.sel.contains(&i) {
                     d.sel.clear();
                     d.sel.insert(i);
                     d.anchor = Some(i);
                 }
             }
-            Ev::EndDrag => d.dragging = false,
+            Ev::EndDrag => {
+                d.dragging = false;
+                d.text_drag = false;
+            }
             Ev::Expand(s, e) => {
                 d.expanded.push((s, e));
                 d.rebuild_view();
@@ -1172,7 +2319,7 @@ fn paint_line(
     p: &Painter,
     r: Rect,
     bg: Color32,
-    line: &Option<(usize, String)>,
+    line: Option<(usize, &str)>,
     applied: bool,
     spans: Option<&Line>,
     dark: bool,
@@ -1215,5 +2362,247 @@ fn paint_line(
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Cargar y volcar sin editar devuelve exactamente el mismo contenido.
+    #[test]
+    fn carga_y_volcado_sin_cambios() {
+        for text in ["", "a", "a\n", "a\n\n", "\n", "\n\n", "a\r\nb\r\n"] {
+            let d = DiffView::from_texts(text, text, true, true, true);
+            assert_eq!(String::from_utf8(d.bytes(true)).unwrap(), text);
+            assert_eq!(String::from_utf8(d.bytes(false)).unwrap(), text);
+            assert!(!d.dirty_l && !d.dirty_r);
+        }
+    }
+
+    /// La edición directa en la vista alineada actualiza el texto, el cursor y los cambios.
+    #[test]
+    fn edicion_en_la_vista_alineada() {
+        let mut d = DiffView::from_texts("uno\ndos\n", "uno\ndos\n", true, true, true);
+        d.set_caret(true, 0, 3, false);
+        d.insert_text(" tres", 0.0);
+        assert!(d.dirty_l && !d.dirty_r);
+        assert_eq!(d.buf_l, "uno tres\ndos\n");
+        assert_eq!(d.caret.line, 0);
+        assert_eq!(d.caret.col, 8);
+
+        d.refresh_diff();
+        assert_eq!(d.total_lines(true), 2);
+        assert!(d.removed > 0);
+    }
+
+    /// Intro parte la línea y Retroceso al principio la vuelve a unir.
+    #[test]
+    fn intro_y_retroceso() {
+        let mut d = DiffView::from_texts("uno\ndos\n", "uno\ndos\n", true, true, true);
+        d.set_caret(true, 0, 3, false);
+        d.insert_text("\n", 0.0);
+        assert_eq!(d.buf_l, "uno\n\ndos\n");
+        assert_eq!(d.caret.line, 1);
+        assert_eq!(d.caret.col, 0);
+        d.backspace(0.1);
+        assert_eq!(d.buf_l, "uno\ndos\n");
+        assert_eq!(d.caret.line, 0);
+        assert_eq!(d.caret.col, 3);
+        assert!(!d.dirty_l);
+    }
+
+    /// La selección de texto se puede reemplazar y deshacer.
+    #[test]
+    fn seleccion_reemplazo_y_deshacer() {
+        let mut d = DiffView::from_texts("uno\ndos\n", "uno\ndos\n", true, true, true);
+        d.set_caret(true, 0, 0, false);
+        d.set_caret(true, 1, 3, true);
+        assert_eq!(d.selected_text().as_deref(), Some("uno\ndos"));
+        d.insert_text("X", 0.0);
+        assert_eq!(d.buf_l, "X\n");
+        d.undo();
+        assert_eq!(d.buf_l, "uno\ndos\n");
+    }
+
+    /// La primera pulsación de una ráfaga ya se puede deshacer.
+    #[test]
+    fn deshacer_la_primera_tecla() {
+        let mut d = DiffView::from_texts("uno\n", "uno\n", true, true, true);
+        d.set_caret(true, 0, 0, false);
+        d.insert_text("X", 100.0);
+        assert_eq!(d.buf_l, "Xuno\n");
+        assert!(d.can_undo());
+        d.undo();
+        assert_eq!(d.buf_l, "uno\n");
+    }
+
+    /// El salto de línea final se refleja en el buffer y se puede deshacer.
+    #[test]
+    fn salto_final_en_el_editor() {
+        let mut d = DiffView::from_texts("a", "a", true, true, true);
+        d.set_trailing(true, true);
+        assert!(d.dirty_l);
+        assert_eq!(d.buf_l, "a\n");
+        assert_eq!(d.bytes(true), b"a\n");
+        d.set_trailing(true, false);
+        assert!(!d.dirty_l);
+        assert_eq!(d.buf_l, "a");
+    }
+
+    /// La vista alineada editable procesa el teclado y repinta sin fallar.
+    #[test]
+    fn la_vista_editable_responde_al_teclado() {
+        let mut d = DiffView::from_texts("uno\ndos\n", "uno\ndos\n", true, true, true);
+        let ctx = egui::Context::default();
+        let mut first = true;
+        let mut run = |d: &mut DiffView, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let focus_id = ui.id().with("diff_editor_focus");
+                    if first {
+                        ui.memory_mut(|m| m.request_focus(focus_id));
+                        first = false;
+                    }
+                    let _ = paint_diff(ui, d, true, true);
+                });
+            });
+        };
+        run(&mut d, vec![egui::Event::Text("X".into())]);
+        assert_eq!(d.buf_l, "Xuno\ndos\n");
+        assert!(d.dirty_l);
+        run(
+            &mut d,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+        assert_eq!(d.buf_l, "X\nuno\ndos\n");
+        run(
+            &mut d,
+            vec![egui::Event::Key {
+                key: egui::Key::Backspace,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+        assert_eq!(d.buf_l, "Xuno\ndos\n");
+        d.set_caret(false, 1, 3, false);
+        run(&mut d, vec![egui::Event::Text("!".into())]);
+        assert_eq!(d.buf_r, "uno\ndos!\n");
+        assert!(d.dirty_r);
+        // La selección de texto y los tramos ocultos también se dibujan sin fallar.
+        d.set_caret(true, 0, 1, false);
+        d.set_caret(true, 1, 2, true);
+        run(&mut d, vec![]);
+        d.set_view(false, 1);
+        run(&mut d, vec![]);
+    }
+
+    /// El doble clic elige la palabra bajo el cursor.
+    #[test]
+    fn seleccion_de_palabra() {
+        assert_eq!(word_bounds("hola mundo", 1), (0, 4));
+        assert_eq!(word_bounds("hola mundo", 6), (5, 10));
+        assert_eq!(word_bounds("  x_1 +", 3), (2, 5));
+        assert_eq!(word_bounds("", 0), (0, 0));
+    }
+
+    /// La posición del cursor coincide con el ancho real del texto dibujado.
+    #[test]
+    fn cursor_coincide_con_el_texto() {
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |_ui| {});
+        });
+        let font = FontId::monospace(13.0);
+        let (cw, w_abc, w_tab) = ctx.fonts(|f| {
+            let cw = f.layout_no_wrap("0000".into(), font.clone(), Color32::WHITE).size().x / 4.0;
+            let abc = f.layout_no_wrap("abc".into(), font.clone(), Color32::WHITE).size().x;
+            let tab = f.layout_no_wrap("a    b".into(), font.clone(), Color32::WHITE).size().x;
+            (cw, abc, tab)
+        });
+        assert!((col_to_x("abc", 3, cw) - w_abc).abs() < 0.01);
+        assert!((col_to_x("a\tb", 3, cw) - w_tab).abs() < 0.01);
+    }
+
+    /// Las columnas de texto cuentan tabuladores y caracteres multibyte.
+    #[test]
+    fn columnas_de_texto() {
+        assert_eq!(x_to_col("abc", 0.0, 8.0), 0);
+        assert_eq!(x_to_col("abc", 19.0, 8.0), 2);
+        assert_eq!(x_to_col("a\tb", 34.0, 8.0), 2);
+        assert_eq!(col_to_x("a\tb", 2, 8.0), 40.0);
+        assert_eq!(col_to_x("año", 2, 8.0), 16.0);
+    }
+
+    /// Ctrl+flechas no mueven el foco a los botones: siguen editando y seleccionando.
+    #[test]
+    fn ctrl_flechas_conservan_el_foco() {
+        let mut d = DiffView::from_texts("uno\ndos\n\ntres\n", "uno\ndos\n\ntres\n", true, true, true);
+        let ctx = egui::Context::default();
+        let mut first = true;
+        let mut run = |d: &mut DiffView, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let focus_id = ui.id().with("diff_editor_focus");
+                    if first {
+                        ui.memory_mut(|m| m.request_focus(focus_id));
+                        first = false;
+                    }
+                    let _ = paint_diff(ui, d, true, true);
+                });
+            });
+        };
+        // Un fotograma para ganar el foco y fijar el filtro de teclado.
+        run(&mut d, vec![]);
+        let focus_before = ctx.memory(|m| m.focused());
+        assert!(focus_before.is_some());
+        d.set_caret(true, 1, 3, false);
+        run(
+            &mut d,
+            vec![egui::Event::Key {
+                key: egui::Key::ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers { command: true, shift: true, ..Default::default() },
+            }],
+        );
+        assert_eq!(d.selected_text().as_deref(), Some("uno\ndos"));
+        assert_eq!(ctx.memory(|m| m.focused()), focus_before);
+    }
+
+    /// Guardar fija el estado actual como referencia.
+    #[test]
+    fn guardar_limpia_los_cambios() {
+        let mut d = DiffView::from_texts("a\n", "a\n", true, true, true);
+        d.set_caret(false, 0, 1, false);
+        d.insert_text("\nb", 0.0);
+        assert_eq!(d.buf_r, "a\nb\n");
+        assert!(d.dirty_r);
+        d.mark_saved(false);
+        assert!(!d.dirty_r);
+        assert_eq!(d.total_lines(false), 2);
     }
 }
