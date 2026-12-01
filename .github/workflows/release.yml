@@ -29,17 +29,18 @@ jobs:
             archive: tar.gz
             features: "--features vendored"
           - name: macOS Apple Silicon
-            os: macos-latest
+            os: macos-15
             target: aarch64-apple-darwin
             asset: macos-arm64
             archive: tar.gz
-            features: ""
+            # OpenSSL no viene en macOS: se compila junto al programa.
+            features: "--features vendored"
           - name: macOS Intel
-            os: macos-latest        # compilación cruzada desde runner ARM
+            os: macos-15-intel      # runner Intel nativo (disponible hasta 2027)
             target: x86_64-apple-darwin
             asset: macos-x86_64
             archive: tar.gz
-            features: ""
+            features: "--features vendored"
           - name: Windows x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -67,6 +68,14 @@ jobs:
           sudo apt-get install -y pkg-config cmake libgtk-3-dev libxkbcommon-dev \
             libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
             libgl1-mesa-dev libdbus-1-dev
+
+      - name: Perl para compilar OpenSSL (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          if ! command -v perl > /dev/null 2>&1; then
+            brew install perl
+            echo "$(brew --prefix perl)/bin" >> "$GITHUB_PATH"
+          fi
 
       - name: Compilar
         run: cargo build --release ${{ matrix.features }} --target ${{ matrix.target }}
