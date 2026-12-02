@@ -97,7 +97,9 @@ mirror-mirror                         # abre la ventana
 mirror-mirror carpeta_izq carpeta_der # compara dos carpetas al abrir
 ```
 
-- **Clic** selecciona, **Ctrl+clic** suma, **doble clic** abre las diferencias de un archivo, **clic derecho** copia al otro lado.
+- **Clic** selecciona, **Ctrl+clic** suma, **doble clic** abre las diferencias de un archivo, **clic derecho** copia al otro lado o gestiona cada lado.
+- En la tabla de comparación, el **clic derecho** abre «Lado izquierdo» y «Lado derecho» con **Nueva carpeta**, **Nuevo archivo**, **Renombrar** y **Borrar**. Cada acción afecta solo al lado elegido, aunque el elemento exista en los dos. Al crear sobre una carpeta se crea dentro de ella; sobre un archivo, a su mismo nivel. El menú **Nuevo** de la barra crea en la raíz de un lado. Borrar una carpeta elimina también todo su contenido y no se puede deshacer.
+- Cuando los dos lados tienen una carpeta válida, la comparación **se inicia automáticamente**. Si cambias la carpeta de cualquiera de los lados (ruta local, sitio remoto o **Cargar** desde el explorador), se vuelve a comparar al instante.
 - **F5** repite la comparación.
 - En la vista de un archivo: **haz clic en el texto y escribe** directamente; el cursor, la selección con arrastre o Mayús+clic, Copiar/Cortar/Pegar y las flechas funcionan como en un editor. Intro parte la línea y Retroceso al principio la une con la anterior.
 - En el texto, **doble clic** elige la palabra bajo el cursor. **Clic en el margen** (número de línea) o **Ctrl+clic** elige filas completas para pasarlas al otro lado, y **doble clic en el margen** elige el bloque entero. Los botones centrales **→ / ←** pasan el bloque completo.
@@ -117,6 +119,8 @@ Los datos están en `~/.config/cotejo/sessions.json` (en Windows, `%APPDATA%\cot
 ## Sitios remotos
 
 En el menú **Administrar sitios** → **Agregar sitio…** se guarda un servidor (nombre, protocolo SFTP o FTP, host, puerto, usuario, autenticación y carpeta remota). **Administrar sitios…** permite editarlos, borrarlos o cargarlos en el lado izquierdo o derecho; también se cargan desde el menú **Sitios** de cada lado. Al cargar un sitio se lista su contenido de inmediato (si falta la contraseña, escríbela y pulsa **Listar**).
+
+Junto a **Ruta remota** puedes pulsar **Enter** para listar esa carpeta o **Navegar…** para abrir un explorador del servidor: recorre las carpetas (doble clic entra, **Subir un nivel** o la fila **..** retrocede, incluso desde el home hasta la raíz, **Recargar** actualiza) y pulsa **Cargar** para dejar la carpeta elegida en ese lado y listarla para comparar.
 
 Los sitios se guardan en `sites.json`, sin contraseñas. Si marcas «Guardar la contraseña en el llavero del sistema», va al llavero.
 

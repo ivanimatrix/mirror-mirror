@@ -33,7 +33,7 @@ pub enum Auth {
     Agent,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct ConnInfo {
     pub host: String,
     pub port: u16,
@@ -45,7 +45,7 @@ pub struct ConnInfo {
     pub remote_path: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub enum Spec {
     Local(PathBuf),
     /// Contenido de una rama local de git, de solo lectura (no toca los archivos).
@@ -87,6 +87,13 @@ impl Spec {
 pub trait Fs: Send {
     /// Lista recursivamente la carpeta raíz (ignora `.git`). Debe revisar `cancel`.
     fn list(&mut self, cancel: &AtomicBool) -> Result<Listing, String>;
+    /// Lista solo el contenido inmediato de `rel` (no recursivo). Devuelve
+    /// `(nombre, es_carpeta)` ordenado con las carpetas primero. Se usa para el
+    /// explorador de carpetas remotas.
+    fn list_dir(&mut self, rel: &Path, cancel: &AtomicBool) -> Result<Vec<(String, bool)>, String>;
+    /// Ruta absoluta del directorio `rel` según el servidor. Permite subir desde
+    /// la carpeta de inicio (por ejemplo, el home) hasta la raíz.
+    fn real_dir(&mut self, rel: &Path) -> Result<String, String>;
     /// Lee un archivo completo (error si supera `max` bytes).
     fn read(&mut self, rel: &Path, max: u64) -> Result<Vec<u8>, String>;
     /// Crea la carpeta y todas las que falten por encima (no falla si ya existe).
@@ -95,6 +102,10 @@ pub trait Fs: Send {
     fn write(&mut self, rel: &Path, data: &[u8], mtime: Option<SystemTime>) -> Result<(), String>;
     /// Borra un archivo (solo se usa para deshacer la creación de un archivo nuevo).
     fn remove_file(&mut self, rel: &Path) -> Result<(), String>;
+    /// Borra una carpeta y todo su contenido.
+    fn remove_dir(&mut self, rel: &Path) -> Result<(), String>;
+    /// Renombra o mueve un archivo o una carpeta dentro del origen.
+    fn rename(&mut self, from: &Path, to: &Path) -> Result<(), String>;
     /// Metadatos de un archivo (mejor esfuerzo: lo que el origen sepa dar).
     fn stat(&mut self, _rel: &Path) -> FileStat {
         FileStat::default()
@@ -175,6 +186,24 @@ fn rjoin(root: &str, rel: &Path) -> String {
     }
 }
 
+/// Ordena un listado de un nivel: carpetas primero, luego por nombre sin
+/// distinguir mayúsculas.
+fn sort_rows(rows: &mut [(String, bool)]) {
+    rows.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
+}
+
+/// Normaliza una ruta remota absoluta: sin barra final (salvo la raíz).
+fn normalize_remote(s: &str) -> String {
+    let t = s.trim();
+    if t.is_empty() || t == "/" {
+        return if t.is_empty() { String::new() } else { "/".into() };
+    }
+    t.trim_end_matches('/').to_string()
+}
+
 fn resolve(host: &str, port: u16) -> Result<SocketAddr, String> {
     (host, port)
         .to_socket_addrs()
@@ -211,6 +240,31 @@ impl Fs for LocalFs {
         Ok(map)
     }
 
+    fn list_dir(&mut self, rel: &Path, cancel: &AtomicBool) -> Result<Vec<(String, bool)>, String> {
+        let dir = self.root.join(rel);
+        let rd = fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut out = Vec::new();
+        for entry in rd.flatten() {
+            if cancelled(cancel) {
+                return Err(CANCELLED.into());
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name == ".git" {
+                continue;
+            }
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            out.push((name, is_dir));
+        }
+        sort_rows(&mut out);
+        Ok(out)
+    }
+
+    fn real_dir(&mut self, rel: &Path) -> Result<String, String> {
+        let p = self.root.join(rel);
+        let abs = fs::canonicalize(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        Ok(abs.to_string_lossy().replace('\\', "/"))
+    }
+
     fn read(&mut self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
         let p = self.root.join(rel);
         let md = fs::metadata(&p).map_err(|e| e.to_string())?;
@@ -242,6 +296,17 @@ impl Fs for LocalFs {
     fn remove_file(&mut self, rel: &Path) -> Result<(), String> {
         let p = self.root.join(rel);
         fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))
+    }
+
+    fn remove_dir(&mut self, rel: &Path) -> Result<(), String> {
+        let p = self.root.join(rel);
+        fs::remove_dir_all(&p).map_err(|e| format!("{}: {e}", p.display()))
+    }
+
+    fn rename(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        let a = self.root.join(from);
+        let b = self.root.join(to);
+        fs::rename(&a, &b).map_err(|e| format!("{} → {}: {e}", a.display(), b.display()))
     }
 
     fn stat(&mut self, rel: &Path) -> FileStat {
@@ -331,6 +396,33 @@ impl Fs for GitFs {
         Ok(out)
     }
 
+    fn list_dir(&mut self, rel: &Path, cancel: &AtomicBool) -> Result<Vec<(String, bool)>, String> {
+        if cancelled(cancel) {
+            return Err(CANCELLED.into());
+        }
+        let root = self.repo.find_tree(self.tree).map_err(|e| e.to_string())?;
+        let tree = if rel.as_os_str().is_empty() {
+            root
+        } else {
+            let entry = root.get_path(rel).map_err(|e| e.to_string())?;
+            self.repo.find_tree(entry.id()).map_err(|e| e.to_string())?
+        };
+        let mut out = Vec::new();
+        for entry in tree.iter() {
+            let Some(name) = entry.name() else { continue };
+            if name == ".git" {
+                continue;
+            }
+            out.push((name.to_string(), entry.kind() == Some(ObjectType::Tree)));
+        }
+        sort_rows(&mut out);
+        Ok(out)
+    }
+
+    fn real_dir(&mut self, rel: &Path) -> Result<String, String> {
+        Ok(rel.to_string_lossy().replace('\\', "/"))
+    }
+
     fn read(&mut self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
         let tree = self.repo.find_tree(self.tree).map_err(|e| e.to_string())?;
         let entry = tree.get_path(rel).map_err(|e| e.to_string())?;
@@ -350,6 +442,14 @@ impl Fs for GitFs {
     }
 
     fn remove_file(&mut self, _rel: &Path) -> Result<(), String> {
+        Err(READ_ONLY.into())
+    }
+
+    fn remove_dir(&mut self, _rel: &Path) -> Result<(), String> {
+        Err(READ_ONLY.into())
+    }
+
+    fn rename(&mut self, _from: &Path, _to: &Path) -> Result<(), String> {
         Err(READ_ONLY.into())
     }
 
@@ -478,11 +578,56 @@ fn list_sftp(
     Ok(())
 }
 
+/// Borra recursivamente una carpeta remota SFTP.
+fn remove_dir_sftp(sftp: &Sftp, abs: &str) -> Result<(), String> {
+    let items = sftp.readdir(Path::new(abs)).map_err(|e| format!("{abs}: {e}"))?;
+    for (p, st) in items {
+        if st.is_dir() {
+            remove_dir_sftp(sftp, &p.to_string_lossy())?;
+        } else {
+            sftp.unlink(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+    }
+    sftp.rmdir(Path::new(abs)).map_err(|e| format!("{abs}: {e}"))
+}
+
 impl Fs for SftpFs {
     fn list(&mut self, cancel: &AtomicBool) -> Result<Listing, String> {
         let mut out = Listing::new();
         list_sftp(&self.sftp, &self.root, Path::new(""), &mut out, true, cancel)?;
         Ok(out)
+    }
+
+    fn list_dir(&mut self, rel: &Path, cancel: &AtomicBool) -> Result<Vec<(String, bool)>, String> {
+        if cancelled(cancel) {
+            return Err(CANCELLED.into());
+        }
+        let abs = rjoin(&self.root, rel);
+        let items = self
+            .sftp
+            .readdir(Path::new(&abs))
+            .map_err(|e| format!("{abs}: {e}"))?;
+        let mut out = Vec::new();
+        for (p, st) in items {
+            let Some(name) = p.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                continue;
+            };
+            if name == "." || name == ".." || name == ".git" {
+                continue;
+            }
+            out.push((name, st.is_dir()));
+        }
+        sort_rows(&mut out);
+        Ok(out)
+    }
+
+    fn real_dir(&mut self, rel: &Path) -> Result<String, String> {
+        let abs = rjoin(&self.root, rel);
+        let p = self
+            .sftp
+            .realpath(Path::new(&abs))
+            .map_err(|e| format!("{abs}: {e}"))?;
+        Ok(normalize_remote(&p.to_string_lossy()))
     }
 
     fn read(&mut self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
@@ -520,6 +665,19 @@ impl Fs for SftpFs {
     fn remove_file(&mut self, rel: &Path) -> Result<(), String> {
         let abs = rjoin(&self.root, rel);
         self.sftp.unlink(Path::new(&abs)).map_err(|e| format!("{abs}: {e}"))
+    }
+
+    fn remove_dir(&mut self, rel: &Path) -> Result<(), String> {
+        let abs = rjoin(&self.root, rel);
+        remove_dir_sftp(&self.sftp, &abs)
+    }
+
+    fn rename(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        let a = rjoin(&self.root, from);
+        let b = rjoin(&self.root, to);
+        self.sftp
+            .rename(Path::new(&a), Path::new(&b), None)
+            .map_err(|e| format!("{a} → {b}: {e}"))
     }
 
     fn stat(&mut self, rel: &Path) -> FileStat {
@@ -593,6 +751,25 @@ fn list_ftp(
     Ok(())
 }
 
+/// Borra recursivamente una carpeta remota FTP.
+fn remove_dir_ftp(ftp: &mut FtpStream, abs: &str) -> Result<(), String> {
+    let lines = ftp.list(Some(abs)).map_err(|e| format!("{abs}: {e}"))?;
+    for line in lines {
+        let Ok(f) = FtpEntry::try_from(line.as_str()) else { continue };
+        let name = f.name().to_string();
+        if name == "." || name == ".." {
+            continue;
+        }
+        let child = rjoin(abs, Path::new(&name));
+        if f.is_directory() {
+            remove_dir_ftp(ftp, &child)?;
+        } else {
+            ftp.rm(child.as_str()).map_err(|e| format!("{child}: {e}"))?;
+        }
+    }
+    ftp.rmdir(abs).map_err(|e| format!("{abs}: {e}"))
+}
+
 impl Fs for FtpFs {
     fn mtime_tolerance(&self) -> u64 {
         120
@@ -602,6 +779,48 @@ impl Fs for FtpFs {
         let mut out = Listing::new();
         list_ftp(&mut self.ftp, &self.root, Path::new(""), &mut out, true, cancel)?;
         Ok(out)
+    }
+
+    fn list_dir(&mut self, rel: &Path, cancel: &AtomicBool) -> Result<Vec<(String, bool)>, String> {
+        if cancelled(cancel) {
+            return Err(CANCELLED.into());
+        }
+        let abs = rjoin(&self.root, rel);
+        let lines = self
+            .ftp
+            .list(Some(abs.as_str()))
+            .map_err(|e| format!("{abs}: {e}"))?;
+        let mut out = Vec::new();
+        for line in lines {
+            let Ok(f) = FtpEntry::try_from(line.as_str()) else { continue };
+            let name = f.name().to_string();
+            if name == "." || name == ".." || name == ".git" {
+                continue;
+            }
+            out.push((name, f.is_directory()));
+        }
+        sort_rows(&mut out);
+        Ok(out)
+    }
+
+    fn real_dir(&mut self, rel: &Path) -> Result<String, String> {
+        // FTP no ofrece realpath portable: la carpeta de inicio es `PWD`; si la
+        // raíz configurada es relativa, se une a esa carpeta de inicio.
+        let root = self.root.trim();
+        let abs = if root.is_empty() {
+            self.ftp.pwd().map_err(|e| format!("PWD: {e}"))?
+        } else if root.starts_with('/') {
+            root.to_string()
+        } else {
+            let pwd = self.ftp.pwd().map_err(|e| format!("PWD: {e}"))?;
+            rjoin(&pwd, Path::new(root))
+        };
+        let abs = if rel.as_os_str().is_empty() {
+            abs
+        } else {
+            rjoin(&abs, rel)
+        };
+        Ok(normalize_remote(&abs))
     }
 
     fn read(&mut self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
@@ -638,5 +857,93 @@ impl Fs for FtpFs {
     fn remove_file(&mut self, rel: &Path) -> Result<(), String> {
         let abs = rjoin(&self.root, rel);
         self.ftp.rm(abs.as_str()).map_err(|e| format!("{abs}: {e}"))
+    }
+
+    fn remove_dir(&mut self, rel: &Path) -> Result<(), String> {
+        let abs = rjoin(&self.root, rel);
+        remove_dir_ftp(&mut self.ftp, &abs)
+    }
+
+    fn rename(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        let a = rjoin(&self.root, from);
+        let b = rjoin(&self.root, to);
+        self.ftp
+            .rename(a.as_str(), b.as_str())
+            .map_err(|e| format!("{a} → {b}: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmpdir(name: &str) -> PathBuf {
+        let p = std::env::temp_dir()
+            .join(format!("mirror-mirror-remote-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn renombra_y_borra_carpetas_locales() {
+        let dir = tmpdir("gestion");
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("sub/a.txt"), b"hola").unwrap();
+        let mut f = LocalFs { root: dir.clone() };
+
+        f.rename(Path::new("sub"), Path::new("renombrada")).unwrap();
+        assert!(dir.join("renombrada/a.txt").exists());
+        assert!(!dir.join("sub").exists());
+
+        f.remove_dir(Path::new("renombrada")).unwrap();
+        assert!(!dir.join("renombrada").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn listado_de_un_nivel_para_el_explorador() {
+        let dir = tmpdir("explorador");
+        fs::create_dir_all(dir.join("zeta")).unwrap();
+        fs::create_dir_all(dir.join("Alfa")).unwrap();
+        fs::write(dir.join("nota.txt"), b"x").unwrap();
+        let mut f = LocalFs { root: dir.clone() };
+
+        let cancel = AtomicBool::new(false);
+        let rows = f.list_dir(Path::new(""), &cancel).unwrap();
+        // Carpetas primero (ordenadas sin distinguir mayúsculas), luego archivos.
+        assert_eq!(
+            rows,
+            vec![
+                ("Alfa".to_string(), true),
+                ("zeta".to_string(), true),
+                ("nota.txt".to_string(), false),
+            ]
+        );
+
+        // Solo el contenido inmediato de una subcarpeta.
+        fs::create_dir_all(dir.join("Alfa/hija")).unwrap();
+        let rows = f.list_dir(Path::new("Alfa"), &cancel).unwrap();
+        assert_eq!(rows, vec![("hija".to_string(), true)]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ruta_real_permite_subir_hasta_la_raiz() {
+        let dir = tmpdir("ruta-real");
+        fs::create_dir_all(dir.join("a/b")).unwrap();
+        let mut f = LocalFs { root: dir.join("a/b") };
+
+        let abs = f.real_dir(Path::new("")).unwrap();
+        assert!(abs.ends_with("/a/b"), "ruta real inesperada: {abs}");
+
+        // Normalización de rutas remotas.
+        assert_eq!(normalize_remote("/home/usuario/"), "/home/usuario");
+        assert_eq!(normalize_remote("/"), "/");
+        assert_eq!(normalize_remote(""), "");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

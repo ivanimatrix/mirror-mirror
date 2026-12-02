@@ -4,7 +4,7 @@
 //! en el panel, sin esperar a pulsar «Comparar».
 
 use crate::scan::{Entry, Meta, Status};
-use crate::{paint_side, status_color, status_text, App, ORANGE};
+use crate::{paint_side, status_color, status_text, App, ManageAct, ManagePrompt, ORANGE};
 use eframe::egui::{self, vec2, FontId, Frame, RichText, Sense, Ui};
 use crate::remote;
 use std::collections::HashSet;
@@ -183,9 +183,105 @@ impl App {
             self.tree_mode = false;
             return;
         }
+
+        // Barra de acciones para el modo árbol: crear carpeta/archivo en la raíz.
+        let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
+        let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
+        if can_l || can_r {
+            ui.horizontal(|ui| {
+                let mut root_manage: Option<ManagePrompt> = None;
+                ui.menu_button("Nuevo", |ui| {
+                    if ui.add_enabled(can_l, egui::Button::new("Carpeta en la izquierda…")).clicked() {
+                        root_manage = Some(ManagePrompt {
+                            left: true,
+                            act: ManageAct::NewDir,
+                            rel: PathBuf::new(),
+                            name: String::new(),
+                            is_dir: true,
+                            error: None,
+                            focus: true,
+                        });
+                        ui.close_menu();
+                    }
+                    if ui.add_enabled(can_r, egui::Button::new("Carpeta en la derecha…")).clicked() {
+                        root_manage = Some(ManagePrompt {
+                            left: false,
+                            act: ManageAct::NewDir,
+                            rel: PathBuf::new(),
+                            name: String::new(),
+                            is_dir: true,
+                            error: None,
+                            focus: true,
+                        });
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.add_enabled(can_l, egui::Button::new("Archivo en la izquierda…")).clicked() {
+                        root_manage = Some(ManagePrompt {
+                            left: true,
+                            act: ManageAct::NewFile,
+                            rel: PathBuf::new(),
+                            name: String::new(),
+                            is_dir: false,
+                            error: None,
+                            focus: true,
+                        });
+                        ui.close_menu();
+                    }
+                    if ui.add_enabled(can_r, egui::Button::new("Archivo en la derecha…")).clicked() {
+                        root_manage = Some(ManagePrompt {
+                            left: false,
+                            act: ManageAct::NewFile,
+                            rel: PathBuf::new(),
+                            name: String::new(),
+                            is_dir: false,
+                            error: None,
+                            focus: true,
+                        });
+                        ui.close_menu();
+                    }
+                })
+                .response
+                .on_hover_text("Crea una carpeta o un archivo en la raíz de un lado");
+                if let Some(p) = root_manage {
+                    self.manage_prompt = Some(p);
+                }
+            });
+            ui.add_space(2.0);
+        }
+
+        let entries = &self.entries;
+        let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
+        let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
+        let spec_l_label = self.spec_l.as_ref().map(|s| s.describe()).unwrap_or_default();
+        let spec_r_label = self.spec_r.as_ref().map(|s| s.describe()).unwrap_or_default();
         ui.columns(2, |c| {
-            tree_side(&mut c[0], "arbol_izq", "Izquierda", &mut self.tree_l, &self.entries);
-            tree_side(&mut c[1], "arbol_der", "Derecha", &mut self.tree_r, &self.entries);
+            if let Some(p) = tree_side(
+                &mut c[0],
+                "arbol_izq",
+                "Izquierda",
+                &mut self.tree_l,
+                entries,
+                true,
+                can_l,
+                can_r,
+                &spec_l_label,
+            ) {
+                self.manage_prompt = Some(p);
+            }
+            if let Some(p) = tree_side(
+                &mut c[1],
+                "arbol_der",
+                "Derecha",
+                &mut self.tree_r,
+                entries,
+                false,
+                can_l,
+                can_r,
+                &spec_r_label,
+            ) {
+                self.manage_prompt = Some(p);
+            }
         });
     }
 }
@@ -201,7 +297,18 @@ fn paths_with_diffs(entries: &[Entry]) -> HashSet<PathBuf> {
 }
 
 /// Un lado del listado: cabecera y árbol de carpetas que se pueden expandir y contraer.
-fn tree_side(ui: &mut Ui, id: &str, title: &str, t: &mut SideTree, entries: &[Entry]) {
+/// Devuelve una operación de gestión si el usuario la solicitó.
+fn tree_side(
+    ui: &mut Ui,
+    id: &str,
+    title: &str,
+    t: &mut SideTree,
+    entries: &[Entry],
+    left: bool,
+    can_l: bool,
+    can_r: bool,
+    _label: &str,
+) -> Option<ManagePrompt> {
     let (mut expand_all, mut collapse_all) = (false, false);
     // Carpetas (y archivos) con diferencias: se resaltan en el listado.
     let diffs = paths_with_diffs(entries);
@@ -258,6 +365,7 @@ fn tree_side(ui: &mut Ui, id: &str, title: &str, t: &mut SideTree, entries: &[En
     };
 
     let mut toggle: Option<PathBuf> = None;
+    let mut menu_manage: Option<(usize, ManageAct)> = None;
     ui.push_id(id, |ui| {
         let fg = ui.visuals().text_color();
         let dim = ui.visuals().weak_text_color();
@@ -271,7 +379,7 @@ fn tree_side(ui: &mut Ui, id: &str, title: &str, t: &mut SideTree, entries: &[En
                     for &i in &visible[range] {
                         let r = &t.rows[i];
                         let (rect, resp) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), TREE_ROW_H), Sense::click());
+                            ui.allocate_exact_size(vec2(ui.available_width(), TREE_ROW_H), Sense::click_and_drag());
                         let p = ui.painter().clone();
                         let name = r.rel.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         // Resaltado de carpetas (y archivos) con diferencias.
@@ -286,10 +394,51 @@ fn tree_side(ui: &mut Ui, id: &str, title: &str, t: &mut SideTree, entries: &[En
                         let meta = Meta { size: r.size, modified: r.modified, mode: None };
                         let open = t.expanded.contains(&r.rel);
                         let name_fg = if has_diff { status_text(Status::Different, dark) } else { fg };
-                        paint_side(&p, rect, &name, r.depth, r.is_dir, open, &meta, false, name_fg, dim, &font);
+                        paint_side(&p, rect, &name, r.depth, r.is_dir, open, &meta, false, has_diff, name_fg, dim, &font);
                         if r.is_dir && resp.clicked() {
                             toggle = Some(r.rel.clone());
                         }
+                        // Clic derecho: menú contextual exclusivo del lado clicado
+                        let is_left = left;
+                        resp.context_menu(|ui| {
+                            if is_left {
+                                if ui.add_enabled(can_l, egui::Button::new("Nueva carpeta…")).clicked() {
+                                    menu_manage = Some((i, ManageAct::NewDir));
+                                    ui.close_menu();
+                                }
+                                if ui.add_enabled(can_l, egui::Button::new("Nuevo archivo…")).clicked() {
+                                    menu_manage = Some((i, ManageAct::NewFile));
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if ui.add_enabled(can_l, egui::Button::new("Renombrar…")).clicked() {
+                                    menu_manage = Some((i, ManageAct::Rename));
+                                    ui.close_menu();
+                                }
+                                if ui.add_enabled(can_l, egui::Button::new("Borrar…")).clicked() {
+                                    menu_manage = Some((i, ManageAct::Delete));
+                                    ui.close_menu();
+                                }
+                            } else {
+                                if ui.add_enabled(can_r, egui::Button::new("Nueva carpeta…")).clicked() {
+                                    menu_manage = Some((i, ManageAct::NewDir));
+                                    ui.close_menu();
+                                }
+                                if ui.add_enabled(can_r, egui::Button::new("Nuevo archivo…")).clicked() {
+                                    menu_manage = Some((i, ManageAct::NewFile));
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if ui.add_enabled(can_r, egui::Button::new("Renombrar…")).clicked() {
+                                    menu_manage = Some((i, ManageAct::Rename));
+                                    ui.close_menu();
+                                }
+                                if ui.add_enabled(can_r, egui::Button::new("Borrar…")).clicked() {
+                                    menu_manage = Some((i, ManageAct::Delete));
+                                    ui.close_menu();
+                                }
+                            }
+                        });
                     }
                 });
         });
@@ -299,4 +448,37 @@ fn tree_side(ui: &mut Ui, id: &str, title: &str, t: &mut SideTree, entries: &[En
             t.expanded.insert(rel);
         }
     }
+    if let Some((i, act)) = menu_manage {
+        if let Some(r) = t.rows.get(i) {
+            let (rel, is_dir, name) = match act {
+                ManageAct::NewDir | ManageAct::NewFile => {
+                    let parent = if r.is_dir {
+                        r.rel.clone()
+                    } else {
+                        r.rel.parent().map(|p| p.to_path_buf()).unwrap_or_default()
+                    };
+                    (parent, act == ManageAct::NewDir, String::new())
+                }
+                ManageAct::Rename => (
+                    r.rel.clone(),
+                    r.is_dir,
+                    r.rel
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                ),
+                ManageAct::Delete => (r.rel.clone(), r.is_dir, String::new()),
+            };
+            return Some(ManagePrompt {
+                left,
+                act,
+                rel,
+                name,
+                is_dir,
+                error: None,
+                focus: true,
+            });
+        }
+    }
+    None
 }

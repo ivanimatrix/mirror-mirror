@@ -158,6 +158,9 @@ impl App {
             self.msg = format!("Sitio «{}» cargado: escribe la contraseña y pulsa «Listar»", site.name);
             return;
         }
+        if self.maybe_autocompare(ctx) {
+            return;
+        }
         self.list_side(left, ctx);
     }
 

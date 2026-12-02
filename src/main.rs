@@ -17,7 +17,7 @@ use eframe::egui::{
     Sense, Stroke, Ui, Visuals,
 };
 use gitinfo::GitInfo;
-use icons::{icon_button, paint_icon, Icon};
+use icons::{icon_button, menu_icon_item, paint_icon, Icon};
 use profiles::{Profile, Session};
 use remote::{Auth, ConnInfo, Fs, Spec};
 use scan::{Entry, Meta, Status};
@@ -25,7 +25,7 @@ use tabs::{ExtChange, FileRef, FileTab, PathPrompt, PendingSave, TabConfirm};
 use sites::SiteEditor;
 use treeview::{SideTree, TreeMsg};
 use std::collections::{BTreeSet, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -117,6 +117,32 @@ pub(crate) fn status_text(s: Status, dark: bool) -> Color32 {
         // Verde desaturado.
         Status::RightOnly => pick((126, 196, 158), (42, 126, 88)),
         Status::Same => pick((168, 122, 34), (128, 88, 16)),
+    }
+}
+
+/// Al intercambiar los lados, un elemento que estaba solo a la izquierda pasa a
+/// estar solo a la derecha y viceversa. Los demás estados no cambian.
+fn swapped_status(s: Status) -> Status {
+    match s {
+        Status::LeftOnly => Status::RightOnly,
+        Status::RightOnly => Status::LeftOnly,
+        other => other,
+    }
+}
+
+/// Ícono central de comparación. Una carpeta con el mismo nombre pero que
+/// contiene diferencias se marca como «≠» (no como «=»), aunque ella misma
+/// exista igual en ambos lados.
+fn status_glyph(status: Status, folder_diff: bool) -> Icon {
+    match status {
+        // Misma carpeta en ambos lados pero con diferencias dentro -> «≠».
+        Status::Same if folder_diff => Icon::Neq,
+        Status::Same => Icon::Eq,
+        Status::Different => Icon::Neq,
+        Status::MetaOnly => Icon::Approx,
+        Status::EolOnly => Icon::Return,
+        Status::LeftOnly => Icon::TriL,
+        Status::RightOnly => Icon::TriR,
     }
 }
 
@@ -370,11 +396,132 @@ struct CopyReport {
     errors: Vec<String>,
 }
 
+/// Operaciones de gestión de archivos y carpetas dentro de un lado.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ManageAct {
+    NewDir,
+    NewFile,
+    Rename,
+    Delete,
+}
+
+#[derive(Clone)]
+struct ManagePrompt {
+    left: bool,
+    act: ManageAct,
+    /// Para crear: carpeta contenedora. Para renombrar o borrar: el elemento.
+    rel: PathBuf,
+    /// Nombre actual (renombrar) o nuevo nombre (crear).
+    name: String,
+    is_dir: bool,
+    error: Option<String>,
+    focus: bool,
+}
+
+/// Explorador de carpetas de un sitio remoto (SFTP/FTP). Permite recorrer el
+/// servidor y elegir la carpeta que se cargará en ese lado.
+struct RemoteBrowser {
+    left: bool,
+    kind: SrcKind,
+    host: String,
+    port: String,
+    user: String,
+    password: String,
+    auth: Auth,
+    key_path: String,
+    passphrase: String,
+    /// Carpeta que se está mostrando (lo que se escribirá en «Ruta remota»).
+    path: String,
+    /// Texto editable de la ruta (Enter o «Ir» para saltar).
+    path_edit: String,
+    rows: Vec<(String, bool)>,
+    selected: Option<String>,
+    loading: bool,
+    error: Option<String>,
+    rx: Option<Receiver<Result<(String, Vec<(String, bool)>), String>>>,
+}
+
+impl RemoteBrowser {
+    fn conn_info(&self, path: &str) -> ConnInfo {
+        let default_port = if self.kind == SrcKind::Sftp { 22 } else { 21 };
+        ConnInfo {
+            host: self.host.clone(),
+            port: self.port.trim().parse().unwrap_or(default_port),
+            user: self.user.clone(),
+            password: self.password.clone(),
+            auth: self.auth,
+            key_path: self.key_path.clone(),
+            passphrase: self.passphrase.clone(),
+            remote_path: path.trim().to_string(),
+        }
+    }
+}
+
+/// Une una carpeta remota con un nombre, usando siempre «/».
+fn join_remote(base: &str, name: &str) -> String {
+    let b = base.trim();
+    if b.is_empty() {
+        name.to_string()
+    } else if b == "/" {
+        format!("/{name}")
+    } else {
+        format!("{}/{}", b.trim_end_matches('/'), name)
+    }
+}
+
+/// Carpeta padre de una ruta remota (para el botón «Subir»).
+fn parent_remote(path: &str) -> String {
+    let p = path.trim();
+    if p.is_empty() || p == "/" {
+        return if p.is_empty() { String::new() } else { "/".to_string() };
+    }
+    let p = p.trim_end_matches('/');
+    match p.rfind('/') {
+        Some(0) => "/".to_string(),
+        Some(i) => p[..i].to_string(),
+        None => String::new(),
+    }
+}
+
+/// Lanza en segundo plano el listado de la carpeta actual del explorador.
+fn start_browse_list(b: &mut RemoteBrowser, ctx: &egui::Context) {
+    if b.host.trim().is_empty() {
+        b.loading = false;
+        b.error = Some("Falta el host del servidor".into());
+        return;
+    }
+    let info = b.conn_info(&b.path);
+    let spec = if b.kind == SrcKind::Sftp {
+        Spec::Sftp(info)
+    } else {
+        Spec::Ftp(info)
+    };
+    let (tx, rx) = channel();
+    b.rx = Some(rx);
+    b.loading = true;
+    b.error = None;
+    b.selected = None;
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let run = || -> Result<(String, Vec<(String, bool)>), String> {
+            let cancel = AtomicBool::new(false);
+            let mut fs = remote::connect(&spec)?;
+            // Ruta absoluta real: permite subir desde el home hasta la raíz.
+            let abs = fs.real_dir(Path::new("")).unwrap_or_default();
+            let rows = fs.list_dir(Path::new(""), &cancel)?;
+            Ok((abs, rows))
+        };
+        let _ = tx.send(run());
+        ctx.request_repaint();
+    });
+}
+
 #[derive(Clone, Copy)]
 enum OpKind {
     Copy,
     Save,
     Undo,
+    Manage,
 }
 
 /// Resultado de una operación en segundo plano.
@@ -383,6 +530,8 @@ enum OpOutcome {
     /// Guardado hecho; `prev` es el contenido que tenía el archivo antes (None = no existía).
     Saved { prev: Option<Vec<u8>> },
     Restored,
+    /// Crear, renombrar o borrar terminó; lleva el mensaje para la barra de estado.
+    Managed(String),
 }
 
 /// Un guardado que se puede deshacer: contiene lo que había antes en el destino.
@@ -421,6 +570,59 @@ fn copy_one(
     d.write(&it.rel, &data, it.mtime)
 }
 
+fn validate_name(name: &str) -> Result<(), String> {
+    let n = name.trim();
+    if n.is_empty() {
+        return Err("Escribe un nombre".into());
+    }
+    if n == "." || n == ".." {
+        return Err("Ese nombre no es válido".into());
+    }
+    if n.contains('/') || n.contains('\\') {
+        return Err("El nombre no puede contener «/» ni «\\»".into());
+    }
+    if n.chars().any(|c| c == '\0' || c.is_control()) {
+        return Err("El nombre contiene caracteres no válidos".into());
+    }
+    Ok(())
+}
+
+/// Carpeta contenedora para crear un elemento nuevo desde una fila de la tabla,
+/// en el lado indicado por `left`.
+///
+/// Si la carpeta de la fila existe en ese lado, se crea dentro de ella. En caso
+/// contrario (la fila solo existe en el otro lado, ya sea archivo o carpeta), se
+/// usa el ancestro más cercano que **sí exista** en este lado. Así nunca se crean
+/// carpetas ajenas para "igualar" la línea: la creación es independiente.
+fn manage_parent(entries: &[Entry], e: &Entry, left: bool) -> PathBuf {
+    let exists_here = if left { e.left.is_some() } else { e.right.is_some() };
+    if e.is_dir && exists_here {
+        return e.rel.clone();
+    }
+    nearest_existing_dir(entries, &e.rel, left)
+}
+
+/// Ancestro de `rel` (sin contarse a sí mismo) que existe como carpeta en el lado.
+/// Devuelve la raíz (`""`) si ninguno de los ancestros existe en ese lado.
+fn nearest_existing_dir(entries: &[Entry], rel: &Path, left: bool) -> PathBuf {
+    let exists_dir = |p: &Path| {
+        entries
+            .iter()
+            .any(|e| e.is_dir && e.rel == p && if left { e.left.is_some() } else { e.right.is_some() })
+    };
+    let mut cur = rel.parent();
+    while let Some(p) = cur {
+        if p.as_os_str().is_empty() {
+            return PathBuf::new();
+        }
+        if exists_dir(p) {
+            return p.to_path_buf();
+        }
+        cur = p.parent();
+    }
+    PathBuf::new()
+}
+
 fn git_for(spec: &Spec) -> Option<GitInfo> {
     let mut g = gitinfo::read(spec.git_dir()?)?;
     if let Spec::Git { branch, .. } = spec {
@@ -451,6 +653,8 @@ struct App {
     selected: BTreeSet<usize>,
     branch_prompt: Option<BranchPrompt>,
     copy_prompt: Option<CopyPlan>,
+    manage_prompt: Option<ManagePrompt>,
+    remote_browse: Option<RemoteBrowser>,
     op_rx: Option<Receiver<Result<OpOutcome, String>>>,
     journal: Vec<SaveRecord>,
     pending_save: Option<PendingSave>,
@@ -533,6 +737,8 @@ impl App {
             selected: BTreeSet::new(),
             branch_prompt: None,
             copy_prompt: None,
+            manage_prompt: None,
+            remote_browse: None,
             op_rx: None,
             journal: Vec::new(),
             pending_save: None,
@@ -577,6 +783,31 @@ impl App {
         self.scanning || self.copying
     }
 
+    /// Intercambia los lados: el formulario, los orígenes cargados y el contenido
+    /// ya comparado (filas, estados y listados de árbol).
+    fn swap_sides(&mut self) {
+        std::mem::swap(&mut self.cfg_l, &mut self.cfg_r);
+        std::mem::swap(&mut self.spec_l, &mut self.spec_r);
+        std::mem::swap(&mut self.git_l, &mut self.git_r);
+
+        // Cambia qué lado existe en cada fila y voltea «solo izquierda/derecha»,
+        // de modo que la tabla, los recuentos y las acciones queden coherentes.
+        for e in &mut self.entries {
+            std::mem::swap(&mut e.left, &mut e.right);
+            e.status = swapped_status(e.status);
+        }
+
+        // Listados de árbol (modo previo a comparar).
+        std::mem::swap(&mut self.tree_l, &mut self.tree_r);
+        std::mem::swap(&mut self.tree_gen_l, &mut self.tree_gen_r);
+
+        // Los diálogos abiertos describían la orientación anterior.
+        self.copy_prompt = None;
+        self.branch_prompt = None;
+        self.manage_prompt = None;
+        self.msg = "Lados intercambiados".into();
+    }
+
     /// Compara los orígenes escritos en el formulario.
     fn start_from_form(&mut self, ctx: &egui::Context) {
         let sl = match self.cfg_l.to_spec() {
@@ -604,6 +835,23 @@ impl App {
         if let (Some(l), Some(r)) = (self.spec_l.clone(), self.spec_r.clone()) {
             self.run_scan(l, r, ctx);
         }
+    }
+
+    /// Si los dos lados tienen una carpeta válida y alguno cambió respecto a la
+    /// comparación actual, lanza la comparación automáticamente.
+    /// Devuelve `true` si empezó a comparar.
+    fn maybe_autocompare(&mut self, ctx: &egui::Context) -> bool {
+        if self.busy() {
+            return false;
+        }
+        let (Ok(l), Ok(r)) = (self.cfg_l.to_spec(), self.cfg_r.to_spec()) else {
+            return false;
+        };
+        if self.spec_l.as_ref() == Some(&l) && self.spec_r.as_ref() == Some(&r) {
+            return false; // ya se comparó exactamente esto
+        }
+        self.run_scan(l, r, ctx);
+        true
     }
 
     fn cancel_all(&mut self) {
@@ -697,7 +945,14 @@ impl App {
                 Err(e) => {
                     self.pending_save = None;
                     self.pending_undo = None;
-                    self.msg = format!("Error: {e}");
+                    if matches!(self.op_kind, OpKind::Manage) {
+                        // La operación pudo dejar cambios a medias: se vuelve a comparar.
+                        self.carry_msg = format!("Error: {e}. ");
+                        self.msg = self.carry_msg.clone();
+                        self.refresh(ctx);
+                    } else {
+                        self.msg = format!("Error: {e}");
+                    }
                 }
                 Ok(OpOutcome::Copy(rep)) => {
                     self.carry_msg = if rep.errors.is_empty() {
@@ -714,6 +969,13 @@ impl App {
                 }
                 Ok(OpOutcome::Saved { prev }) => self.on_saved(prev, ctx),
                 Ok(OpOutcome::Restored) => self.on_restored(ctx),
+                Ok(OpOutcome::Managed(msg)) => {
+                    self.carry_msg = format!("{msg}. ");
+                    self.msg = self.carry_msg.clone();
+                    self.selected.clear();
+                    self.collapsed.clear();
+                    self.refresh(ctx);
+                }
             }
         }
     }
@@ -914,6 +1176,466 @@ impl App {
             if let Some(p) = self.copy_prompt.take() {
                 self.start_copy(p, ctx);
             }
+        }
+    }
+
+    // ───────────── Crear, renombrar y borrar ─────────────
+
+    /// Comprueba el nombre y devuelve la ruta destino de la operación.
+    fn validate_manage(&self, p: &ManagePrompt) -> Result<PathBuf, String> {
+        let target = match p.act {
+            ManageAct::Delete => {
+                if p.rel.as_os_str().is_empty() {
+                    return Err("No se puede borrar la carpeta raíz".into());
+                }
+                p.rel.clone()
+            }
+            ManageAct::Rename => {
+                if p.rel.as_os_str().is_empty() {
+                    return Err("No se puede renombrar la carpeta raíz".into());
+                }
+                validate_name(&p.name)?;
+                let parent = p.rel.parent().unwrap_or_else(|| Path::new(""));
+                let target = parent.join(p.name.trim());
+                if target == p.rel {
+                    return Err("El nombre es el mismo".into());
+                }
+                target
+            }
+            ManageAct::NewDir | ManageAct::NewFile => {
+                validate_name(&p.name)?;
+                p.rel.join(p.name.trim())
+            }
+        };
+        if !matches!(p.act, ManageAct::Delete) {
+            let exists = self.entries.iter().any(|e| {
+                e.rel == target && if p.left { e.left.is_some() } else { e.right.is_some() }
+            });
+            if exists {
+                return Err(format!("Ya existe «{}» en este lado", target.display()));
+            }
+        }
+        if matches!(p.act, ManageAct::Rename | ManageAct::Delete) {
+            let exists = self.entries.iter().any(|e| {
+                e.rel == p.rel && if p.left { e.left.is_some() } else { e.right.is_some() }
+            });
+            if !exists {
+                return Err("Ese elemento no existe en este lado".into());
+            }
+        }
+        Ok(target)
+    }
+
+    fn start_manage(&mut self, p: ManagePrompt, target: PathBuf, ctx: &egui::Context) {
+        if self.busy() {
+            self.msg = "Hay otra operación en curso".into();
+            return;
+        }
+        let spec = if p.left { self.spec_l.clone() } else { self.spec_r.clone() };
+        let Some(spec) = spec else {
+            return;
+        };
+        if !spec.writable() {
+            self.msg = "Ese lado es una rama de git en solo lectura".into();
+            return;
+        }
+        let (tx, rx) = channel();
+        self.op_rx = Some(rx);
+        self.op_kind = OpKind::Manage;
+        self.copying = true;
+        self.total = 1;
+        self.progress.store(0, Ordering::Relaxed);
+        self.msg = match p.act {
+            ManageAct::NewDir => "Creando carpeta…",
+            ManageAct::NewFile => "Creando archivo…",
+            ManageAct::Rename => "Renombrando…",
+            ManageAct::Delete => "Borrando…",
+        }
+        .into();
+        let side = if p.left { "izquierda" } else { "derecha" };
+        let rel = p.rel.clone();
+        let is_dir = p.is_dir;
+        let act = p.act;
+        let shown = if matches!(act, ManageAct::Rename | ManageAct::Delete) {
+            rel.display().to_string()
+        } else {
+            target.display().to_string()
+        };
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let run = || -> Result<OpOutcome, String> {
+                let mut fs = remote::connect(&spec)?;
+                match act {
+                    ManageAct::NewDir => fs.mkdir_all(&target)?,
+                    ManageAct::NewFile => {
+                        if let Some(parent) = target.parent() {
+                            if !parent.as_os_str().is_empty() {
+                                fs.mkdir_all(parent)?;
+                            }
+                        }
+                        fs.write(&target, b"", None)?;
+                    }
+                    ManageAct::Rename => fs.rename(&rel, &target)?,
+                    ManageAct::Delete => {
+                        if is_dir {
+                            fs.remove_dir(&rel)?;
+                        } else {
+                            fs.remove_file(&rel)?;
+                        }
+                    }
+                }
+                let what = match act {
+                    ManageAct::NewDir => "Carpeta creada",
+                    ManageAct::NewFile => "Archivo creado",
+                    ManageAct::Rename => "Renombrado",
+                    ManageAct::Delete => "Borrado",
+                };
+                Ok(OpOutcome::Managed(format!("{what} en la {side}: {shown}")))
+            };
+            let _ = tx.send(run());
+            ctx.request_repaint();
+        });
+    }
+
+    fn manage_window(&mut self, ctx: &egui::Context) {
+        let Some(mut p) = self.manage_prompt.clone() else {
+            return;
+        };
+        let (mut go, mut cancel) = (false, false);
+        let title = match p.act {
+            ManageAct::NewDir => "Nueva carpeta",
+            ManageAct::NewFile => "Nuevo archivo",
+            ManageAct::Rename => "Renombrar",
+            ManageAct::Delete => "Borrar",
+        };
+        let side = if p.left { "izquierda" } else { "derecha" };
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(460.0);
+                match p.act {
+                    ManageAct::Delete => {
+                        ui.label(format!("Se va a borrar de la {side}:"));
+                        ui.label(RichText::new(p.rel.display().to_string()).monospace());
+                        let warning = if p.is_dir {
+                            "Se borrarán también todos los archivos y carpetas que contiene. Esta acción no se puede deshacer."
+                        } else {
+                            "Esta acción no se puede deshacer."
+                        };
+                        ui.label(RichText::new(warning).color(ORANGE).size(12.5));
+                    }
+                    _ => {
+                        let parent = if p.act == ManageAct::Rename {
+                            p.rel.parent().map(|x| x.display().to_string()).unwrap_or_default()
+                        } else {
+                            p.rel.display().to_string()
+                        };
+                        let where_ = if parent.is_empty() { "(raíz)".to_string() } else { parent };
+                        ui.label(format!("Lado {side}. Ubicación: {where_}"));
+                        ui.add_space(4.0);
+                        ui.label("Nombre:");
+                        let resp = ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(400.0));
+                        if p.focus {
+                            resp.request_focus();
+                            p.focus = false;
+                        }
+                        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            go = true;
+                        }
+                    }
+                }
+                if let Some(e) = &p.error {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(e).color(ORANGE).size(12.5));
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let label = match p.act {
+                        ManageAct::Delete => "Borrar",
+                        ManageAct::Rename => "Renombrar",
+                        _ => "Crear",
+                    };
+                    let button = if p.act == ManageAct::Delete {
+                        egui::Button::new(RichText::new(label).color(Color32::from_rgb(230, 90, 90)))
+                    } else {
+                        egui::Button::new(label)
+                    };
+                    if ui.add(button).clicked() {
+                        go = true;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if cancel {
+            self.manage_prompt = None;
+        } else if go {
+            match self.validate_manage(&p) {
+                Ok(target) => {
+                    self.manage_prompt = None;
+                    self.start_manage(p, target, ctx);
+                }
+                Err(e) => {
+                    p.error = Some(e);
+                    self.manage_prompt = Some(p);
+                }
+            }
+        } else {
+            // Conserva lo que se está escribiendo mientras la ventana siga abierta.
+            self.manage_prompt = Some(p);
+        }
+    }
+
+    /// Abre el explorador de carpetas del sitio remoto de un lado.
+    fn open_remote_browse(&mut self, left: bool, ctx: &egui::Context) {
+        let c = if left { &self.cfg_l } else { &self.cfg_r };
+        if c.kind == SrcKind::Local {
+            self.msg = "El explorador remoto solo se usa con SFTP o FTP".into();
+            return;
+        }
+        let path = c.remote_path.trim().to_string();
+        let mut b = RemoteBrowser {
+            left,
+            kind: c.kind,
+            host: c.host.trim().to_string(),
+            port: c.port.trim().to_string(),
+            user: c.user.trim().to_string(),
+            password: c.password.clone(),
+            auth: c.auth,
+            key_path: c.key_path.clone(),
+            passphrase: c.passphrase.clone(),
+            path: path.clone(),
+            path_edit: path,
+            rows: Vec::new(),
+            selected: None,
+            loading: false,
+            error: None,
+            rx: None,
+        };
+        start_browse_list(&mut b, ctx);
+        self.remote_browse = Some(b);
+    }
+
+    /// Ventana modal para recorrer las carpetas del servidor y elegir una ruta.
+    fn remote_browse_window(&mut self, ctx: &egui::Context) {
+        let Some(mut b) = self.remote_browse.take() else {
+            return;
+        };
+
+        // Resultado del listado en segundo plano.
+        if let Some(rx) = b.rx.take() {
+            match rx.try_recv() {
+                Ok(res) => {
+                    b.loading = false;
+                    match res {
+                        Ok((abs, rows)) => {
+                            b.rows = rows;
+                            b.error = None;
+                            // Guarda la ruta absoluta para poder subir de nivel.
+                            if !abs.is_empty() {
+                                b.path = abs.clone();
+                                b.path_edit = abs;
+                            }
+                        }
+                        Err(e) => {
+                            b.rows.clear();
+                            b.error = Some(e);
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => b.rx = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    b.loading = false;
+                    b.error = Some("La conexión se cerró inesperadamente".into());
+                }
+            }
+        }
+
+        let title = if b.left {
+            "Explorar sitio remoto (izquierda)"
+        } else {
+            "Explorar sitio remoto (derecha)"
+        };
+        let (mut close, mut load) = (false, false);
+        let mut nav: Option<String> = None;
+
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(true)
+            .default_size([640.0, 540.0])
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_min_size(vec2(600.0, 500.0));
+
+                let up_now = parent_remote(&b.path);
+                let can_up = !b.path.is_empty() && up_now != b.path;
+
+                ui.horizontal(|ui| {
+                    ui.label("Ruta:");
+                    let w = (ui.available_width() - 60.0).max(120.0);
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut b.path_edit).desired_width(w),
+                    );
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        nav = Some(b.path_edit.trim().to_string());
+                    }
+                    if ui.button("Ir").clicked() {
+                        nav = Some(b.path_edit.trim().to_string());
+                    }
+                });
+
+                ui.horizontal(|ui| {
+                    // Botón dedicado para subir un nivel de carpeta.
+                    if icon_button(ui, Icon::ArrowU, "Subir un nivel", can_up)
+                        .on_hover_text("Sube a la carpeta superior")
+                        .clicked()
+                    {
+                        nav = Some(up_now.clone());
+                    }
+                    if ui.button("Recargar").clicked() {
+                        nav = Some(b.path.clone());
+                    }
+                    let shown = if b.path.is_empty() {
+                        "(carpeta de inicio)".to_string()
+                    } else {
+                        b.path.clone()
+                    };
+                    ui.label(RichText::new(shown).monospace().weak());
+                });
+
+                if b.loading {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Conectando y listando…");
+                    });
+                }
+                if let Some(e) = &b.error {
+                    ui.label(RichText::new(e).color(ORANGE));
+                }
+                ui.separator();
+
+                let dim = ui.visuals().weak_text_color();
+                egui::ScrollArea::vertical()
+                    .id_salt("explorador_remoto")
+                    .auto_shrink([false, false])
+                    .max_height(300.0)
+                    .show(ui, |ui| {
+                        let rows = b.rows.clone();
+                        // Fila «..» para subir un nivel, como en un explorador.
+                        if can_up {
+                            let resp = ui
+                                .horizontal(|ui| {
+                                    let (icon_rect, _) = ui.allocate_exact_size(
+                                        vec2(18.0, 18.0),
+                                        Sense::hover(),
+                                    );
+                                    paint_icon(ui.painter(), icon_rect, Icon::ArrowU, dim);
+                                    ui.selectable_label(false, "..")
+                                })
+                                .inner;
+                            if resp.clicked() {
+                                nav = Some(up_now.clone());
+                            }
+                        }
+                        if rows.is_empty() && !b.loading && b.error.is_none() {
+                            ui.label(RichText::new("(sin subcarpetas)").weak());
+                        }
+                        for (name, is_dir) in rows {
+                            let selected = b.selected.as_deref() == Some(name.as_str());
+                            let resp = ui
+                                .horizontal(|ui| {
+                                    let (icon_rect, _) = ui.allocate_exact_size(
+                                        vec2(18.0, 18.0),
+                                        Sense::hover(),
+                                    );
+                                    let (icon, color) = if is_dir {
+                                        (Icon::FolderClosed, Color32::from_rgb(222, 174, 68))
+                                    } else {
+                                        (Icon::File, dim)
+                                    };
+                                    paint_icon(ui.painter(), icon_rect, icon, color);
+                                    if is_dir {
+                                        ui.selectable_label(selected, &name)
+                                    } else {
+                                        ui.add(egui::Label::new(RichText::new(&name).weak()))
+                                    }
+                                })
+                                .inner;
+                            if is_dir {
+                                if resp.clicked() {
+                                    b.selected = Some(name.clone());
+                                }
+                                if resp.double_clicked() {
+                                    nav = Some(join_remote(&b.path, &name));
+                                }
+                            }
+                        }
+                    });
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let chosen = b
+                        .selected
+                        .as_ref()
+                        .map(|n| join_remote(&b.path, n))
+                        .unwrap_or_else(|| b.path.clone());
+                    if ui
+                        .add_enabled(!b.loading, egui::Button::new("Cargar"))
+                        .on_hover_text("Carga esta carpeta en el panel para compararla")
+                        .clicked()
+                    {
+                        load = true;
+                    }
+                    let shown = if chosen.is_empty() {
+                        "(carpeta de inicio)".to_string()
+                    } else {
+                        chosen
+                    };
+                    ui.label(RichText::new(format!("Se cargará: {shown}")).weak());
+                    if ui.button("Cancelar").clicked() {
+                        close = true;
+                    }
+                });
+                ui.label(
+                    RichText::new(
+                        "Doble clic entra en una carpeta. «Cargar» usa la carpeta seleccionada o la actual.",
+                    )
+                    .weak()
+                    .size(11.5),
+                );
+            });
+
+        if let Some(p) = nav {
+            b.path = p;
+            b.path_edit = b.path.clone();
+            start_browse_list(&mut b, ctx);
+            self.remote_browse = Some(b);
+            return;
+        }
+        if load {
+            let chosen = b
+                .selected
+                .as_ref()
+                .map(|n| join_remote(&b.path, n))
+                .unwrap_or_else(|| b.path.clone());
+            if b.left {
+                self.cfg_l.remote_path = chosen;
+            } else {
+                self.cfg_r.remote_path = chosen;
+            }
+            self.remote_browse = None;
+            if !self.maybe_autocompare(ctx) {
+                self.list_side(b.left, ctx);
+            }
+            return;
+        }
+        if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.remote_browse = None;
+        } else {
+            self.remote_browse = Some(b);
         }
     }
 
@@ -1250,13 +1972,19 @@ impl App {
             let ctx = ui.ctx().clone();
             if let Some(i) = ev_l.site {
                 self.apply_site(true, i, &ctx);
-            } else if ev_l.list {
+            } else if ev_l.list && !self.maybe_autocompare(&ctx) {
                 self.list_side(true, &ctx);
             }
             if let Some(i) = ev_r.site {
                 self.apply_site(false, i, &ctx);
-            } else if ev_r.list {
+            } else if ev_r.list && !self.maybe_autocompare(&ctx) {
                 self.list_side(false, &ctx);
+            }
+            if ev_l.browse {
+                self.open_remote_browse(true, &ctx);
+            }
+            if ev_r.browse {
+                self.open_remote_browse(false, &ctx);
             }
         }
 
@@ -1284,7 +2012,7 @@ impl App {
                 ui.spinner();
             }
             if ui.add_enabled(!busy, egui::Button::new("Intercambiar")).clicked() {
-                std::mem::swap(&mut self.cfg_l, &mut self.cfg_r);
+                self.swap_sides();
             }
             if ui
                 .add_enabled(!busy, egui::Button::new("Comparar archivos…"))
@@ -1330,6 +2058,8 @@ impl App {
 
         let remote_l = self.spec_l.as_ref().filter(|s| s.is_remote()).map(|s| s.describe());
         let remote_r = self.spec_r.as_ref().filter(|s| s.is_remote()).map(|s| s.describe());
+        let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
+        let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
         if self.git_l.is_some() || self.git_r.is_some() || remote_l.is_some() || remote_r.is_some() {
             let mut clicked: Option<(bool, String)> = None;
             ui.columns(2, |c| {
@@ -1372,6 +2102,7 @@ impl App {
         let busy = self.busy();
         let (mut want_copy, mut sel_diffs, mut clear_sel, mut want_undo) = (None::<bool>, false, false, false);
         let (mut expand_all, mut collapse_all) = (false, false);
+        let mut root_manage: Option<(bool, ManageAct)> = None;
         let undo_tip = self
             .journal
             .last()
@@ -1399,6 +2130,27 @@ impl App {
             {
                 want_copy = Some(false);
             }
+            ui.menu_button("Nuevo", |ui| {
+                if ui.add_enabled(can_l, egui::Button::new("Carpeta en la izquierda…")).clicked() {
+                    root_manage = Some((true, ManageAct::NewDir));
+                    ui.close_menu();
+                }
+                if ui.add_enabled(can_r, egui::Button::new("Carpeta en la derecha…")).clicked() {
+                    root_manage = Some((false, ManageAct::NewDir));
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui.add_enabled(can_l, egui::Button::new("Archivo en la izquierda…")).clicked() {
+                    root_manage = Some((true, ManageAct::NewFile));
+                    ui.close_menu();
+                }
+                if ui.add_enabled(can_r, egui::Button::new("Archivo en la derecha…")).clicked() {
+                    root_manage = Some((false, ManageAct::NewFile));
+                    ui.close_menu();
+                }
+            })
+            .response
+            .on_hover_text("Crea una carpeta o un archivo en la raíz de un lado");
             if ui.button("Seleccionar diferencias").clicked() {
                 sel_diffs = true;
             }
@@ -1424,6 +2176,17 @@ impl App {
                 want_undo = true;
             }
         });
+        if let Some((left, act)) = root_manage {
+            self.manage_prompt = Some(ManagePrompt {
+                left,
+                act,
+                rel: PathBuf::new(),
+                name: String::new(),
+                is_dir: act == ManageAct::NewDir,
+                error: None,
+                focus: true,
+            });
+        }
         if sel_diffs {
             self.selected = self
                 .entries
@@ -1473,8 +2236,13 @@ impl App {
             }
             v
         };
-        let (mut open, mut click, mut rclick, mut menu_act) =
-            (None, None::<(usize, bool)>, None, None::<(usize, MenuAct)>);
+        let (mut open, mut click, mut rclick, mut menu_act, mut menu_manage) = (
+            None,
+            None::<(usize, bool)>,
+            None,
+            None::<(usize, MenuAct)>,
+            None::<(usize, bool, ManageAct)>,
+        );
         let mut toggle: Option<PathBuf> = None;
         let fg = ui.visuals().text_color();
         let dim = ui.visuals().weak_text_color();
@@ -1487,29 +2255,34 @@ impl App {
                 .id_salt("tabla_carpetas")
                 .auto_shrink([false, false])
                 .show_rows(ui, ROW_H, visible.len(), |ui, range| {
+                    let row_w = ui.available_width();
+                    let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
+                    let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
                     for &i in &visible[range] {
                         let e = &self.entries[i];
-                        let (rect, resp) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+                        // Reserva la fila para avanzar el cursor (layout) sin capturar
+                        // clics: las interacciones reales se hacen por lado más abajo.
+                        let (full_rect, _) =
+                            ui.allocate_exact_size(vec2(row_w, ROW_H), Sense::hover());
                         let p = ui.painter().clone();
-                        p.rect_filled(rect, 0.0, status_color(e.status, dark));
+                        p.rect_filled(full_rect, 0.0, status_color(e.status, dark));
                         // Carpeta que contiene diferencias (aunque ella misma exista en ambos lados).
                         let folder_diff = e.is_dir && e.has_diff && e.status == Status::Same;
                         if folder_diff {
-                            p.rect_filled(rect, 0.0, status_color(Status::Different, dark));
+                            p.rect_filled(full_rect, 0.0, status_color(Status::Different, dark));
                         }
-                        if resp.hovered() {
-                            p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(128, 128, 128, 22));
+                        if ui.rect_contains_pointer(full_rect) {
+                            p.rect_filled(full_rect, 0.0, Color32::from_rgba_unmultiplied(128, 128, 128, 22));
                         }
                         if self.selected.contains(&i) {
-                            p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(96, 140, 214, if dark { 52 } else { 40 }));
-                            p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, acc));
+                            p.rect_filled(full_rect, 0.0, Color32::from_rgba_unmultiplied(96, 140, 214, if dark { 52 } else { 40 }));
+                            p.rect_stroke(full_rect, 0.0, Stroke::new(1.0_f32, acc));
                         }
 
                         let mid = 40.0;
-                        let half = (rect.width() - mid) / 2.0;
-                        let lr = Rect::from_min_size(rect.min, vec2(half, ROW_H));
-                        let rr = Rect::from_min_size(pos2(rect.min.x + half + mid, rect.min.y), vec2(half, ROW_H));
+                        let half = (full_rect.width() - mid) / 2.0;
+                        let lr = Rect::from_min_size(full_rect.min, vec2(half, ROW_H));
+                        let rr = Rect::from_min_size(pos2(full_rect.min.x + half + mid, full_rect.min.y), vec2(half, ROW_H));
                         let text_col = if folder_diff {
                             status_text(Status::Different, dark)
                         } else if e.status == Status::Same {
@@ -1521,20 +2294,13 @@ impl App {
 
                         if let Some(m) = &e.left {
                             let dirty = self.git_l.as_ref().is_some_and(|g| g.dirty.contains(&e.rel));
-                            paint_side(&p, lr, &name, e.depth, e.is_dir, !self.collapsed.contains(&e.rel), m, dirty, text_col, dim, &font);
+                            paint_side(&p, lr, &name, e.depth, e.is_dir, !self.collapsed.contains(&e.rel), m, dirty, e.is_dir && e.has_diff, text_col, dim, &font);
                         }
                         if let Some(m) = &e.right {
                             let dirty = self.git_r.as_ref().is_some_and(|g| g.dirty.contains(&e.rel));
-                            paint_side(&p, rr, &name, e.depth, e.is_dir, !self.collapsed.contains(&e.rel), m, dirty, text_col, dim, &font);
+                            paint_side(&p, rr, &name, e.depth, e.is_dir, !self.collapsed.contains(&e.rel), m, dirty, e.is_dir && e.has_diff, text_col, dim, &font);
                         }
-                        let glyph = match e.status {
-                            Status::Same => Icon::Eq,
-                            Status::Different => Icon::Neq,
-                            Status::MetaOnly => Icon::Approx,
-                            Status::EolOnly => Icon::Return,
-                            Status::LeftOnly => Icon::TriL,
-                            Status::RightOnly => Icon::TriR,
-                        };
+                        let glyph = status_glyph(e.status, folder_diff);
                         let icon_col = if folder_diff {
                             status_text(Status::Different, dark)
                         } else if e.status == Status::Same {
@@ -1542,50 +2308,134 @@ impl App {
                         } else {
                             status_text(e.status, dark)
                         };
-                        paint_icon(&p, Rect::from_center_size(rect.center(), vec2(12.0, 12.0)), glyph, icon_col);
+                        paint_icon(&p, Rect::from_center_size(full_rect.center(), vec2(12.0, 12.0)), glyph, icon_col);
 
                         // ¿El clic fue sobre el triángulo de una carpeta?
                         let on_tri = |side: Rect| -> bool {
-                            let c = pos2(side.left() + 16.0 + e.depth as f32 * 16.0 + 4.0, rect.center().y);
-                            resp.interact_pointer_pos()
+                            let c = pos2(side.left() + 16.0 + e.depth as f32 * 16.0 + 4.0, full_rect.center().y);
+                            ui.input(|inp| inp.pointer.interact_pos())
                                 .is_some_and(|pp| Rect::from_center_size(c, vec2(18.0, ROW_H)).contains(pp))
                         };
-                        if resp.clicked() {
-                            if e.is_dir && (on_tri(lr) || on_tri(rr)) {
+
+                        // Interacciones separadas por lado; id único por fila y lado.
+                        let resp_l = ui.interact(
+                            lr,
+                            ui.id().with(("fila_lado", i, "L")),
+                            Sense::click_and_drag(),
+                        );
+                        let resp_r = ui.interact(
+                            rr,
+                            ui.id().with(("fila_lado", i, "R")),
+                            Sense::click_and_drag(),
+                        );
+
+                        if resp_l.clicked() {
+                            if e.is_dir && on_tri(lr) {
                                 toggle = Some(e.rel.clone());
                             } else {
                                 click = Some((i, ui.input(|inp| inp.modifiers.command)));
                             }
                         }
-                        if resp.secondary_clicked() {
+                        if resp_r.clicked() {
+                            if e.is_dir && on_tri(rr) {
+                                toggle = Some(e.rel.clone());
+                            } else {
+                                click = Some((i, ui.input(|inp| inp.modifiers.command)));
+                            }
+                        }
+                        if resp_l.secondary_clicked() || resp_r.secondary_clicked() {
                             rclick = Some(i);
                         }
-                        if resp.double_clicked() {
+                        if resp_l.double_clicked() || resp_r.double_clicked() {
                             if e.is_dir {
                                 toggle = Some(e.rel.clone());
                             } else {
                                 open = Some(i);
                             }
                         }
-                        resp.context_menu(|ui| {
-                            if ui
-                                .add_enabled(e.left.is_some(), egui::Button::new("Copiar a la derecha"))
-                                .clicked()
-                            {
-                                menu_act = Some((i, MenuAct::ToRight));
-                                ui.close_menu();
-                            }
-                            if ui
-                                .add_enabled(e.right.is_some(), egui::Button::new("Copiar a la izquierda"))
-                                .clicked()
-                            {
-                                menu_act = Some((i, MenuAct::ToLeft));
-                                ui.close_menu();
-                            }
-                            if !e.is_dir && ui.button("Ver diferencias").clicked() {
-                                menu_act = Some((i, MenuAct::Diff));
-                                ui.close_menu();
-                            }
+
+                        // Menú contextual: uno por lado (exclusivo del lado clicado)
+                        resp_l.context_menu(|ui| {
+                                if menu_icon_item(ui, Icon::ArrowR, "Copiar a la derecha", e.left.is_some()).clicked() {
+                                    menu_act = Some((i, MenuAct::ToRight));
+                                    ui.close_menu();
+                                }
+                                if !e.is_dir
+                                    && ui
+                                        .add_enabled(
+                                            e.left.is_some() && e.right.is_some(),
+                                            egui::Button::new("Ver diferencias"),
+                                        )
+                                        .clicked()
+                                {
+                                    menu_act = Some((i, MenuAct::Diff));
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if ui.add_enabled(can_l, egui::Button::new("Nueva carpeta…")).clicked() {
+                                    menu_manage = Some((i, true, ManageAct::NewDir));
+                                    ui.close_menu();
+                                }
+                                if ui.add_enabled(can_l, egui::Button::new("Nuevo archivo…")).clicked() {
+                                    menu_manage = Some((i, true, ManageAct::NewFile));
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if ui
+                                    .add_enabled(can_l && e.left.is_some(), egui::Button::new("Renombrar…"))
+                                    .clicked()
+                                {
+                                    menu_manage = Some((i, true, ManageAct::Rename));
+                                    ui.close_menu();
+                                }
+                                if ui
+                                    .add_enabled(can_l && e.left.is_some(), egui::Button::new("Borrar…"))
+                                    .clicked()
+                                {
+                                    menu_manage = Some((i, true, ManageAct::Delete));
+                                    ui.close_menu();
+                                }
+                        });
+                        resp_r.context_menu(|ui| {
+                                if menu_icon_item(ui, Icon::ArrowL, "Copiar a la izquierda", e.right.is_some()).clicked() {
+                                    menu_act = Some((i, MenuAct::ToLeft));
+                                    ui.close_menu();
+                                }
+                                if !e.is_dir
+                                    && ui
+                                        .add_enabled(
+                                            e.left.is_some() && e.right.is_some(),
+                                            egui::Button::new("Ver diferencias"),
+                                        )
+                                        .clicked()
+                                {
+                                    menu_act = Some((i, MenuAct::Diff));
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if ui.add_enabled(can_r, egui::Button::new("Nueva carpeta…")).clicked() {
+                                    menu_manage = Some((i, false, ManageAct::NewDir));
+                                    ui.close_menu();
+                                }
+                                if ui.add_enabled(can_r, egui::Button::new("Nuevo archivo…")).clicked() {
+                                    menu_manage = Some((i, false, ManageAct::NewFile));
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if ui
+                                    .add_enabled(can_r && e.right.is_some(), egui::Button::new("Renombrar…"))
+                                    .clicked()
+                                {
+                                    menu_manage = Some((i, false, ManageAct::Rename));
+                                    ui.close_menu();
+                                }
+                                if ui
+                                    .add_enabled(can_r && e.right.is_some(), egui::Button::new("Borrar…"))
+                                    .clicked()
+                                {
+                                    menu_manage = Some((i, false, ManageAct::Delete));
+                                    ui.close_menu();
+                                }
                         });
                     }
                 });
@@ -1618,6 +2468,37 @@ impl App {
                 MenuAct::Diff => open = Some(i),
             }
         }
+        if let Some((i, left, act)) = menu_manage {
+            if let Some(e) = self.entries.get(i) {
+                let (rel, is_dir, name) = match act {
+                    ManageAct::NewDir | ManageAct::NewFile => {
+                        // Crear en el lado elegido de forma independiente: si la
+                        // carpeta/archivo de esta fila no existe ahí, se usa el
+                        // ancestro existente más cercano (nunca se crean carpetas
+                        // ajenas para igualar la línea).
+                        (manage_parent(&self.entries, e, left), act == ManageAct::NewDir, String::new())
+                    }
+                    ManageAct::Rename => (
+                        e.rel.clone(),
+                        e.is_dir,
+                        e.rel
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default(),
+                    ),
+                    ManageAct::Delete => (e.rel.clone(), e.is_dir, String::new()),
+                };
+                self.manage_prompt = Some(ManagePrompt {
+                    left,
+                    act,
+                    rel,
+                    name,
+                    is_dir,
+                    error: None,
+                    focus: true,
+                });
+            }
+        }
         if let Some(i) = open {
             let ctx = ui.ctx().clone();
             self.open_entry_tab(i, &ctx);
@@ -1632,6 +2513,7 @@ impl App {
 /// carpeta, o se pulsó «Listar» en un origen remoto).
 fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[Profile]) -> SideEvent {
     let mut list = false;
+    let mut browse = false;
     let mut site: Option<usize> = None;
 
     ui.horizontal(|ui| {
@@ -1694,7 +2576,7 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
         }
     });
     if c.kind == SrcKind::Local {
-        return SideEvent { list, site };
+        return SideEvent { list, browse, site };
     }
     ui.horizontal(|ui| {
         ui.label("Usuario");
@@ -1735,18 +2617,29 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
     }
     ui.horizontal(|ui| {
         ui.label("Ruta remota");
-        let w = (ui.available_width() - 90.0).max(80.0);
-        ui.add(
+        let w = (ui.available_width() - 190.0).max(80.0);
+        let resp = ui.add(
             egui::TextEdit::singleline(&mut c.remote_path)
                 .desired_width(w)
                 .hint_text("/var/www  (vacío = carpeta de inicio)"),
         );
+        // Enter en la ruta remota lista esa carpeta (igual que el botón «Listar»).
+        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            list = true;
+        }
         if ui
             .button("Listar")
             .on_hover_text("Se conecta y muestra el contenido de la carpeta remota")
             .clicked()
         {
             list = true;
+        }
+        if ui
+            .button("Navegar…")
+            .on_hover_text("Explora las carpetas del servidor y elige la ruta que quieres cargar")
+            .clicked()
+        {
+            browse = true;
         }
     });
     if c.kind == SrcKind::Ftp {
@@ -1756,7 +2649,7 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
                 .color(ORANGE),
         );
     }
-    SideEvent { list, site }
+    SideEvent { list, browse, site }
 }
 
 /// Lo que el usuario pidió en el panel de un lado.
@@ -1764,6 +2657,8 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
 struct SideEvent {
     /// Listar el contenido de la carpeta.
     list: bool,
+    /// Abrir el explorador de carpetas del sitio remoto.
+    browse: bool,
     /// Cargar el sitio guardado con ese número.
     site: Option<usize>,
 }
@@ -1897,6 +2792,7 @@ fn paint_side(
     open: bool,
     meta: &Meta,
     dirty: bool,
+    contains_diff: bool,
     fg: Color32,
     dim: Color32,
     font: &FontId,
@@ -1910,8 +2806,14 @@ fn paint_side(
     let tx = x0 + 16.0;
     let icon_rect = Rect::from_center_size(pos2(x0 + 4.0, cy), vec2(13.0, 13.0));
     if is_dir {
-        // Carpeta abierta/cerrada según su estado de expansión.
-        let folder_col = Color32::from_rgb(222, 174, 68);
+        // Carpeta abierta/cerrada según su estado de expansión. Si contiene
+        // diferencias, se tiñe de un naranja más intenso para distinguirla de
+        // una carpeta realmente igual.
+        let folder_col = if contains_diff {
+            Color32::from_rgb(226, 126, 62)
+        } else {
+            Color32::from_rgb(222, 174, 68)
+        };
         let icon = if open { Icon::FolderOpen } else { Icon::FolderClosed };
         paint_icon(&p.with_clip_rect(clip), icon_rect, icon, folder_col);
     } else {
@@ -1947,6 +2849,7 @@ impl eframe::App for App {
                     OpKind::Save => "Guardando",
                     OpKind::Undo => "Restaurando",
                     OpKind::Copy => "Copiando",
+                    OpKind::Manage => "Modificando",
                 };
                 format!("{verb} {}/{}…", self.progress.load(Ordering::Relaxed), self.total)
             } else {
@@ -1966,7 +2869,161 @@ impl eframe::App for App {
         });
         self.branch_window(ctx);
         self.copy_window(ctx);
+        self.manage_window(ctx);
+        self.remote_browse_window(ctx);
         self.tab_windows(ctx);
         self.site_windows(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{join_remote, manage_parent, parent_remote, status_glyph, swapped_status, validate_name};
+    use crate::icons::Icon;
+    use crate::scan::{Entry, Meta, Status};
+    use std::path::PathBuf;
+
+    #[test]
+    fn rutas_del_explorador_remoto() {
+        assert_eq!(join_remote("", "var"), "var");
+        assert_eq!(join_remote("/", "var"), "/var");
+        assert_eq!(join_remote("/var/", "www"), "/var/www");
+        assert_eq!(join_remote("/var/www", "html"), "/var/www/html");
+
+        assert_eq!(parent_remote(""), "");
+        assert_eq!(parent_remote("/"), "/");
+        assert_eq!(parent_remote("/var"), "/");
+        assert_eq!(parent_remote("/var/www"), "/var");
+        assert_eq!(parent_remote("/var/www/"), "/var");
+        assert_eq!(parent_remote("var/www"), "var");
+        assert_eq!(parent_remote("var"), "");
+    }
+
+    #[test]
+    fn intercambiar_lados_voltea_solo_izquierda_derecha() {
+        assert_eq!(swapped_status(Status::LeftOnly), Status::RightOnly);
+        assert_eq!(swapped_status(Status::RightOnly), Status::LeftOnly);
+        // El resto de estados no depende del lado.
+        for s in [
+            Status::Same,
+            Status::Different,
+            Status::MetaOnly,
+            Status::EolOnly,
+        ] {
+            assert_eq!(swapped_status(s), s);
+        }
+    }
+
+    #[test]
+    fn carpeta_con_diferencias_muestra_no_igual() {
+        // Carpeta misma en ambos lados pero con diferencias dentro -> «≠».
+        assert_eq!(status_glyph(Status::Same, true), Icon::Neq);
+        // Carpeta realmente igual -> «=».
+        assert_eq!(status_glyph(Status::Same, false), Icon::Eq);
+        // Un estado distinto conserva su símbolo aunque no sea carpeta con diff.
+        assert_eq!(status_glyph(Status::Different, false), Icon::Neq);
+        assert_eq!(status_glyph(Status::LeftOnly, true), Icon::TriL);
+        assert_eq!(status_glyph(Status::RightOnly, false), Icon::TriR);
+    }
+
+    #[test]
+    fn valida_nombres_de_archivos_y_carpetas() {
+        assert!(validate_name("notas.txt").is_ok());
+        assert!(validate_name("  carpeta  ").is_ok());
+        assert!(validate_name("").is_err());
+        assert!(validate_name("   ").is_err());
+        assert!(validate_name(".").is_err());
+        assert!(validate_name("..").is_err());
+        assert!(validate_name("a/b").is_err());
+        assert!(validate_name("a\\b").is_err());
+        assert!(validate_name("a\0b").is_err());
+    }
+
+    #[test]
+    fn crea_sin_igualar_carpetas_del_otro_lado() {
+        let meta = Meta::default();
+        let folder_both = Entry {
+            rel: PathBuf::from("a"),
+            is_dir: true,
+            depth: 0,
+            left: Some(meta.clone()),
+            right: Some(meta.clone()),
+            status: Status::Same,
+            has_diff: false,
+        };
+        let folder_right = Entry {
+            rel: PathBuf::from("docs"),
+            is_dir: true,
+            depth: 0,
+            left: None,
+            right: Some(meta.clone()),
+            status: Status::RightOnly,
+            has_diff: true,
+        };
+        let nested_right = Entry {
+            rel: PathBuf::from("docs/sub"),
+            is_dir: true,
+            depth: 1,
+            left: None,
+            right: Some(meta.clone()),
+            status: Status::RightOnly,
+            has_diff: true,
+        };
+        let file_in_right = Entry {
+            rel: PathBuf::from("docs/nota.txt"),
+            is_dir: false,
+            depth: 1,
+            left: None,
+            right: Some(meta.clone()),
+            status: Status::RightOnly,
+            has_diff: true,
+        };
+        let file_in_a = Entry {
+            rel: PathBuf::from("a/nota2.txt"),
+            is_dir: false,
+            depth: 1,
+            left: None,
+            right: Some(meta.clone()),
+            status: Status::RightOnly,
+            has_diff: true,
+        };
+        let file_both = Entry {
+            rel: PathBuf::from("a/comun.txt"),
+            is_dir: false,
+            depth: 1,
+            left: Some(meta.clone()),
+            right: Some(meta.clone()),
+            status: Status::Same,
+            has_diff: false,
+        };
+        let entries = vec![
+            folder_both,
+            folder_right.clone(),
+            nested_right.clone(),
+            file_in_right.clone(),
+            file_in_a.clone(),
+            file_both.clone(),
+        ];
+
+        // Carpeta "docs" solo en la derecha: en la izquierda se crea en la raíz;
+        // en la derecha se crea dentro de la carpeta.
+        assert_eq!(manage_parent(&entries, &folder_right, true), PathBuf::new());
+        assert_eq!(manage_parent(&entries, &folder_right, false), PathBuf::from("docs"));
+
+        // Carpeta anidada "docs/sub" solo en la derecha: en la izquierda NO se
+        // crea "docs", se usa la raíz (ancestro existente más cercano).
+        assert_eq!(manage_parent(&entries, &nested_right, true), PathBuf::new());
+
+        // Archivo "docs/nota.txt" solo en la derecha: en la izquierda NO se crea
+        // la carpeta "docs"; se crea en la raíz.
+        assert_eq!(manage_parent(&entries, &file_in_right, true), PathBuf::new());
+
+        // Archivo "a/nota2.txt" solo en la derecha, pero "a" existe en ambos lados:
+        // en la izquierda se crea dentro de "a".
+        assert_eq!(manage_parent(&entries, &file_in_a, true), PathBuf::from("a"));
+
+        // Archivo presente en ambos lados: se crea junto a él en ambos.
+        assert_eq!(manage_parent(&entries, &file_both, true), PathBuf::from("a"));
+        assert_eq!(manage_parent(&entries, &file_both, false), PathBuf::from("a"));
     }
 }

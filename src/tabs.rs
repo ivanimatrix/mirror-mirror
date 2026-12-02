@@ -1176,6 +1176,8 @@ impl App {
             || self.copy_prompt.is_some()
             || self.branch_prompt.is_some()
             || self.ext_prompt.is_some()
+            || self.manage_prompt.is_some()
+            || self.remote_browse.is_some()
             || self.site_manager
             || self.site_editor.is_some()
             || self.show_shortcuts

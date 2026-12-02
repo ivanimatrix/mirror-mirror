@@ -6,7 +6,7 @@
 
 use eframe::egui::{pos2, vec2, Color32, FontId, Painter, Rect, Response, Sense, Shape, Stroke, Ui};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
     ArrowL,
     ArrowR,
@@ -233,6 +233,86 @@ pub fn icon_only(ui: &mut Ui, icon: Icon, tip: &str) -> Response {
         paint_icon(p, rect.shrink(4.0), icon, v.text_color());
     }
     resp.on_hover_text(tip)
+}
+
+/// Elemento de menú contextual con icono vectorial y texto, con el mismo
+/// aspecto y tamaño que un botón de menú de egui.
+///
+/// Las flechas hacia la derecha (`ArrowR`, `TriR`) se dibujan después del texto;
+/// el resto, antes. Si `enabled` es falso se ve atenuado y no responde al clic.
+pub fn menu_icon_item(ui: &mut Ui, icon: Icon, text: &str, enabled: bool) -> Response {
+    let frame = ui.visuals().button_frame;
+    let pad = if frame {
+        ui.spacing().button_padding
+    } else {
+        vec2(0.0, 0.0)
+    };
+    let font = ui
+        .style()
+        .text_styles
+        .get(&eframe::egui::TextStyle::Button)
+        .cloned()
+        .unwrap_or_else(|| FontId::proportional(14.0));
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER);
+    let text_size = galley.size();
+    let icon_sz = text_size.y.max(12.0);
+    let gap = ui.spacing().icon_spacing;
+
+    let mut size = vec2(
+        pad.x * 2.0 + icon_sz + gap + text_size.x,
+        text_size.y.max(icon_sz) + pad.y * 2.0,
+    );
+    size.y = size.y.max(ui.spacing().interact_size.y);
+
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+
+    if ui.is_rect_visible(rect) {
+        let v = if enabled {
+            *ui.style().interact(&resp)
+        } else {
+            ui.visuals().widgets.noninteractive
+        };
+        let color = if enabled {
+            v.text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        let p = ui.painter();
+        if frame {
+            p.rect(
+                rect.expand2(vec2(v.expansion, v.expansion)),
+                v.rounding,
+                v.weak_bg_fill,
+                v.bg_stroke,
+            );
+        }
+
+        let inner = rect.shrink2(pad);
+        let cy = inner.center().y;
+        let icon_after = matches!(icon, Icon::ArrowR | Icon::TriR);
+        let icon_x = if icon_after {
+            inner.right() - icon_sz
+        } else {
+            inner.left()
+        };
+        let text_x = if icon_after {
+            inner.left()
+        } else {
+            inner.left() + icon_sz + gap
+        };
+        paint_icon(
+            p,
+            Rect::from_min_size(pos2(icon_x, cy - icon_sz / 2.0), vec2(icon_sz, icon_sz)),
+            icon,
+            color,
+        );
+        p.galley(pos2(text_x, cy - text_size.y / 2.0), galley, color);
+    }
+
+    resp
 }
 
 #[cfg(test)]
