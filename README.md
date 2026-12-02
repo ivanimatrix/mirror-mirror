@@ -142,6 +142,7 @@ Las carpetas se expanden y contraen con el icono de carpeta (cerrada/abierta) o 
 - **Buscar** (Ctrl+F) e **Ir a línea** (Ctrl+G) están en el panel de cada lado y actúan sobre ese archivo. Como las filas de los dos archivos están alineadas, al saltar a una coincidencia o a una línea el otro archivo se desplaza a la fila asociada. **F3** y **Mayús+F3** recorren las coincidencias; Ctrl+F, Ctrl+G y F3 actúan sobre el último lado en el que hiciste clic.
 - Las opciones comunes (deshacer/rehacer, ver, navegar entre diferencias, igualar saltos de línea) están arriba; las de cada archivo (guardar, buscar, ir a línea, pasar las líneas elegidas, copiar el otro archivo, metadatos) en su panel.
 - Los cambios de una pestaña no se pierden al volver a la lista, y al guardar desde una pestaña la comparación de carpetas se actualiza sola al volver a ella.
+- **Cambios externos**: si otro programa modifica un archivo local abierto, al volver a su pestaña se muestra un aviso que pregunta si quieres **recargarlo desde el disco** o **mantener lo que tienes**. Al recargar solo se relee el lado que cambió, así que las ediciones sin guardar del otro lado se conservan.
 
 ## Compilar desde el código fuente
 

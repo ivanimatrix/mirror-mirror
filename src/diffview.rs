@@ -1602,6 +1602,61 @@ impl DiffView {
 
     // ───────────── Metadatos y saltos de línea ─────────────
 
+    /// Sustituye el contenido de un lado con lo que hay ahora en disco.
+    /// El otro lado conserva sus ediciones y su estado «sin guardar».
+    pub fn reload_side(
+        &mut self,
+        left: bool,
+        text: &str,
+        exists: bool,
+        info: Option<FileInfo>,
+        utf8: bool,
+    ) {
+        self.sync_lines_all();
+        let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let trail = text.ends_with('\n');
+        let lines = Self::lines_of(text);
+        if left {
+            self.lines_l = lines;
+            self.eol_l = eol;
+            self.trail_l = trail;
+            self.saved_eol_l = eol;
+            self.saved_trail_l = trail;
+            self.exists_l = exists;
+            self.info_l = info;
+            self.applied_l.clear();
+        } else {
+            self.lines_r = lines;
+            self.eol_r = eol;
+            self.trail_r = trail;
+            self.saved_eol_r = eol;
+            self.saved_trail_r = trail;
+            self.exists_r = exists;
+            self.info_r = info;
+            self.applied_r.clear();
+        }
+        if !utf8 {
+            self.editable = false;
+        }
+        self.refresh_buffers();
+        // Solo el lado recargado pasa a ser la nueva referencia sin cambios.
+        if left {
+            self.saved_buf_l = self.buf_l.clone();
+        } else {
+            self.saved_buf_r = self.buf_r.clone();
+        }
+        self.refresh_dirty();
+        self.sel.clear();
+        self.anchor = None;
+        self.nav_row = None;
+        self.history.clear();
+        self.future.clear();
+        self.typing_time = f64::NEG_INFINITY;
+        self.edit_version = self.edit_version.wrapping_add(1);
+        self.clamp_caret();
+        self.recompute();
+    }
+
     pub fn info(&self, left: bool) -> Option<&FileInfo> {
         if left { self.info_l.as_ref() } else { self.info_r.as_ref() }
     }

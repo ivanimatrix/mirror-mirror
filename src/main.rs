@@ -21,7 +21,7 @@ use icons::{icon_button, paint_icon, Icon};
 use profiles::{Profile, Session};
 use remote::{Auth, ConnInfo, Fs, Spec};
 use scan::{Entry, Meta, Status};
-use tabs::{FileRef, FileTab, PathPrompt, PendingSave, TabConfirm};
+use tabs::{ExtChange, FileRef, FileTab, PathPrompt, PendingSave, TabConfirm};
 use sites::SiteEditor;
 use treeview::{SideTree, TreeMsg};
 use std::collections::{BTreeSet, HashSet};
@@ -29,7 +29,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 const ROW_H: f32 = 24.0;
 const ORANGE: Color32 = Color32::from_rgb(224, 170, 72);
@@ -482,6 +482,10 @@ struct App {
     next_tab_id: u64,
     tab_confirm: Option<TabConfirm>,
     path_prompt: Option<PathPrompt>,
+    /// Archivo abierto que cambió en disco y espera respuesta del usuario.
+    ext_prompt: Option<ExtChange>,
+    /// Última revisión de cambios externos (se revisa una vez por segundo).
+    last_watch: Option<Instant>,
     /// Listado inmediato de cada carpeta (antes de comparar).
     tree_l: SideTree,
     tree_r: SideTree,
@@ -552,6 +556,8 @@ impl App {
             next_tab_id: 0,
             tab_confirm: None,
             path_prompt: None,
+            ext_prompt: None,
+            last_watch: None,
             tree_l: SideTree::default(),
             tree_r: SideTree::default(),
             tree_gen_l: 0,
@@ -1929,6 +1935,7 @@ impl eframe::App for App {
         self.poll(ctx);
         self.poll_trees();
         self.poll_tabs(ctx);
+        self.poll_external_changes(ctx);
         if ctx.input(|i| i.key_pressed(egui::Key::F5)) {
             self.refresh(ctx);
         }

@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
 // ───────────────────────────── Tipos ─────────────────────────────
 
@@ -44,6 +45,30 @@ impl FileRef {
             other => format!("{}/{}", other.describe().trim_end_matches('/'), self.rel.display()),
         }
     }
+
+    /// Ruta absoluta en disco, solo si el origen es local.
+    pub fn local_path(&self) -> Option<PathBuf> {
+        match &self.spec {
+            Spec::Local(p) => Some(p.join(&self.rel)),
+            _ => None,
+        }
+    }
+}
+
+/// Firma de un archivo para detectar cambios hechos por otros programas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+}
+
+/// Firma actual de un archivo local (`None` si no existe o no se puede leer).
+pub fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let md = std::fs::metadata(path).ok()?;
+    if !md.is_file() {
+        return None;
+    }
+    Some(FileStamp { size: md.len(), modified: md.modified().ok() })
 }
 
 /// Archivo local elegido con el selector de archivos.
@@ -70,6 +95,12 @@ pub struct FileTab {
     pub hl_done: bool,
     /// Versión de contenido para la que se está calculando el resaltado.
     pub hl_version: u64,
+    /// Firma del archivo al cargar/guardar, para detectar cambios externos.
+    pub stamp_l: Option<FileStamp>,
+    pub stamp_r: Option<FileStamp>,
+    /// Se detectó un cambio externo en ese lado y aún no se resolvió.
+    pub ext_l: bool,
+    pub ext_r: bool,
 }
 
 impl FileTab {
@@ -82,6 +113,31 @@ impl FileTab {
         let t = if a == b { a } else { format!("{a} vs {b}") };
         elide(&t, 30)
     }
+
+    /// Toma la firma actual de los archivos (al cargar, guardar o descartar un aviso).
+    fn reset_stamps(&mut self) {
+        self.reset_stamp(true);
+        self.reset_stamp(false);
+    }
+
+    /// Actualiza la firma de un solo lado.
+    fn reset_stamp(&mut self, left: bool) {
+        if left {
+            self.stamp_l = self.left.local_path().and_then(|p| file_stamp(&p));
+            self.ext_l = false;
+        } else {
+            self.stamp_r = self.right.local_path().and_then(|p| file_stamp(&p));
+            self.ext_r = false;
+        }
+    }
+}
+
+/// Archivo que cambió en disco mientras estaba abierto en una pestaña.
+#[derive(Clone)]
+pub struct ExtChange {
+    pub tab_id: u64,
+    pub left: bool,
+    pub right: bool,
 }
 
 /// Acciones que esperan confirmación porque se perderían cambios sin guardar.
@@ -253,7 +309,20 @@ impl App {
         }
         self.next_tab_id += 1;
         let rx = spawn_load(&left, &right, ctx);
-        self.tabs.push(FileTab { id: self.next_tab_id, left, right, diff: None, rx: Some(rx), hl_rx: None, hl_done: false, hl_version: 0 });
+        self.tabs.push(FileTab {
+            id: self.next_tab_id,
+            left,
+            right,
+            diff: None,
+            rx: Some(rx),
+            hl_rx: None,
+            hl_done: false,
+            hl_version: 0,
+            stamp_l: None,
+            stamp_r: None,
+            ext_l: false,
+            ext_r: false,
+        });
         self.active = self.tabs.len();
     }
 
@@ -308,11 +377,13 @@ impl App {
                     t.rx = None;
                     t.hl_done = false;
                     t.hl_rx = None;
+                    t.reset_stamps();
                 }
                 Some(Err(TryRecvError::Disconnected)) => {
                     t.diff = Some(DiffView::with_note("No se pudo cargar el archivo".into()));
                     t.rx = None;
                     t.hl_done = true;
+                    t.reset_stamps();
                 }
                 _ => {}
             }
@@ -343,6 +414,139 @@ impl App {
     /// Pide repintar (el resaltado llegó tarde).
     fn ctx_repaint(&self, ctx: &egui::Context) {
         ctx.request_repaint();
+    }
+
+    /// Recarga un solo lado porque cambió en disco. Las ediciones del otro lado se conservan.
+    pub fn reload_side(&mut self, id: u64, left: bool, ctx: &egui::Context) {
+        let Some(i) = self.tab_index(id) else {
+            return;
+        };
+        let mut f = if left { self.tabs[i].left.clone() } else { self.tabs[i].right.clone() };
+        if let Some(p) = f.local_path() {
+            f.exists = std::fs::metadata(&p).map(|m| m.is_file()).unwrap_or(false);
+        }
+        match load_side(&f) {
+            Ok(side) => {
+                let stamp = f.local_path().and_then(|p| file_stamp(&p));
+                if let Some(d) = self.tabs[i].diff.as_mut() {
+                    match &side {
+                        Some(s) => d.reload_side(left, &s.text, true, Some(s.info.clone()), s.utf8),
+                        None => d.reload_side(left, "", false, None, true),
+                    }
+                }
+                if left {
+                    self.tabs[i].left.exists = f.exists;
+                    self.tabs[i].stamp_l = stamp;
+                    self.tabs[i].ext_l = false;
+                } else {
+                    self.tabs[i].right.exists = f.exists;
+                    self.tabs[i].stamp_r = stamp;
+                    self.tabs[i].ext_r = false;
+                }
+                self.tabs[i].hl_done = false;
+                self.tabs[i].hl_rx = None;
+                self.msg = "Archivo recargado desde el disco".into();
+            }
+            Err(m) => {
+                // Si no se puede leer (binario, permisos…), se acepta la firma actual
+                // para no preguntar en bucle; el mensaje explica lo que pasó.
+                let stamp = f.local_path().and_then(|p| file_stamp(&p));
+                if left {
+                    self.tabs[i].stamp_l = stamp;
+                    self.tabs[i].ext_l = false;
+                } else {
+                    self.tabs[i].stamp_r = stamp;
+                    self.tabs[i].ext_r = false;
+                }
+                self.msg = format!("No se pudo recargar el archivo: {m}");
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// Vigila los archivos locales abiertos y avisa si otro programa los modificó.
+    /// Solo se pregunta por la pestaña que tiene el foco.
+    pub fn poll_external_changes(&mut self, ctx: &egui::Context) {
+        let has_local = self.tabs.iter().any(|t| {
+            t.diff.as_ref().is_some_and(|d| d.note.is_none())
+                && (t.left.local_path().is_some() || t.right.local_path().is_some())
+        });
+        if !has_local {
+            return;
+        }
+        // Mientras guardamos nosotros mismos, el archivo cambia por una razón conocida.
+        if self.copying || self.pending_save.is_some() {
+            return;
+        }
+        // Sin interacción también hay que repintar para poder revisar el disco.
+        ctx.request_repaint_after(Duration::from_secs(1));
+        let now = Instant::now();
+        if let Some(prev) = self.last_watch {
+            if now.duration_since(prev) < Duration::from_secs(1) {
+                return;
+            }
+        }
+        self.last_watch = Some(now);
+
+        // El aviso pertenece a una pestaña: si el usuario cambia de pestaña, se oculta.
+        if let Some(c) = &self.ext_prompt {
+            let active_id = self.active.checked_sub(1).and_then(|i| self.tabs.get(i)).map(|t| t.id);
+            if active_id != Some(c.tab_id) {
+                self.ext_prompt = None;
+            }
+        }
+
+        let mut found: Option<ExtChange> = None;
+        for (i, t) in self.tabs.iter_mut().enumerate() {
+            if t.diff.is_none() || t.rx.is_some() {
+                continue;
+            }
+            // Binarios, archivos demasiado grandes o errores: no hay texto que recargar.
+            if t.diff.as_ref().is_some_and(|d| d.note.is_some()) {
+                continue;
+            }
+            if let Some(p) = t.left.local_path() {
+                if file_stamp(&p) != t.stamp_l {
+                    t.ext_l = true;
+                }
+            }
+            if let Some(p) = t.right.local_path() {
+                if file_stamp(&p) != t.stamp_r {
+                    t.ext_r = true;
+                }
+            }
+            if (t.ext_l || t.ext_r)
+                && self.ext_prompt.is_none()
+                && self.active == i + 1
+                && found.is_none()
+            {
+                found = Some(ExtChange { tab_id: t.id, left: t.ext_l, right: t.ext_r });
+            }
+        }
+        if let Some(c) = found {
+            self.ext_prompt = Some(c);
+        }
+    }
+
+    /// El usuario decidió no recargar: se acepta el estado actual del disco como referencia.
+    pub fn dismiss_external_change(&mut self, tab_id: u64) {
+        if let Some(i) = self.tab_index(tab_id) {
+            self.tabs[i].reset_stamps();
+        }
+        self.ext_prompt = None;
+    }
+
+    /// Recarga los lados indicados y cierra el aviso.
+    pub fn accept_external_change(&mut self, ctx: &egui::Context) {
+        let Some(c) = self.ext_prompt.take() else {
+            return;
+        };
+        if c.left {
+            self.reload_side(c.tab_id, true, ctx);
+        }
+        if c.right {
+            self.reload_side(c.tab_id, false, ctx);
+        }
     }
 
     pub fn request_close(&mut self, id: u64, ctx: &egui::Context) {
@@ -679,6 +883,72 @@ impl App {
                 }
             }
         }
+
+        // Un archivo abierto cambió en el disco por otro programa.
+        if let Some(c) = self.ext_prompt.clone() {
+            if let Some(i) = self.tab_index(c.tab_id) {
+                let (name_l, name_r) = {
+                    let t = &self.tabs[i];
+                    (t.left.name(), t.right.name())
+                };
+                let mut parts = Vec::new();
+                if c.left {
+                    parts.push(format!("«{name_l}» (izquierdo)"));
+                }
+                if c.right {
+                    parts.push(format!("«{name_r}» (derecho)"));
+                }
+                let (subject, verb) = if parts.len() == 1 {
+                    (format!("El archivo {}", parts[0]), "cambió")
+                } else {
+                    (format!("Los archivos {}", parts.join(" y ")), "cambiaron")
+                };
+                let message = format!(
+                    "{subject} {verb} en el disco mientras estaba abierto en esta pestaña."
+                );
+                let (dirty_l, dirty_r) = self.tabs[i]
+                    .diff
+                    .as_ref()
+                    .map(|d| (d.dirty_l, d.dirty_r))
+                    .unwrap_or((false, false));
+                let loses = (c.left && dirty_l) || (c.right && dirty_r);
+                let mut decision: Option<bool> = None;
+                egui::Window::new("Archivo modificado por otro programa")
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| {
+                        ui.set_max_width(480.0);
+                        ui.label(message);
+                        if loses {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(
+                                    "Al recargar se perderán los cambios sin guardar de ese lado.",
+                                )
+                                .color(ORANGE),
+                            );
+                        }
+                        ui.add_space(6.0);
+                        ui.label("¿Quieres volver a leerlo desde el disco?");
+                        ui.horizontal(|ui| {
+                            if ui.button("Recargar").clicked() {
+                                decision = Some(true);
+                            }
+                            if ui.button("No recargar").clicked() {
+                                decision = Some(false);
+                            }
+                        });
+                    });
+                match decision {
+                    Some(true) => self.accept_external_change(ctx),
+                    Some(false) => self.dismiss_external_change(c.tab_id),
+                    None => {}
+                }
+            } else {
+                self.ext_prompt = None;
+            }
+        }
     }
 
     // ───────────── Guardar, copiar y deshacer ─────────────
@@ -833,6 +1103,8 @@ impl App {
                     d.mark_saved(ps.left);
                 }
             }
+            // El archivo en disco acaba de cambiar por nosotros: esa es la nueva referencia.
+            self.tabs[i].reset_stamp(ps.left);
         }
         if ps.reload {
             self.reload_tab(ps.tab_id, ctx);
@@ -903,6 +1175,7 @@ impl App {
             || self.path_prompt.is_some()
             || self.copy_prompt.is_some()
             || self.branch_prompt.is_some()
+            || self.ext_prompt.is_some()
             || self.site_manager
             || self.site_editor.is_some()
             || self.show_shortcuts
@@ -1673,6 +1946,10 @@ mod tests {
             hl_rx: None,
             hl_done: true,
             hl_version: 0,
+            stamp_l: None,
+            stamp_r: None,
+            ext_l: false,
+            ext_r: false,
         });
         app.active = 1;
 
@@ -1697,5 +1974,140 @@ mod tests {
             egui::CursorIcon::PointingHand,
             "la pestaña debe mostrar el cursor de mano"
         );
+    }
+
+    /// Carpeta temporal propia para cada prueba.
+    fn tmpdir(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("mirror-mirror-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn tab_with_files(dir: &Path, dv: DiffView) -> App {
+        let mut app = App::new();
+        app.tabs.clear();
+        app.next_tab_id = 1;
+        let f = |name: &str| FileRef {
+            spec: Spec::Local(dir.to_path_buf()),
+            rel: PathBuf::from(name),
+            exists: true,
+        };
+        let mut tab = FileTab {
+            id: 1,
+            left: f("a.txt"),
+            right: f("b.txt"),
+            diff: Some(dv),
+            rx: None,
+            hl_rx: None,
+            hl_done: true,
+            hl_version: 0,
+            stamp_l: None,
+            stamp_r: None,
+            ext_l: false,
+            ext_r: false,
+        };
+        tab.reset_stamps();
+        app.tabs.push(tab);
+        app.active = 1;
+        app.last_watch = None;
+        app
+    }
+
+    #[test]
+    fn detecta_cambio_externo_y_pide_recargar() {
+        let dir = tmpdir("detecta");
+        let (pa, pb) = (dir.join("a.txt"), dir.join("b.txt"));
+        std::fs::write(&pa, "uno\n").unwrap();
+        std::fs::write(&pb, "uno\n").unwrap();
+        let mut app = tab_with_files(&dir, DiffView::from_texts("uno\n", "uno\n", true, true, true));
+
+        std::fs::write(&pa, "uno\ndos\n").unwrap();
+        app.poll_external_changes(&egui::Context::default());
+
+        assert!(app.tabs[0].ext_l, "debe detectar el cambio del lado izquierdo");
+        let c = app.ext_prompt.as_ref().expect("debe pedir confirmación");
+        assert_eq!(c.tab_id, 1);
+        assert!(c.left && !c.right);
+
+        // Recargar relee el archivo del disco.
+        let ctx = egui::Context::default();
+        app.accept_external_change(&ctx);
+        assert!(app.ext_prompt.is_none());
+        let d = app.tabs[0].diff.as_ref().unwrap();
+        assert_eq!(d.buf_l, "uno\ndos\n");
+        assert!(!d.dirty_l);
+        assert_eq!(app.tabs[0].stamp_l, file_stamp(&pa));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_avisa_si_la_pestana_no_tiene_el_foco() {
+        let dir = tmpdir("sin-foco");
+        let pa = dir.join("a.txt");
+        let pb = dir.join("b.txt");
+        std::fs::write(&pa, "uno\n").unwrap();
+        std::fs::write(&pb, "uno\n").unwrap();
+        let mut app = tab_with_files(&dir, DiffView::from_texts("uno\n", "uno\n", true, true, true));
+        app.active = 0;
+
+        std::fs::write(&pa, "uno\ndos\n").unwrap();
+        app.poll_external_changes(&egui::Context::default());
+        assert!(app.tabs[0].ext_l);
+        assert!(app.ext_prompt.is_none(), "sin foco no debe abrir el aviso");
+
+        // Al volver a la pestaña sí se pregunta.
+        app.active = 1;
+        app.last_watch = None;
+        app.poll_external_changes(&egui::Context::default());
+        assert!(app.ext_prompt.is_some(), "al enfocar la pestaña debe avisar");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recargar_un_lado_conserva_ediciones_del_otro() {
+        let dir = tmpdir("conserva");
+        let pa = dir.join("a.txt");
+        let pb = dir.join("b.txt");
+        std::fs::write(&pa, "uno\n").unwrap();
+        std::fs::write(&pb, "uno\n").unwrap();
+        let mut dv = DiffView::from_texts("uno\n", "uno\n", true, true, true);
+        dv.set_caret(false, 0, 0, false);
+        dv.insert_text("editado ", 0.0);
+        assert!(dv.dirty_r);
+        let mut app = tab_with_files(&dir, dv);
+
+        std::fs::write(&pa, "uno\ndos\n").unwrap();
+        app.poll_external_changes(&egui::Context::default());
+        app.accept_external_change(&egui::Context::default());
+
+        let d = app.tabs[0].diff.as_ref().unwrap();
+        assert_eq!(d.buf_l, "uno\ndos\n", "el lado cambiado se relee");
+        assert!(d.buf_r.contains("editado"), "el otro lado conserva sus ediciones");
+        assert!(d.dirty_r, "el otro lado sigue pendiente de guardar");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_recargar_actualiza_la_referencia() {
+        let dir = tmpdir("no-recargar");
+        let pa = dir.join("a.txt");
+        let pb = dir.join("b.txt");
+        std::fs::write(&pa, "uno\n").unwrap();
+        std::fs::write(&pb, "uno\n").unwrap();
+        let mut app = tab_with_files(&dir, DiffView::from_texts("uno\n", "uno\n", true, true, true));
+
+        std::fs::write(&pa, "uno\ndos\n").unwrap();
+        app.poll_external_changes(&egui::Context::default());
+        assert!(app.ext_prompt.is_some());
+        app.dismiss_external_change(1);
+        assert!(app.ext_prompt.is_none());
+        assert!(!app.tabs[0].ext_l);
+
+        // No vuelve a preguntar por el mismo cambio.
+        app.last_watch = None;
+        app.poll_external_changes(&egui::Context::default());
+        assert!(app.ext_prompt.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
