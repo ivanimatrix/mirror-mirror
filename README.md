@@ -132,7 +132,7 @@ Los sitios se guardan en `sites.json`, sin contraseñas. Si marcas «Guardar la 
 
 La detección de metadatos se puede desactivar con la casilla **Detectar diferencias de metadatos**. Las fechas se comparan con una tolerancia de 2 segundos (2 minutos en FTP) y no se comparan con una rama de git. En servidores remotos, la comparación de saltos de línea necesita **Verificar contenido remoto**.
 
-Las carpetas se expanden y contraen con el triángulo (o doble clic). En la tabla de comparación ambos lados se pliegan a la vez, porque las filas están alineadas; en el listado previo cada lado es independiente.
+Las carpetas se expanden y contraen con el icono de carpeta (cerrada/abierta) o con doble clic. Los archivos se distinguen con su propio icono de documento. En la tabla de comparación ambos lados se pliegan a la vez, porque las filas están alineadas; en el listado previo cada lado es independiente.
 
 ## Pestañas de archivos
 

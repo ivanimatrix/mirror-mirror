@@ -2044,8 +2044,11 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                         let ptr = ui.input(|i| i.pointer.interact_pos());
                         let press = ui.input(|i| i.pointer.press_origin()).or(ptr);
                         if ptr.is_some_and(|p| {
-                            (p.x >= lr.left() + 44.0 && p.x <= lr.right())
-                                || (p.x >= rr.left() + 44.0 && p.x <= rr.right())
+                            // Solo dentro de esta fila; si no, el cursor de texto se
+                            // aplicaría también sobre la barra de pestañas.
+                            rect.contains(p)
+                                && ((p.x >= lr.left() + 44.0 && p.x <= lr.right())
+                                    || (p.x >= rr.left() + 44.0 && p.x <= rr.right()))
                         }) {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
                         }
@@ -2517,6 +2520,31 @@ mod tests {
         assert_eq!(word_bounds("hola mundo", 6), (5, 10));
         assert_eq!(word_bounds("  x_1 +", 3), (2, 5));
         assert_eq!(word_bounds("", 0), (0, 0));
+    }
+
+    /// Sobre la barra de pestañas (encima de las filas del diff) no debe
+    /// mostrarse el cursor de texto: antes se activaba por mirar solo la X.
+    #[test]
+    fn el_cursor_sobre_la_barra_no_es_de_texto() {
+        let mut d = DiffView::from_texts("uno\ndos\n", "uno\ndos\n", true, true, true);
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+            events: vec![egui::Event::PointerMoved(pos2(200.0, 10.0))],
+            ..Default::default()
+        };
+        let out = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                // Simula la barra de pestañas encima de las filas.
+                ui.add_space(40.0);
+                let _ = paint_diff(ui, &mut d, true, true);
+            });
+        });
+        assert_ne!(
+            out.platform_output.cursor_icon,
+            egui::CursorIcon::Text,
+            "sobre la barra de pestañas no debe mostrarse el cursor de texto"
+        );
     }
 
     /// La posición del cursor coincide con el ancho real del texto dibujado.

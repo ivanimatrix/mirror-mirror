@@ -1901,11 +1901,15 @@ fn paint_side(
     }
     let clip = Rect::from_min_max(rect.min, pos2(rect.right() - 200.0, rect.bottom()));
     let x0 = rect.left() + 16.0 + depth as f32 * 16.0;
-    let mut tx = x0;
+    let tx = x0 + 16.0;
+    let icon_rect = Rect::from_center_size(pos2(x0 + 4.0, cy), vec2(13.0, 13.0));
     if is_dir {
-        let icon_rect = Rect::from_center_size(pos2(x0 + 4.0, cy), vec2(9.0, 9.0));
-        paint_icon(&p.with_clip_rect(clip), icon_rect, if open { Icon::TriD } else { Icon::TriR }, fg);
-        tx += 14.0;
+        // Carpeta abierta/cerrada según su estado de expansión.
+        let folder_col = Color32::from_rgb(222, 174, 68);
+        let icon = if open { Icon::FolderOpen } else { Icon::FolderClosed };
+        paint_icon(&p.with_clip_rect(clip), icon_rect, icon, folder_col);
+    } else {
+        paint_icon(&p.with_clip_rect(clip), icon_rect, Icon::File, fg);
     }
     p.with_clip_rect(clip).text(
         pos2(tx, cy),

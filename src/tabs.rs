@@ -12,7 +12,7 @@ use crate::profiles::Profile;
 use crate::remote::{self, Spec};
 use crate::scan;
 use crate::{fmt_time, human, App, OpKind, OpOutcome, SaveRecord, COPY_MAX, ORANGE};
-use eframe::egui::{self, vec2, Align, Align2, Layout, RichText, Ui};
+use eframe::egui::{self, vec2, pos2, Align, Align2, FontId, Layout, RichText, Ui, Rect, Color32, Sense, TextStyle, WidgetInfo, WidgetType};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -403,23 +403,106 @@ impl App {
         let mut activate: Option<usize> = None;
         let mut close: Option<u64> = None;
         ui.horizontal(|ui| {
-            if ui.selectable_label(self.active == 0, RichText::new("Carpetas").strong()).clicked() {
+            let carpetas = ui.selectable_label(self.active == 0, RichText::new("Carpetas").strong());
+            if carpetas.clicked() {
                 activate = Some(0);
+            }
+            if carpetas.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             for (i, t) in self.tabs.iter().enumerate() {
                 let idx = i + 1;
                 ui.separator();
-                let title = format!("{}{}", t.title(), if t.dirty() { " *" } else { "" });
+                let title_text = format!("{}{}", t.title(), if t.dirty() { " *" } else { "" });
                 let tip = format!("{}\n{}", t.left.key(), t.right.key());
-                let r = ui.selectable_label(self.active == idx, title).on_hover_text(tip);
-                if r.clicked() {
+
+                // Tamaños fijos para el botón
+                let btn_size = 18.0;
+                let btn_margin = 4.0;
+                let btn_gap = 4.0;
+                let title_pad = 8.0;
+
+                // Medir el ancho del texto del título
+                let font_id = TextStyle::Button.resolve(ui.style());
+                let galley = ui.fonts(|f| f.layout_no_wrap(title_text.clone(), font_id, Color32::WHITE));
+                let title_w = galley.size().x;
+
+                // Ancho total de la pestaña: solo el título + botón de cerrar.
+                let tab_w = title_pad + title_w + title_pad + btn_gap + btn_size + btn_margin;
+                // Alto: el del texto con un pequeño margen, respetando el mínimo de interacción.
+                let tab_h = (galley.size().y + 8.0).max(ui.spacing().interact_size.y);
+
+                // Reservar exactamente ese ancho y alto: la pestaña no ocupa el resto de la barra.
+                let (tab_rect, tab_resp) = ui.allocate_exact_size(vec2(tab_w, tab_h), Sense::click());
+                tab_resp.widget_info(|| WidgetInfo::selected(
+                    WidgetType::SelectableLabel, ui.is_enabled(), self.active == idx, title_text.clone()));
+
+                // Detectar clic en la pestaña
+                let tab_clicked = tab_resp.clicked();
+                let tab_middle = tab_resp.middle_clicked();
+
+                // Calcular rects internos
+                let cy = tab_rect.center().y;
+                let btn_x = tab_rect.right() - btn_margin - btn_size;
+                let btn_y = cy - btn_size / 2.0;
+                let btn_rect = Rect::from_min_size(pos2(btn_x, btn_y), vec2(btn_size, btn_size));
+                let title_rect = Rect::from_min_max(tab_rect.min, pos2(btn_x - btn_gap, tab_rect.max.y));
+
+                // Detectar hover/click en botón
+                let mouse_pos = tab_resp.hover_pos();
+                let btn_hovered = mouse_pos.map(|p| btn_rect.contains(p)).unwrap_or(false);
+                let btn_clicked = tab_clicked && btn_hovered;
+                let title_clicked = tab_clicked && !btn_hovered;
+
+                // Mostrar puntero (mano) en lugar del cursor de texto al pasar por la pestaña.
+                if tab_resp.hovered() || btn_hovered {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+
+                if title_clicked {
                     activate = Some(idx);
                 }
-                if r.middle_clicked() {
+                if tab_middle {
                     close = Some(t.id);
                 }
-                if icon_only(ui, Icon::Close, "Cerrar pestaña").clicked() {
+                if btn_clicked {
                     close = Some(t.id);
+                }
+
+                // Dibujar fondo de la pestaña (seleccionada / hover)
+                let p = ui.painter();
+                let visuals = ui.style().interact_selectable(&tab_resp, self.active == idx);
+                let bg_rect = tab_rect.expand(visuals.expansion);
+                if self.active == idx || tab_resp.hovered() || tab_resp.highlighted() || tab_resp.has_focus() {
+                    p.rect(bg_rect, visuals.rounding, visuals.weak_bg_fill, visuals.bg_stroke);
+                }
+
+                // Dibujar título
+                let text_pos = ui.layout().align_size_within_rect(galley.size(), title_rect.shrink2(vec2(8.0, 4.0))).min;
+                p.galley(text_pos, galley, visuals.text_color());
+
+                // Dibujar botón de cerrar
+                let (bg_color, fg_color) = if btn_clicked {
+                    (Color32::from_rgb(180, 40, 40), Color32::WHITE)
+                } else if btn_hovered {
+                    (Color32::from_rgb(220, 60, 60), Color32::WHITE)
+                } else {
+                    (Color32::from_rgba_unmultiplied(120, 120, 120, 60), Color32::from_rgb(180, 80, 80))
+                };
+                p.rect_filled(btn_rect, 4.0, bg_color);
+                p.text(
+                    btn_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "×",
+                    FontId::proportional(14.0),
+                    fg_color,
+                );
+
+                // Tooltip
+                if btn_hovered {
+                    tab_resp.clone().on_hover_text("Cerrar pestaña");
+                } else if tab_resp.hovered() {
+                    tab_resp.clone().on_hover_text(tip);
                 }
             }
         });
@@ -1563,4 +1646,56 @@ fn side_meta(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &mut SideOut
                 });
             });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Al pasar el ratón por una pestaña de archivo el cursor es de mano,
+    /// no el cursor de escritura del editor.
+    #[test]
+    fn la_pestana_muestra_cursor_de_mano() {
+        let mut app = App::new();
+        app.tabs.clear();
+        app.next_tab_id = 1;
+        let f = |name: &str| FileRef {
+            spec: Spec::Local(PathBuf::from("/tmp")),
+            rel: PathBuf::from(name),
+            exists: true,
+        };
+        app.tabs.push(FileTab {
+            id: 1,
+            left: f("a.txt"),
+            right: f("b.txt"),
+            diff: Some(DiffView::from_texts("uno\n", "dos\n", true, true, true)),
+            rx: None,
+            hl_rx: None,
+            hl_done: true,
+            hl_version: 0,
+        });
+        app.active = 1;
+
+        let ctx = egui::Context::default();
+        let mut run = || {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))),
+                events: vec![egui::Event::PointerMoved(pos2(100.0, 12.0))],
+                ..Default::default()
+            };
+            ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    app.tab_bar(ui);
+                });
+            })
+        };
+        // La primera pasada coloca los widgets; la segunda ya conoce el hover.
+        let _ = run();
+        let out = run();
+        assert_eq!(
+            out.platform_output.cursor_icon,
+            egui::CursorIcon::PointingHand,
+            "la pestaña debe mostrar el cursor de mano"
+        );
+    }
 }

@@ -15,8 +15,12 @@ pub enum Icon {
     /// Triángulo relleno (marcador de carpeta, «solo en este lado»).
     TriL,
     TriR,
-    /// Triángulo hacia abajo (carpeta expandida).
-    TriD,
+    /// Carpeta cerrada (contraída).
+    FolderClosed,
+    /// Carpeta abierta (expandida).
+    FolderOpen,
+    /// Archivo.
+    File,
     Undo,
     Redo,
     /// Igual (=)
@@ -74,8 +78,49 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::TriL => {
             tri([(0.5, -0.75), (0.5, 0.75), (-0.8, 0.0)]);
         }
-        Icon::TriD => {
-            tri([(-0.75, -0.5), (0.75, -0.5), (0.0, 0.8)]);
+        Icon::FolderClosed => {
+            // Carpeta sólida con pestaña.
+            let body = Rect::from_min_size(
+                pos2(c.x - 0.85 * s, c.y - 0.3 * s),
+                vec2(1.7 * s, 1.05 * s),
+            );
+            let tab = Rect::from_min_size(
+                pos2(c.x - 0.85 * s, c.y - 0.62 * s),
+                vec2(0.65 * s, 0.35 * s),
+            );
+            p.rect_filled(tab, 0.05 * s, color);
+            p.rect_filled(body, 0.07 * s, color);
+        }
+        Icon::FolderOpen => {
+            // Carpeta abierta: parte trasera atenuada y solapa delantera.
+            let back = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 150);
+            let body = Rect::from_min_size(
+                pos2(c.x - 0.85 * s, c.y - 0.45 * s),
+                vec2(1.7 * s, 1.0 * s),
+            );
+            let tab = Rect::from_min_size(
+                pos2(c.x - 0.85 * s, c.y - 0.77 * s),
+                vec2(0.65 * s, 0.35 * s),
+            );
+            p.rect_filled(tab, 0.05 * s, back);
+            p.rect_filled(body, 0.07 * s, back);
+            let flap = vec![
+                pos2(c.x - 1.0 * s, c.y + 0.62 * s),
+                pos2(c.x - 0.72 * s, c.y - 0.12 * s),
+                pos2(c.x + 1.0 * s, c.y - 0.12 * s),
+                pos2(c.x + 0.78 * s, c.y + 0.62 * s),
+            ];
+            p.add(Shape::convex_polygon(flap, color, Stroke::NONE));
+        }
+        Icon::File => {
+            // Hoja de papel con esquina doblada.
+            line((-0.5, -0.8), (0.22, -0.8));
+            line((0.22, -0.8), (0.55, -0.47));
+            line((0.55, -0.47), (0.55, 0.8));
+            line((0.55, 0.8), (-0.5, 0.8));
+            line((-0.5, 0.8), (-0.5, -0.8));
+            line((0.22, -0.8), (0.22, -0.47));
+            line((0.22, -0.47), (0.55, -0.47));
         }
         Icon::Approx => {
             // Dos líneas onduladas
@@ -188,4 +233,41 @@ pub fn icon_only(ui: &mut Ui, icon: Icon, tip: &str) -> Response {
         paint_icon(p, rect.shrink(4.0), icon, v.text_color());
     }
     resp.on_hover_text(tip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Los iconos de carpeta y archivo se dibujan sin entrar en pánico
+    /// (por ejemplo, si un polígono no fuese convexo).
+    #[test]
+    fn los_iconos_se_dibujan_sin_panico() {
+        let ctx = eframe::egui::Context::default();
+        let raw = eframe::egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 200.0))),
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            eframe::egui::CentralPanel::default().show(ctx, |ui| {
+                let p = ui.painter().clone();
+                let icons = [
+                    Icon::FolderClosed,
+                    Icon::FolderOpen,
+                    Icon::File,
+                    Icon::TriL,
+                    Icon::TriR,
+                    Icon::Eq,
+                    Icon::Neq,
+                ];
+                for (k, icon) in icons.into_iter().enumerate() {
+                    let rect = Rect::from_min_size(
+                        pos2(10.0 + k as f32 * 30.0, 10.0),
+                        vec2(16.0, 16.0),
+                    );
+                    paint_icon(&p, rect, icon, Color32::WHITE);
+                }
+            });
+        });
+    }
 }
