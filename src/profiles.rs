@@ -73,6 +73,8 @@ pub struct Session {
     #[serde(default)]
     pub only_diff: bool,
     #[serde(default)]
+    pub content_only: bool,
+    #[serde(default)]
     pub deep: bool,
     #[serde(default = "default_true")]
     pub meta_check: bool,

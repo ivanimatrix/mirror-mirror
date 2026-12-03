@@ -18,9 +18,11 @@ use eframe::egui::{
 };
 use gitinfo::GitInfo;
 use image;
+use chrono;
+use regex;
 use icons::{icon_button, menu_icon_item, paint_icon, Icon};
 use profiles::{Profile, Session};
-use remote::{Auth, ConnInfo, Fs, Spec};
+use remote::{Auth, ConnInfo, Fs, Spec, CANCELLED};
 use scan::{Entry, Meta, Status};
 use tabs::{ExtChange, FileRef, FileTab, PathPrompt, PendingSave, TabConfirm};
 use sites::SiteEditor;
@@ -67,6 +69,22 @@ fn load_icon() -> egui::IconData {
         rgba: image.into_raw(),
         width,
         height,
+    }
+}
+
+/// Formatea bytes en representación legible (KB, MB, GB).
+fn format_bytes(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    const GB: u64 = MB * 1024;
+    if bytes >= GB {
+        format!("{:.2} GB", bytes as f64 / GB as f64)
+    } else if bytes >= MB {
+        format!("{:.2} MB", bytes as f64 / MB as f64)
+    } else if bytes >= KB {
+        format!("{:.2} KB", bytes as f64 / KB as f64)
+    } else {
+        format!("{} B", bytes)
     }
 }
 
@@ -414,6 +432,82 @@ struct CopyReport {
     errors: Vec<String>,
 }
 
+/// Modo de sincronización.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum SyncMode {
+    #[default]
+    LeftToRight,
+    RightToLeft,
+    Bidirectional,
+}
+
+/// Opciones de sincronización.
+#[derive(Clone)]
+struct SyncOptions {
+    mode: SyncMode,
+    copy_new: bool,
+    update_modified: bool,
+    delete_orphans: bool,
+    exclusions: String, // Patrones glob, uno por línea
+}
+
+impl Default for SyncOptions {
+    fn default() -> Self {
+        // Por defecto se copian nuevos y se actualizan modificados; borrar
+        // huérfanos es destructivo y queda desactivado salvo que se pida.
+        Self {
+            mode: SyncMode::default(),
+            copy_new: true,
+            update_modified: true,
+            delete_orphans: false,
+            exclusions: String::new(),
+        }
+    }
+}
+
+/// Plan de sincronización (resultado del dry-run).
+struct SyncPlan {
+    items: Vec<SyncItem>,
+    stats: SyncStats,
+    src_desc: String,
+    dst_desc: String,
+    remote: bool,
+}
+
+/// Acción individual en un plan de sincronización.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SyncAction {
+    CopyNew,      // Archivo nuevo en origen -> copiar a destino
+    Update,       // Archivo modificado -> actualizar en destino
+    Delete,       // Archivo solo en destino -> borrar
+    Skip,         // Idéntico -> no hacer nada
+    Conflict,     // Modificado en ambos lados (bidireccional) -> requiere decisión
+}
+
+/// Elemento del plan de sincronización.
+struct SyncItem {
+    rel: PathBuf,
+    is_dir: bool,
+    action: SyncAction,
+    left_meta: Option<Meta>,
+    right_meta: Option<Meta>,
+    /// Para copiar/actualizar: `true` = copiar de izquierda a derecha.
+    /// Para borrar: `true` = borrar del lado izquierdo.
+    from_left: bool,
+    size: u64,
+}
+
+/// Estadísticas del plan de sincronización.
+#[derive(Default)]
+struct SyncStats {
+    copy_new: usize,
+    update: usize,
+    delete: usize,
+    skip: usize,
+    conflict: usize,
+    bytes: u64,
+}
+
 /// Operaciones de gestión de archivos y carpetas dentro de un lado.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ManageAct {
@@ -434,6 +528,172 @@ struct ManagePrompt {
     is_dir: bool,
     error: Option<String>,
     focus: bool,
+}
+
+/// Elemento seleccionado para borrado por lotes.
+#[derive(Clone)]
+struct DeleteItem {
+    rel: PathBuf,
+    is_dir: bool,
+    in_left: bool,
+    in_right: bool,
+}
+
+/// Diálogo de borrado por lotes de la selección (uno o ambos lados).
+struct DeletePrompt {
+    items: Vec<DeleteItem>,
+    left: bool,
+    right: bool,
+    error: Option<String>,
+}
+
+impl DeletePrompt {
+    fn from_selection(entries: &[Entry], selected: &BTreeSet<usize>, can_l: bool, can_r: bool) -> Option<Self> {
+        let mut items: Vec<DeleteItem> = selected
+            .iter()
+            .filter_map(|&i| entries.get(i))
+            .map(|e| DeleteItem {
+                rel: e.rel.clone(),
+                is_dir: e.is_dir,
+                in_left: e.left.is_some(),
+                in_right: e.right.is_some(),
+            })
+            .collect();
+        if items.is_empty() {
+            return None;
+        }
+        // Profundidad descendente: se borran primero los hijos y luego el padre.
+        items.sort_by(|a, b| b.rel.components().count().cmp(&a.rel.components().count()));
+        let exists_l = items.iter().any(|i| i.in_left);
+        let exists_r = items.iter().any(|i| i.in_right);
+        Some(Self {
+            items,
+            left: can_l && exists_l,
+            right: can_r && exists_r,
+            error: None,
+        })
+    }
+}
+
+/// Diálogo de propiedades (información del archivo/carpeta).
+struct PropertiesDialog {
+    /// `true` = lado izquierdo, `false` = lado derecho.
+    left: bool,
+    /// Ruta relativa del elemento.
+    rel: PathBuf,
+    /// `true` si es carpeta.
+    is_dir: bool,
+    /// Metadatos del lado correspondiente (si existe en ese lado).
+    meta: Option<Meta>,
+    /// Ruta absoluta resuelta (para locales/git) o remota.
+    abs_path: String,
+    /// Para carpetas: (tamaño total recursivo, número de archivos) según el lado.
+    dir_size: Option<(u64, usize)>,
+}
+
+impl PropertiesDialog {
+    fn new(left: bool, e: &Entry, spec: &Option<Spec>, entries: &[Entry]) -> Self {
+        let meta = if left { &e.left } else { &e.right };
+        let abs = if let Some(spec) = spec {
+            match spec {
+                Spec::Local(root) => root.join(&e.rel).to_string_lossy().to_string(),
+                Spec::Git { dir, .. } => format!("git:{}", dir.join(&e.rel).to_string_lossy()),
+                Spec::Sftp(c) | Spec::Ftp(c) => {
+                    format!("{}://{}@{}:{}/{}", 
+                        if matches!(spec, Spec::Sftp(_)) { "sftp" } else { "ftp" },
+                        c.user, c.host, c.port, e.rel.to_string_lossy())
+                }
+            }
+        } else {
+            String::new()
+        };
+        // Las carpetas no tienen un tamaño propio útil: se suma el de su
+        // contenido usando los metadatos ya escaneados (sin E/S adicional).
+        let dir_size = if e.is_dir && meta.is_some() {
+            Some(folder_size(entries, &e.rel, left))
+        } else {
+            None
+        };
+        Self {
+            left,
+            rel: e.rel.clone(),
+            is_dir: e.is_dir,
+            meta: meta.clone(),
+            abs_path: abs,
+            dir_size,
+        }
+    }
+}
+
+/// Tamaño recursivo (bytes, número de archivos) de una carpeta en un lado,
+/// calculado a partir de las entradas ya escaneadas.
+fn folder_size(entries: &[Entry], rel: &Path, left: bool) -> (u64, usize) {
+    let mut bytes = 0u64;
+    let mut files = 0usize;
+    for e in entries {
+        if e.is_dir || !e.rel.starts_with(rel) {
+            continue;
+        }
+        let m = if left { &e.left } else { &e.right };
+        if let Some(m) = m {
+            bytes += m.size;
+            files += 1;
+        }
+    }
+    (bytes, files)
+}
+
+/// Conjunto de rutas que representan diferencias de contenido (o de presencia),
+/// incluidas sus carpetas contenedoras. Se omiten los archivos que solo difieren
+/// en metadatos (`MetaOnly`) o en saltos de línea (`EolOnly`).
+fn content_diff_paths(entries: &[Entry]) -> HashSet<PathBuf> {
+    let mut vis: HashSet<PathBuf> = HashSet::new();
+    for e in entries {
+        let is_content = matches!(
+            e.status,
+            Status::Different | Status::LeftOnly | Status::RightOnly
+        );
+        if !is_content {
+            continue;
+        }
+        vis.insert(e.rel.clone());
+        for anc in e.rel.ancestors().skip(1) {
+            if anc.as_os_str().is_empty() {
+                break;
+            }
+            vis.insert(anc.to_path_buf());
+        }
+    }
+    vis
+}
+
+/// Estado del diálogo de sincronización (dos pasos: dry-run y confirmación).
+struct SyncPrompt {
+    /// Paso actual: 0 = configuración/dry-run, 1 = revisar plan/confirmar.
+    step: usize,
+    /// Opciones elegidas por el usuario.
+    options: SyncOptions,
+    /// Plan calculado en el dry-run (solo en step 1).
+    plan: Option<SyncPlan>,
+    /// Mensaje de error si el dry-run falla.
+    error: Option<String>,
+    /// Indica si se está calculando el dry-run.
+    loading: bool,
+    /// Canal para recibir el resultado del dry-run en segundo plano.
+    rx: Option<Receiver<Result<SyncPlan, String>>>,
+}
+
+impl SyncPrompt {
+    fn new() -> Self {
+        Self {
+            step: 0,
+            options: SyncOptions::default(),
+            plan: None,
+            error: None,
+            loading: false,
+            rx: None,
+        }
+    }
 }
 
 /// Explorador de carpetas de un sitio remoto (SFTP/FTP). Permite recorrer el
@@ -641,6 +901,297 @@ fn nearest_existing_dir(entries: &[Entry], rel: &Path, left: bool) -> PathBuf {
     PathBuf::new()
 }
 
+/// Coincide una ruta relativa con una lista de patrones glob (uno por línea).
+///
+/// Un patrón sin `/` se aplica también al nombre del archivo en cualquier nivel
+/// (como `.gitignore`); por eso `*.tmp` excluye `dir/a.tmp`.
+fn match_exclusions(rel: &Path, exclusions: &str) -> bool {
+    let rel_str = rel.to_string_lossy();
+    let name = rel.file_name().map(|n| n.to_string_lossy());
+    for line in exclusions.lines() {
+        let pat = line.trim();
+        if pat.is_empty() || pat.starts_with('#') {
+            continue;
+        }
+        if glob_match(&rel_str, pat) {
+            return true;
+        }
+        // Patrón sin separador: se compara con el nombre en cualquier nivel.
+        if !pat.contains('/') {
+            if let Some(n) = &name {
+                if glob_match(n, pat) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Coincidencia simple de glob (*, **, ?).
+fn glob_match(text: &str, pattern: &str) -> bool {
+    // Convertir a regex simple
+    let mut regex = String::with_capacity(pattern.len() * 2);
+    regex.push('^');
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '*' => {
+                if chars.peek() == Some(&'*') {
+                    chars.next(); // consume second *
+                    regex.push_str(".*");
+                } else {
+                    regex.push_str("[^/]*");
+                }
+            }
+            '?' => {
+                regex.push_str("[^/]");
+            }
+            '.' | '+' | '(' | ')' | '|' | '^' | '$' | '[' | ']' | '{' | '}' | '\\' => {
+                regex.push('\\');
+                regex.push(c);
+            }
+            c => regex.push(c),
+        }
+    }
+    regex.push('$');
+    regex::Regex::new(&regex).map(|re| re.is_match(text)).unwrap_or(false)
+}
+
+/// Calcula el plan de sincronización (dry-run).
+fn compute_sync_plan(
+    entries: Vec<Entry>,
+    options: &SyncOptions,
+    spec_l: &Spec,
+    spec_r: &Spec,
+    cancel: &AtomicBool,
+) -> Result<SyncPlan, String> {
+    let mut items = Vec::new();
+    let mut stats = SyncStats::default();
+
+    for e in entries {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
+
+        // Saltar exclusiones.
+        if match_exclusions(&e.rel, &options.exclusions) {
+            continue;
+        }
+
+        let in_l = e.left.is_some();
+        let in_r = e.right.is_some();
+
+        // Decide la acción y de qué lado a cuál se mueve.
+        // `from_left` = copiar de izquierda a derecha / borrar de izquierda.
+        let (action, from_left): (SyncAction, bool) = match options.mode {
+            SyncMode::LeftToRight => {
+                if in_l && !in_r {
+                    if options.copy_new {
+                        (SyncAction::CopyNew, true)
+                    } else {
+                        (SyncAction::Skip, true)
+                    }
+                } else if in_l && in_r {
+                    if !e.is_dir && e.status != Status::Same && options.update_modified {
+                        (SyncAction::Update, true)
+                    } else {
+                        (SyncAction::Skip, true)
+                    }
+                } else {
+                    // solo a la derecha: huérfano en el destino
+                    if options.delete_orphans {
+                        (SyncAction::Delete, false) // borrar del lado derecho
+                    } else {
+                        (SyncAction::Skip, false)
+                    }
+                }
+            }
+            SyncMode::RightToLeft => {
+                if in_r && !in_l {
+                    if options.copy_new {
+                        (SyncAction::CopyNew, false)
+                    } else {
+                        (SyncAction::Skip, false)
+                    }
+                } else if in_l && in_r {
+                    if !e.is_dir && e.status != Status::Same && options.update_modified {
+                        (SyncAction::Update, false)
+                    } else {
+                        (SyncAction::Skip, false)
+                    }
+                } else {
+                    // solo a la izquierda: huérfano en el destino
+                    if options.delete_orphans {
+                        (SyncAction::Delete, true) // borrar del lado izquierdo
+                    } else {
+                        (SyncAction::Skip, true)
+                    }
+                }
+            }
+            SyncMode::Bidirectional => {
+                if in_l && !in_r {
+                    if options.copy_new {
+                        (SyncAction::CopyNew, true)
+                    } else {
+                        (SyncAction::Skip, true)
+                    }
+                } else if in_r && !in_l {
+                    if options.copy_new {
+                        (SyncAction::CopyNew, false)
+                    } else {
+                        (SyncAction::Skip, false)
+                    }
+                } else {
+                    // existe en ambos lados
+                    if !e.is_dir && e.status != Status::Same {
+                        // Sin un ancestro común, un cambio en ambos lados es un
+                        // conflicto que se deja para decisión manual.
+                        if options.update_modified {
+                            (SyncAction::Conflict, true)
+                        } else {
+                            (SyncAction::Skip, true)
+                        }
+                    } else {
+                        (SyncAction::Skip, true)
+                    }
+                }
+            }
+        };
+
+        if action == SyncAction::Skip {
+            stats.skip += 1;
+            continue;
+        }
+
+        // Tamaño: el del archivo origen (copiar) o el del destino (borrar).
+        let size = if from_left {
+            e.left.as_ref().map_or(0, |m| m.size)
+        } else {
+            e.right.as_ref().map_or(0, |m| m.size)
+        };
+
+        match action {
+            SyncAction::CopyNew => stats.copy_new += 1,
+            SyncAction::Update => stats.update += 1,
+            SyncAction::Delete => stats.delete += 1,
+            SyncAction::Conflict => stats.conflict += 1,
+            SyncAction::Skip => {}
+        }
+        stats.bytes += size;
+
+        items.push(SyncItem {
+            rel: e.rel.clone(),
+            is_dir: e.is_dir,
+            action,
+            left_meta: e.left.clone(),
+            right_meta: e.right.clone(),
+            from_left,
+            size,
+        });
+    }
+
+    Ok(SyncPlan {
+        items,
+        stats,
+        src_desc: match options.mode {
+            SyncMode::LeftToRight => spec_l.describe(),
+            SyncMode::RightToLeft => spec_r.describe(),
+            SyncMode::Bidirectional => format!("{} <-> {}", spec_l.describe(), spec_r.describe()),
+        },
+        dst_desc: match options.mode {
+            SyncMode::LeftToRight => spec_r.describe(),
+            SyncMode::RightToLeft => spec_l.describe(),
+            SyncMode::Bidirectional => format!("{} <-> {}", spec_l.describe(), spec_r.describe()),
+        },
+        remote: spec_l.is_remote() || spec_r.is_remote(),
+    })
+}
+
+/// Ejecuta el plan de sincronización real.
+fn execute_sync_plan(
+    plan: SyncPlan,
+    spec_l: &Spec,
+    spec_r: &Spec,
+    cancel: &AtomicBool,
+    progress: &AtomicUsize,
+    ctx: &egui::Context,
+) -> Result<OpOutcome, String> {
+    let mut left_fs = remote::connect(spec_l)?;
+    let mut right_fs = remote::connect(spec_r)?;
+    let mut ensured = HashSet::new();
+    let mut report = CopyReport { files: 0, dirs: 0, errors: Vec::new() };
+
+    // Copias/actualizaciones primero (padres antes que hijos), borrados después
+    // (hijos antes que padres) para que las carpetas puedan vaciarse.
+    let mut copies: Vec<&SyncItem> = Vec::new();
+    let mut deletes: Vec<&SyncItem> = Vec::new();
+    for item in &plan.items {
+        match item.action {
+            SyncAction::CopyNew | SyncAction::Update => copies.push(item),
+            SyncAction::Delete => deletes.push(item),
+            SyncAction::Conflict | SyncAction::Skip => {}
+        }
+    }
+    deletes.sort_by(|a, b| b.rel.components().count().cmp(&a.rel.components().count()));
+
+    for item in copies {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
+        let (src_fs, dst_fs): (&mut dyn Fs, &mut dyn Fs) = if item.from_left {
+            (&mut *left_fs, &mut *right_fs)
+        } else {
+            (&mut *right_fs, &mut *left_fs)
+        };
+        let src_mtime = if item.from_left {
+            item.left_meta.as_ref().and_then(|m| m.modified)
+        } else {
+            item.right_meta.as_ref().and_then(|m| m.modified)
+        };
+        let copy_item = CopyItem {
+            rel: item.rel.clone(),
+            is_dir: item.is_dir,
+            mtime: src_mtime,
+        };
+        if let Err(err) = copy_one(src_fs, dst_fs, &copy_item, &mut ensured) {
+            report.errors.push(format!("{}: {}", item.rel.display(), err));
+        } else if item.is_dir {
+            report.dirs += 1;
+        } else {
+            report.files += 1;
+        }
+        progress.fetch_add(1, Ordering::Relaxed);
+        ctx.request_repaint();
+    }
+
+    for item in deletes {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
+        let dst_fs: &mut dyn Fs = if item.from_left {
+            &mut *left_fs
+        } else {
+            &mut *right_fs
+        };
+        if item.is_dir {
+            if let Err(err) = dst_fs.remove_dir(&item.rel) {
+                report.errors.push(format!("{} (carpeta): {}", item.rel.display(), err));
+            } else {
+                report.dirs += 1;
+            }
+        } else if let Err(err) = dst_fs.remove_file(&item.rel) {
+            report.errors.push(format!("{}: {}", item.rel.display(), err));
+        } else {
+            report.files += 1;
+        }
+        progress.fetch_add(1, Ordering::Relaxed);
+        ctx.request_repaint();
+    }
+
+    Ok(OpOutcome::Copy(report))
+}
+
 fn git_for(spec: &Spec) -> Option<GitInfo> {
     let mut g = gitinfo::read(spec.git_dir()?)?;
     if let Spec::Git { branch, .. } = spec {
@@ -665,6 +1216,9 @@ struct App {
     git_l: Option<GitInfo>,
     git_r: Option<GitInfo>,
     only_diff: bool,
+    /// Con «Solo diferencias», oculta además las que solo difieren en saltos de
+    /// línea o metadatos (muestra únicamente diferencias de contenido).
+    content_only: bool,
     deep: bool,
     scanning: bool,
     rx: Option<Receiver<Result<ScanResult, String>>>,
@@ -672,7 +1226,13 @@ struct App {
     branch_prompt: Option<BranchPrompt>,
     copy_prompt: Option<CopyPlan>,
     manage_prompt: Option<ManagePrompt>,
+    /// Diálogo de borrado por lotes de la selección.
+    delete_prompt: Option<DeletePrompt>,
     remote_browse: Option<RemoteBrowser>,
+    /// Diálogo de propiedades (información del archivo/carpeta).
+    properties: Option<PropertiesDialog>,
+    /// Diálogo de sincronización (dry-run + confirmación).
+    sync_prompt: Option<SyncPrompt>,
     op_rx: Option<Receiver<Result<OpOutcome, String>>>,
     journal: Vec<SaveRecord>,
     pending_save: Option<PendingSave>,
@@ -749,6 +1309,7 @@ impl App {
             git_l: None,
             git_r: None,
             only_diff: false,
+            content_only: false,
             deep: false,
             scanning: false,
             rx: None,
@@ -756,7 +1317,10 @@ impl App {
             branch_prompt: None,
             copy_prompt: None,
             manage_prompt: None,
+            delete_prompt: None,
             remote_browse: None,
+            properties: None,
+            sync_prompt: None,
             op_rx: None,
             journal: Vec::new(),
             pending_save: None,
@@ -1407,6 +1971,190 @@ impl App {
         }
     }
 
+    /// Ventana de confirmación para borrar la selección (uno o ambos lados).
+    fn delete_window(&mut self, ctx: &egui::Context) {
+        let Some(mut p) = self.delete_prompt.take() else {
+            return;
+        };
+        let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
+        let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
+        let exists_l = p.items.iter().any(|i| i.in_left);
+        let exists_r = p.items.iter().any(|i| i.in_right);
+
+        let mut close = false;
+        let mut go = false;
+        egui::Window::new("Borrar selección")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_min_width(460.0);
+                ui.label(RichText::new(format!("{} elemento(s) seleccionado(s)", p.items.len())).strong());
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.add_enabled(
+                        can_l && exists_l,
+                        egui::Checkbox::new(&mut p.left, "Izquierda"),
+                    );
+                    ui.add_enabled(
+                        can_r && exists_r,
+                        egui::Checkbox::new(&mut p.right, "Derecha"),
+                    );
+                });
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("delete_list")
+                    .max_height(200.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for it in p.items.iter().take(300) {
+                            let suffix = if it.is_dir { " (carpeta)" } else { "" };
+                            ui.label(
+                                RichText::new(format!("{}{}", it.rel.display(), suffix))
+                                    .monospace()
+                                    .size(12.0),
+                            );
+                        }
+                        if p.items.len() > 300 {
+                            ui.label(
+                                RichText::new(format!("… y {} más", p.items.len() - 300)).weak(),
+                            );
+                        }
+                    });
+                ui.add_space(4.0);
+                let deleting_dir = p.items.iter().any(|i| {
+                    i.is_dir && ((p.left && i.in_left) || (p.right && i.in_right))
+                });
+                let warning = if deleting_dir {
+                    "Las carpetas se borran con todo su contenido. Esta acción no se puede deshacer."
+                } else {
+                    "Esta acción no se puede deshacer."
+                };
+                ui.label(RichText::new(warning).color(ORANGE).size(12.5));
+                if let Some(e) = &p.error {
+                    ui.label(RichText::new(e).color(ORANGE).size(12.5));
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let valid = (p.left && exists_l) || (p.right && exists_r);
+                    let button =
+                        egui::Button::new(RichText::new("Borrar").color(Color32::from_rgb(230, 90, 90)));
+                    if ui.add_enabled(valid, button).clicked() {
+                        go = true;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        close = true;
+                    }
+                });
+            });
+
+        if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            return;
+        }
+        if go {
+            self.start_batch_delete(p, ctx);
+        } else {
+            self.delete_prompt = Some(p);
+        }
+    }
+
+    /// Ejecuta el borrado por lotes en segundo plano.
+    fn start_batch_delete(&mut self, p: DeletePrompt, ctx: &egui::Context) {
+        if self.busy() {
+            self.msg = "Hay otra operación en curso".into();
+            return;
+        }
+        let (Some(spec_l), Some(spec_r)) = (self.spec_l.clone(), self.spec_r.clone()) else {
+            return;
+        };
+        let do_l = p.left && spec_l.writable();
+        let do_r = p.right && spec_r.writable();
+        if !do_l && !do_r {
+            self.msg = "No hay ningún lado escribible seleccionado".into();
+            return;
+        }
+
+        let (tx, rx) = channel();
+        self.op_rx = Some(rx);
+        self.op_kind = OpKind::Manage;
+        self.copying = true;
+        self.total = p.items.len();
+        self.progress.store(0, Ordering::Relaxed);
+        self.msg = "Borrando…".into();
+        let progress = self.progress.clone();
+        let ctx = ctx.clone();
+
+        std::thread::spawn(move || {
+            let run = || -> Result<OpOutcome, String> {
+                let mut left_fs = if do_l {
+                    Some(remote::connect(&spec_l)?)
+                } else {
+                    None
+                };
+                let mut right_fs = if do_r {
+                    Some(remote::connect(&spec_r)?)
+                } else {
+                    None
+                };
+                let mut files = 0usize;
+                let mut dirs = 0usize;
+                let mut errors: Vec<String> = Vec::new();
+
+                for it in &p.items {
+                    if do_l && it.in_left {
+                        if let Some(fs) = left_fs.as_mut() {
+                            let res = if it.is_dir {
+                                fs.remove_dir(&it.rel)
+                            } else {
+                                fs.remove_file(&it.rel)
+                            };
+                            match res {
+                                Ok(()) if it.is_dir => dirs += 1,
+                                Ok(()) => files += 1,
+                                Err(e) if errors.len() < 20 => {
+                                    errors.push(format!("izquierda: {}: {e}", it.rel.display()))
+                                }
+                                Err(_) => {}
+                            }
+                        }
+                    }
+                    if do_r && it.in_right {
+                        if let Some(fs) = right_fs.as_mut() {
+                            let res = if it.is_dir {
+                                fs.remove_dir(&it.rel)
+                            } else {
+                                fs.remove_file(&it.rel)
+                            };
+                            match res {
+                                Ok(()) if it.is_dir => dirs += 1,
+                                Ok(()) => files += 1,
+                                Err(e) if errors.len() < 20 => {
+                                    errors.push(format!("derecha: {}: {e}", it.rel.display()))
+                                }
+                                Err(_) => {}
+                            }
+                        }
+                    }
+                    progress.fetch_add(1, Ordering::Relaxed);
+                    ctx.request_repaint();
+                }
+
+                let summary = if errors.is_empty() {
+                    format!("Borrado: {files} archivos, {dirs} carpetas")
+                } else {
+                    format!(
+                        "Borrado con {} errores (primero: {})",
+                        errors.len(),
+                        errors[0]
+                    )
+                };
+                Ok(OpOutcome::Managed(summary))
+            };
+            let _ = tx.send(run());
+            ctx.request_repaint();
+        });
+    }
+
     /// Abre el explorador de carpetas del sitio remoto de un lado.
     fn open_remote_browse(&mut self, left: bool, ctx: &egui::Context) {
         let c = if left { &self.cfg_l } else { &self.cfg_r };
@@ -1435,6 +2183,15 @@ impl App {
         };
         start_browse_list(&mut b, ctx);
         self.remote_browse = Some(b);
+    }
+
+    /// Abre el diálogo de sincronización.
+    fn open_sync(&mut self) {
+        if self.spec_l.is_some() && self.spec_r.is_some() {
+            self.sync_prompt = Some(SyncPrompt::new());
+        } else {
+            self.msg = "Primero carga y compara dos carpetas".into();
+        }
     }
 
     /// Ventana modal para recorrer las carpetas del servidor y elegir una ruta.
@@ -1657,6 +2414,437 @@ impl App {
         }
     }
 
+    /// Ventana modal para mostrar las propiedades del archivo/carpeta.
+    fn properties_window(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.properties.take() else {
+            return;
+        };
+
+        let side_str = if p.left { "Izquierda" } else { "Derecha" };
+        let type_str = if p.is_dir { "Carpeta" } else { "Archivo" };
+
+        let mut close = false;
+        egui::Window::new(format!("Propiedades — {} ({})", type_str, side_str))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.style_mut().spacing.item_spacing = vec2(8.0, 6.0);
+
+                // Tipo y ruta relativa
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Tipo:").strong());
+                    ui.label(type_str);
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Ruta relativa:").strong());
+                    ui.label(RichText::new(p.rel.to_string_lossy()).monospace());
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Ruta completa:").strong());
+                    ui.label(RichText::new(&p.abs_path).monospace().weak());
+                });
+
+                ui.separator();
+
+                // Metadatos si existen
+                if let Some(meta) = &p.meta {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Tamaño:").strong());
+                        if p.is_dir {
+                            if let Some((bytes, files)) = p.dir_size {
+                                ui.label(format!("{} ({} archivos)", format_bytes(bytes), files));
+                            } else {
+                                ui.label("(carpeta)");
+                            }
+                        } else {
+                            ui.label(format_bytes(meta.size));
+                        }
+                    });
+                    if let Some(r#mod) = meta.modified {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Modificado:").strong());
+                            ui.label(chrono::DateTime::<chrono::Local>::from(r#mod).format("%Y-%m-%d %H:%M:%S").to_string());
+                        });
+                    }
+                    if let Some(mode) = meta.mode {
+                        #[cfg(unix)]
+                        {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Permisos:").strong());
+                                ui.label(RichText::new(format!("{:o}", mode)).monospace());
+                            });
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Permisos:").strong());
+                                ui.label(RichText::new(format!("0x{:x}", mode)).monospace());
+                            });
+                        }
+                    }
+                } else {
+                    ui.label(RichText::new("(no existe en este lado)").weak().italics());
+                }
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cerrar").clicked() {
+                        close = true;
+                    }
+                });
+            });
+
+        if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            // No hacer nada, ya se cerró
+        } else {
+            self.properties = Some(p);
+        }
+    }
+
+    /// Ventana modal de sincronización (dos pasos: configuración/dry-run y confirmación).
+    fn sync_window(&mut self, ctx: &egui::Context) {
+        let Some(mut p) = self.sync_prompt.take() else {
+            return;
+        };
+
+        match p.step {
+            0 => self.sync_window_step_config(&mut p, ctx),
+            1 => self.sync_window_step_confirm(&mut p, ctx),
+            _ => {}
+        }
+
+        // Vuelve a guardar el prompt si no se cerró
+        if p.step < 2 {
+            self.sync_prompt = Some(p);
+        }
+    }
+
+    /// Paso 0: configuración de opciones y dry-run.
+    fn sync_window_step_config(&mut self, p: &mut SyncPrompt, ctx: &egui::Context) {
+        let (Some(spec_l), Some(spec_r)) = (&self.spec_l, &self.spec_r) else {
+            p.error = Some("No hay comparación cargada".into());
+            return;
+        };
+        let can_l = spec_l.writable();
+        let can_r = spec_r.writable();
+
+        let mut close = false;
+        let mut run_dry = false;
+
+        egui::Window::new("Sincronización")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_min_width(520.0);
+                ui.style_mut().spacing.item_spacing = vec2(8.0, 8.0);
+
+                // Modo de sincronización
+                ui.label(RichText::new("Modo de sincronización").strong());
+                ui.radio_value(&mut p.options.mode, SyncMode::LeftToRight, "Izquierda a Derecha");
+                ui.radio_value(&mut p.options.mode, SyncMode::RightToLeft, "Derecha a Izquierda");
+                ui.radio_value(&mut p.options.mode, SyncMode::Bidirectional, "Bidireccional");
+
+                // Validación de escritura según el modo
+                let mode_ok = match p.options.mode {
+                    SyncMode::LeftToRight => can_r,
+                    SyncMode::RightToLeft => can_l,
+                    SyncMode::Bidirectional => can_l && can_r,
+                };
+                if !mode_ok {
+                    ui.label(RichText::new("El destino no es escribible (rama de git en solo lectura)").color(ORANGE));
+                }
+
+                ui.separator();
+
+                // Sub-opciones
+                ui.label(RichText::new("Opciones").strong());
+                ui.checkbox(&mut p.options.copy_new, "Copiar archivos nuevos (solo en origen)")
+                    .on_hover_text("Archivos que existen en el origen pero no en el destino se copiarán");
+                ui.checkbox(&mut p.options.update_modified, "Actualizar archivos modificados")
+                    .on_hover_text("Archivos que existen en ambos lados pero tienen contenido diferente se actualizarán");
+                ui.checkbox(&mut p.options.delete_orphans, "Eliminar archivos inexistentes en el origen")
+                    .on_hover_text("Archivos que existen en el destino pero no en el origen se borrarán");
+
+                let any_action = p.options.copy_new || p.options.update_modified || p.options.delete_orphans;
+                if !any_action {
+                    ui.label(RichText::new("Selecciona al menos una opción (copiar, actualizar o eliminar).").color(ORANGE).size(12.0));
+                }
+
+                ui.separator();
+
+                // Exclusiones
+                ui.label(RichText::new("Exclusiones (patrones glob, uno por línea)").strong());
+                ui.add(
+                    egui::TextEdit::multiline(&mut p.options.exclusions)
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(4)
+                        .hint_text("Ej: *.tmp\nnode_modules/\n.git/"),
+                );
+
+                ui.separator();
+
+                if p.loading {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Calculando simulación (dry-run)…");
+                    });
+                    ui.add_enabled(false, egui::Button::new("Simular (Dry Run)"));
+                } else if let Some(e) = &p.error {
+                    ui.label(RichText::new(e).color(ORANGE));
+                    if ui.add_enabled(mode_ok && any_action, egui::Button::new("Simular (Dry Run)")).clicked() {
+                        run_dry = true;
+                    }
+                } else if p.plan.is_some() {
+                    ui.label(RichText::new("Dry-run completado. Revisa el plan y confirma.").color(Color32::GREEN));
+                    if ui.add_enabled(mode_ok && any_action, egui::Button::new("Revisar plan")).clicked() {
+                        p.step = 1;
+                    }
+                    if ui.add_enabled(mode_ok && any_action, egui::Button::new("Volver a simular")).clicked() {
+                        p.plan = None;
+                        run_dry = true;
+                    }
+                } else if ui.add_enabled(mode_ok && any_action, egui::Button::new("Simular (Dry Run)")).clicked() {
+                    run_dry = true;
+                }
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cancelar").clicked() {
+                        close = true;
+                    }
+                });
+            });
+
+        if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            p.step = 2; // marca de cierre: no volver a guardar el diálogo
+            return;
+        }
+
+        if run_dry {
+            self.start_sync_dryrun(p, ctx);
+        }
+    }
+
+    /// Paso 1: revisar el plan y confirmar ejecución.
+    fn sync_window_step_confirm(&mut self, p: &mut SyncPrompt, ctx: &egui::Context) {
+        let Some(plan) = &p.plan else {
+            p.step = 0;
+            return;
+        };
+
+        let mut close = false;
+        let mut execute = false;
+
+        egui::Window::new("Sincronización — Confirmar")
+            .collapsible(false)
+            .resizable(true)
+            .default_size([700.0, 550.0])
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_min_width(600.0);
+                ui.style_mut().spacing.item_spacing = vec2(8.0, 6.0);
+
+                // Origen → destino
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Origen:").strong());
+                    ui.label(RichText::new(&plan.src_desc).monospace());
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Destino:").strong());
+                    ui.label(RichText::new(&plan.dst_desc).monospace());
+                    if plan.remote {
+                        ui.label(RichText::new("(remoto)").weak().size(11.5));
+                    }
+                });
+                ui.separator();
+
+                // Resumen
+                let stats = &plan.stats;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Resumen del plan").strong());
+                });
+                let mut parts = vec![];
+                if stats.copy_new > 0 {
+                    parts.push(format!("{} nuevos", stats.copy_new));
+                }
+                if stats.update > 0 {
+                    parts.push(format!("{} actualizados", stats.update));
+                }
+                if stats.delete > 0 {
+                    parts.push(format!("{} eliminados", stats.delete));
+                }
+                if stats.conflict > 0 {
+                    parts.push(format!("{} conflictos", stats.conflict));
+                }
+                if stats.skip > 0 {
+                    parts.push(format!("{} omitidos", stats.skip));
+                }
+                if parts.is_empty() {
+                    parts.push("sin cambios".to_string());
+                }
+                ui.label(format!("{} · {}", parts.join(", "), format_bytes(stats.bytes)));
+                ui.add_space(4.0);
+
+                // Advertencias
+                if stats.delete > 0 {
+                    ui.label(RichText::new("Aviso: se eliminarán archivos en el destino. Esta acción no se puede deshacer.").color(ORANGE).size(12.5));
+                }
+                if stats.conflict > 0 {
+                    ui.label(RichText::new("Aviso: hay conflictos (archivos modificados en ambos lados). Se omitirán en modo bidireccional.").color(ORANGE).size(12.5));
+                }
+
+                ui.separator();
+
+                // Tabla de acciones
+                egui::ScrollArea::vertical()
+                    .id_salt("sync_plan_table")
+                    .auto_shrink([false, false])
+                    .max_height(350.0)
+                    .show(ui, |ui| {
+                        egui::Grid::new("sync_plan_grid")
+                            .striped(true)
+                            .min_col_width(40.0)
+                            .show(ui, |ui| {
+                                // Encabezado
+                                ui.strong("Acción");
+                                ui.strong("Ruta");
+                                ui.strong("Tamaño");
+                                ui.end_row();
+
+                                for item in &plan.items {
+                                    let (action_text, action_color) = match item.action {
+                                        SyncAction::CopyNew => ("Copiar (nuevo)", Color32::GREEN),
+                                        SyncAction::Update => ("Actualizar", Color32::from_rgb(70, 130, 200)),
+                                        SyncAction::Delete => ("Eliminar", Color32::from_rgb(200, 70, 70)),
+                                        SyncAction::Skip => ("Omitir", ui.visuals().weak_text_color()),
+                                        SyncAction::Conflict => ("Conflicto", ORANGE),
+                                    };
+                                    ui.label(RichText::new(action_text).color(action_color));
+                                    ui.label(RichText::new(item.rel.to_string_lossy()).monospace());
+                                    ui.label(if item.is_dir { "(carpeta)".into() } else { format_bytes(item.size) });
+                                    ui.end_row();
+                                }
+                            });
+                    });
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Volver a opciones").clicked() {
+                        p.step = 0;
+                    }
+                    if ui
+                        .add_enabled(stats.copy_new + stats.update + stats.delete > 0, egui::Button::new("Confirmar y ejecutar"))
+                        .clicked()
+                    {
+                        execute = true;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        close = true;
+                    }
+                });
+            });
+
+        if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            p.step = 2; // marca de cierre: no volver a guardar el diálogo
+            return;
+        }
+
+        if execute {
+            self.start_sync_execute(p, ctx);
+        }
+    }
+
+    /// Lanza el dry-run en segundo plano.
+    fn start_sync_dryrun(&mut self, p: &mut SyncPrompt, ctx: &egui::Context) {
+        let (Some(spec_l), Some(spec_r)) = (self.spec_l.clone(), self.spec_r.clone()) else {
+            p.error = Some("No hay comparación cargada".into());
+            return;
+        };
+        let entries = self.entries.clone();
+        let options = p.options.clone();
+        let cancel = self.cancel.clone();
+        let ctx = ctx.clone();
+
+        p.loading = true;
+        p.error = None;
+        p.plan = None;
+
+        let (tx, rx) = channel();
+        p.rx = Some(rx);
+
+        std::thread::spawn(move || {
+            let res = compute_sync_plan(entries, &options, &spec_l, &spec_r, &cancel);
+            let _ = tx.send(res);
+            ctx.request_repaint();
+        });
+    }
+
+    /// Recibe el resultado del dry-run.
+    fn poll_sync_dryrun(&mut self) {
+        let Some(p) = &mut self.sync_prompt else {
+            return;
+        };
+        if let Some(rx) = p.rx.take() {
+            match rx.try_recv() {
+                Ok(res) => {
+                    p.loading = false;
+                    match res {
+                        Ok(plan) => {
+                            p.plan = Some(plan);
+                            p.step = 1;
+                        }
+                        Err(e) => {
+                            p.error = Some(e);
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    p.rx = Some(rx);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    p.loading = false;
+                    p.error = Some("El hilo de simulación se cerró inesperadamente".into());
+                }
+            }
+        }
+    }
+
+    /// Lanza la ejecución real del plan de sincronización.
+    fn start_sync_execute(&mut self, p: &mut SyncPrompt, ctx: &egui::Context) {
+        let Some(plan) = p.plan.take() else {
+            return;
+        };
+        let (Some(spec_l), Some(spec_r)) = (self.spec_l.clone(), self.spec_r.clone()) else {
+            return;
+        };
+        let cancel = self.cancel.clone();
+        let ctx = ctx.clone();
+
+        p.step = 2; // el diálogo se cierra; la ejecución sigue en segundo plano
+        self.copying = true;
+        self.op_kind = OpKind::Copy; // Reutilizamos el tipo de operación
+        self.progress = Arc::new(AtomicUsize::new(0));
+        self.total = plan
+            .items
+            .iter()
+            .filter(|i| !matches!(i.action, SyncAction::Conflict))
+            .count();
+        self.msg = "Sincronizando…".into();
+        let progress = self.progress.clone();
+
+        let (tx, rx) = channel();
+        self.op_rx = Some(rx);
+
+        std::thread::spawn(move || {
+            let res = execute_sync_plan(plan, &spec_l, &spec_r, &cancel, &progress, &ctx);
+            let _ = tx.send(res);
+            ctx.request_repaint();
+        });
+    }
+
     // ───────────── Sesiones ─────────────
 
     fn is_filled(cfg: &SourceCfg) -> bool {
@@ -1717,6 +2905,7 @@ impl App {
             left_branch: branch_of(&self.cfg_l, &self.spec_l),
             right_branch: branch_of(&self.cfg_r, &self.spec_r),
             only_diff: self.only_diff,
+            content_only: self.content_only,
             deep: self.deep,
             meta_check: self.meta_check,
             saved_at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
@@ -1766,6 +2955,7 @@ impl App {
             notes.push(format!("Derecha: {n}"));
         }
         self.only_diff = s.only_diff;
+        self.content_only = s.content_only;
         self.deep = s.deep;
         self.meta_check = s.meta_check;
         self.session_name = s.name.clone();
@@ -1907,6 +3097,7 @@ impl App {
     fn top_bar(&mut self, ui: &mut Ui) {
         let (mut start, mut refresh, mut cancel) = (false, false, false);
         let mut pick_files = false;
+        let mut sync = false;
         ui.horizontal(|ui| {
             ui.heading(RichText::new("Mirror Mirror").strong());
             ui.label(RichText::new("comparador de carpetas, archivos y servidores remotos").weak());
@@ -2021,6 +3212,13 @@ impl App {
             {
                 refresh = true;
             }
+            if ui
+                .add_enabled(can_refresh && !busy, egui::Button::new("Sincronizar…"))
+                .on_hover_text("Simula (dry-run) y aplica cambios entre los dos lados")
+                .clicked()
+            {
+                sync = true;
+            }
             if busy {
                 let stop = egui::Button::new(RichText::new("Cancelar").color(Color32::WHITE))
                     .fill(Color32::from_rgb(200, 70, 70));
@@ -2040,6 +3238,17 @@ impl App {
                 pick_files = true;
             }
             ui.checkbox(&mut self.only_diff, "Solo diferencias");
+            ui.add_enabled(
+                self.only_diff,
+                egui::Checkbox::new(&mut self.content_only, "Solo contenido"),
+            )
+            .on_hover_text(
+                "Con «Solo diferencias», oculta además los archivos que solo cambian en\n\
+                 saltos de línea o en metadatos: deja únicamente diferencias de contenido.",
+            );
+            if !self.only_diff {
+                self.content_only = false;
+            }
             ui.checkbox(&mut self.meta_check, "Detectar diferencias de metadatos").on_hover_text(
                 "Marca con otro color y otro icono los archivos que tienen el mismo contenido pero distinta\nfecha o permisos, y los que solo difieren en saltos de línea. Aplica a la siguiente comparación.",
             );
@@ -2059,6 +3268,9 @@ impl App {
         }
         if refresh {
             self.refresh(ui.ctx());
+        }
+        if sync {
+            self.open_sync();
         }
         if (start || self.autostart) && !self.busy() {
             self.autostart = false;
@@ -2113,12 +3325,13 @@ impl App {
             }
             chip(ui, &format!("{} solo a la izquierda", count(Status::LeftOnly)), status_color(Status::LeftOnly, dark), status_text(Status::LeftOnly, dark));
             chip(ui, &format!("{} solo a la derecha", count(Status::RightOnly)), status_color(Status::RightOnly, dark), status_text(Status::RightOnly, dark));
-            ui.label(RichText::new("Clic: seleccionar · Ctrl+clic: varios · Doble clic: diferencias · Clic derecho: copiar").weak().size(12.0));
+            ui.label(RichText::new("Clic: seleccionar · Ctrl+clic: varios · Doble clic: diferencias · Clic derecho: copiar · Supr: borrar").weak().size(12.0));
         });
         ui.add_space(2.0);
 
         let busy = self.busy();
         let (mut want_copy, mut sel_diffs, mut clear_sel, mut want_undo) = (None::<bool>, false, false, false);
+        let mut want_delete = false;
         let (mut expand_all, mut collapse_all) = (false, false);
         let mut root_manage: Option<(bool, ManageAct)> = None;
         let undo_tip = self
@@ -2147,6 +3360,13 @@ impl App {
                 .clicked()
             {
                 want_copy = Some(false);
+            }
+            if ui
+                .add_enabled(any && (can_l || can_r), egui::Button::new("Borrar selección…"))
+                .on_hover_text("Borra de un lado o de ambos los archivos y carpetas seleccionados")
+                .clicked()
+            {
+                want_delete = true;
             }
             ui.menu_button("Nuevo", |ui| {
                 if ui.add_enabled(can_l, egui::Button::new("Carpeta en la izquierda…")).clicked() {
@@ -2194,6 +3414,15 @@ impl App {
                 want_undo = true;
             }
         });
+        // Tecla Supr: borrar la selección (si no se está escribiendo en un campo).
+        if !busy
+            && !self.selected.is_empty()
+            && (can_l || can_r)
+            && !ui.ctx().wants_keyboard_input()
+            && ui.input(|i| i.key_pressed(egui::Key::Delete))
+        {
+            want_delete = true;
+        }
         if let Some((left, act)) = root_manage {
             self.manage_prompt = Some(ManagePrompt {
                 left,
@@ -2226,6 +3455,11 @@ impl App {
         if let Some(from_left) = want_copy {
             self.request_copy(from_left, false);
         }
+        if want_delete {
+            if let Some(p) = DeletePrompt::from_selection(&self.entries, &self.selected, can_l, can_r) {
+                self.delete_prompt = Some(p);
+            }
+        }
         if want_undo && !self.journal.is_empty() {
             let ctx = ui.ctx().clone();
             let last = self.journal.len() - 1;
@@ -2234,6 +3468,12 @@ impl App {
         ui.add_space(2.0);
 
         // Filas visibles: se ocultan las de carpetas contraídas y, con el filtro, las iguales.
+        let content_visible: HashSet<PathBuf> =
+            if self.only_diff && self.content_only {
+                content_diff_paths(&self.entries)
+            } else {
+                HashSet::new()
+            };
         let visible: Vec<usize> = {
             let mut v = Vec::new();
             let mut hide_below: Option<usize> = None;
@@ -2244,8 +3484,15 @@ impl App {
                     }
                     hide_below = None;
                 }
-                if self.only_diff && !e.has_diff {
-                    continue;
+                if self.only_diff {
+                    let keep = if self.content_only {
+                        content_visible.contains(&e.rel)
+                    } else {
+                        e.has_diff
+                    };
+                    if !keep {
+                        continue;
+                    }
                 }
                 v.push(i);
                 if e.is_dir && self.collapsed.contains(&e.rel) {
@@ -2261,6 +3508,7 @@ impl App {
             None::<(usize, MenuAct)>,
             None::<(usize, bool, ManageAct)>,
         );
+        let mut open_sync = false;
         let mut toggle: Option<PathBuf> = None;
         let fg = ui.visuals().text_color();
         let dim = ui.visuals().weak_text_color();
@@ -2413,6 +3661,30 @@ impl App {
                                     menu_manage = Some((i, true, ManageAct::Delete));
                                     ui.close_menu();
                                 }
+                                if self.selected.len() > 1
+                                    && ui
+                                        .add_enabled(
+                                            can_l || can_r,
+                                            egui::Button::new(format!(
+                                                "Borrar selección… ({} elementos)",
+                                                self.selected.len()
+                                            )),
+                                        )
+                                        .clicked()
+                                {
+                                    want_delete = true;
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if menu_icon_item(ui, Icon::Info, "Propiedades…", true).clicked() {
+                                    self.properties = Some(PropertiesDialog::new(true, e, &self.spec_l, &self.entries));
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if menu_icon_item(ui, Icon::Sync, "Sincronización…", self.spec_l.is_some() && self.spec_r.is_some()).clicked() {
+                                    open_sync = true;
+                                    ui.close_menu();
+                                }
                         });
                         resp_r.context_menu(|ui| {
                                 if menu_icon_item(ui, Icon::ArrowL, "Copiar a la izquierda", e.right.is_some()).clicked() {
@@ -2454,10 +3726,37 @@ impl App {
                                     menu_manage = Some((i, false, ManageAct::Delete));
                                     ui.close_menu();
                                 }
+                                if self.selected.len() > 1
+                                    && ui
+                                        .add_enabled(
+                                            can_l || can_r,
+                                            egui::Button::new(format!(
+                                                "Borrar selección… ({} elementos)",
+                                                self.selected.len()
+                                            )),
+                                        )
+                                        .clicked()
+                                {
+                                    want_delete = true;
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if menu_icon_item(ui, Icon::Info, "Propiedades…", true).clicked() {
+                                    self.properties = Some(PropertiesDialog::new(false, e, &self.spec_r, &self.entries));
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if menu_icon_item(ui, Icon::Sync, "Sincronización…", self.spec_l.is_some() && self.spec_r.is_some()).clicked() {
+                                    open_sync = true;
+                                    ui.close_menu();
+                                }
                         });
                     }
                 });
         });
+        if open_sync {
+            self.open_sync();
+        }
         if let Some(rel) = toggle {
             if !self.collapsed.remove(&rel) {
                 self.collapsed.insert(rel);
@@ -2888,7 +4187,11 @@ impl eframe::App for App {
         self.branch_window(ctx);
         self.copy_window(ctx);
         self.manage_window(ctx);
+        self.delete_window(ctx);
         self.remote_browse_window(ctx);
+        self.properties_window(ctx);
+        self.sync_window(ctx);
+        self.poll_sync_dryrun();
         self.tab_windows(ctx);
         self.site_windows(ctx);
     }
@@ -2896,7 +4199,10 @@ impl eframe::App for App {
 
 #[cfg(test)]
 mod tests {
-    use super::{join_remote, manage_parent, parent_remote, status_glyph, swapped_status, validate_name};
+    use super::{
+        content_diff_paths, folder_size, glob_match, join_remote, manage_parent, match_exclusions,
+        parent_remote, status_glyph, swapped_status, validate_name, SyncOptions,
+    };
     use crate::icons::Icon;
     use crate::scan::{Entry, Meta, Status};
     use std::path::PathBuf;
@@ -3043,5 +4349,259 @@ mod tests {
         // Archivo presente en ambos lados: se crea junto a él en ambos.
         assert_eq!(manage_parent(&entries, &file_both, true), PathBuf::from("a"));
         assert_eq!(manage_parent(&entries, &file_both, false), PathBuf::from("a"));
+    }
+
+    #[test]
+    fn patrones_glob_de_exclusion() {
+        assert!(glob_match("a.tmp", "*.tmp"));
+        assert!(!glob_match("dir/a.tmp", "*.tmp")); // `*` no cruza `/`
+        assert!(!glob_match("a.txt", "*.tmp"));
+        assert!(glob_match("node_modules/x/y.js", "node_modules/**"));
+        assert!(glob_match("a/b/c.log", "**/*.log"));
+        assert!(glob_match("x.log", "*.log"));
+        assert!(glob_match("file1.txt", "file?.txt"));
+        assert!(!glob_match("file10.txt", "file?.txt"));
+
+        let excl = "*.tmp\n# comentario\nnode_modules/**\n";
+        assert!(match_exclusions(PathBuf::from("x.tmp").as_path(), excl));
+        assert!(match_exclusions(
+            PathBuf::from("dir/sub/x.tmp").as_path(),
+            excl
+        ));
+        assert!(match_exclusions(
+            PathBuf::from("node_modules/pkg/index.js").as_path(),
+            excl
+        ));
+        assert!(!match_exclusions(PathBuf::from("src/main.rs").as_path(), excl));
+    }
+
+    fn entry(
+        rel: &str,
+        is_dir: bool,
+        left: Option<Meta>,
+        right: Option<Meta>,
+        status: Status,
+    ) -> Entry {
+        Entry {
+            rel: PathBuf::from(rel),
+            is_dir,
+            depth: rel.matches('/').count(),
+            left,
+            right,
+            status,
+            has_diff: status != Status::Same,
+        }
+    }
+
+    fn meta(size: u64) -> Meta {
+        Meta {
+            size,
+            ..Default::default()
+        }
+    }
+
+    fn plan_for(entries: Vec<Entry>, options: SyncOptions) -> super::SyncPlan {
+        use crate::remote::Spec;
+        use std::sync::atomic::AtomicBool;
+        let cancel = AtomicBool::new(false);
+        super::compute_sync_plan(
+            entries,
+            &options,
+            &Spec::Local(PathBuf::from("/l")),
+            &Spec::Local(PathBuf::from("/r")),
+            &cancel,
+        )
+        .expect("plan")
+    }
+
+    #[test]
+    fn plan_izquierda_a_derecha() {
+        use super::{SyncAction, SyncMode, SyncOptions};
+        let entries = vec![
+            entry("nuevo.txt", false, Some(meta(10)), None, Status::LeftOnly),
+            entry(
+                "cambia.txt",
+                false,
+                Some(meta(20)),
+                Some(meta(5)),
+                Status::Different,
+            ),
+            entry(
+                "igual.txt",
+                false,
+                Some(meta(7)),
+                Some(meta(7)),
+                Status::Same,
+            ),
+            entry("huerfano.txt", false, None, Some(meta(9)), Status::RightOnly),
+        ];
+        let options = SyncOptions {
+            mode: SyncMode::LeftToRight,
+            copy_new: true,
+            update_modified: true,
+            delete_orphans: true,
+            exclusions: String::new(),
+        };
+        let plan = plan_for(entries, options);
+        assert_eq!(plan.stats.copy_new, 1);
+        assert_eq!(plan.stats.update, 1);
+        assert_eq!(plan.stats.delete, 1);
+        assert_eq!(plan.stats.skip, 1);
+        // El total de bytes suma copias y borrados.
+        assert_eq!(plan.stats.bytes, 10 + 20 + 9);
+
+        let nuevo = plan
+            .items
+            .iter()
+            .find(|i| i.rel == PathBuf::from("nuevo.txt"))
+            .unwrap();
+        assert_eq!(nuevo.action, SyncAction::CopyNew);
+        assert!(nuevo.from_left);
+
+        let huerfano = plan
+            .items
+            .iter()
+            .find(|i| i.rel == PathBuf::from("huerfano.txt"))
+            .unwrap();
+        assert_eq!(huerfano.action, SyncAction::Delete);
+        // Borrar del lado derecho.
+        assert!(!huerfano.from_left);
+    }
+
+    #[test]
+    fn plan_respeta_exclusiones() {
+        use super::{SyncMode, SyncOptions};
+        let entries = vec![
+            entry("mantener.txt", false, Some(meta(1)), None, Status::LeftOnly),
+            entry("basura.tmp", false, Some(meta(2)), None, Status::LeftOnly),
+        ];
+        let options = SyncOptions {
+            mode: SyncMode::LeftToRight,
+            copy_new: true,
+            update_modified: true,
+            delete_orphans: false,
+            exclusions: "*.tmp".into(),
+        };
+        let plan = plan_for(entries, options);
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(plan.items[0].rel, PathBuf::from("mantener.txt"));
+    }
+
+    #[test]
+    fn plan_bidireccional_marca_conflictos() {        use super::{SyncAction, SyncMode, SyncOptions};
+        let entries = vec![
+            entry("solo_izq.txt", false, Some(meta(1)), None, Status::LeftOnly),
+            entry("solo_der.txt", false, None, Some(meta(2)), Status::RightOnly),
+            entry(
+                "conflicto.txt",
+                false,
+                Some(meta(3)),
+                Some(meta(4)),
+                Status::Different,
+            ),
+            entry(
+                "igual.txt",
+                false,
+                Some(meta(5)),
+                Some(meta(5)),
+                Status::Same,
+            ),
+        ];
+        let options = SyncOptions {
+            mode: SyncMode::Bidirectional,
+            copy_new: true,
+            update_modified: true,
+            delete_orphans: false,
+            exclusions: String::new(),
+        };
+        let plan = plan_for(entries, options);
+        assert_eq!(plan.stats.copy_new, 2);
+        assert_eq!(plan.stats.conflict, 1);
+        assert_eq!(plan.stats.skip, 1);
+
+        let izq = plan
+            .items
+            .iter()
+            .find(|i| i.rel == PathBuf::from("solo_izq.txt"))
+            .unwrap();
+        assert!(izq.from_left);
+        let der = plan
+            .items
+            .iter()
+            .find(|i| i.rel == PathBuf::from("solo_der.txt"))
+            .unwrap();
+        assert!(!der.from_left);
+        let conflicto = plan
+            .items
+            .iter()
+            .find(|i| i.rel == PathBuf::from("conflicto.txt"))
+            .unwrap();
+        assert_eq!(conflicto.action, SyncAction::Conflict);
+    }
+
+    #[test]
+    fn tamano_recursivo_de_carpeta() {
+        let entries = vec![
+            entry("docs", true, Some(meta(0)), Some(meta(0)), Status::Same),
+            entry("docs/a.txt", false, Some(meta(10)), Some(meta(10)), Status::Same),
+            entry("docs/sub", true, Some(meta(0)), Some(meta(0)), Status::Same),
+            entry(
+                "docs/sub/b.txt",
+                false,
+                Some(meta(25)),
+                Some(meta(30)),
+                Status::Different,
+            ),
+            entry("otro.txt", false, Some(meta(99)), Some(meta(99)), Status::Same),
+        ];
+        // Solo cuenta los archivos bajo "docs", por el lado pedido.
+        assert_eq!(folder_size(&entries, PathBuf::from("docs").as_path(), true), (35, 2));
+        assert_eq!(folder_size(&entries, PathBuf::from("docs").as_path(), false), (40, 2));
+        // Una carpeta sin archivos da cero.
+        assert_eq!(folder_size(&entries, PathBuf::from("docs/vacia").as_path(), true), (0, 0));
+    }
+
+    #[test]
+    fn filtro_solo_contenido_omite_metadatos_y_saltos() {
+        let entries = vec![
+            entry("docs", true, Some(meta(0)), Some(meta(0)), Status::Same),
+            entry("docs/eol.txt", false, Some(meta(1)), Some(meta(1)), Status::EolOnly),
+            entry("docs/meta.txt", false, Some(meta(1)), Some(meta(1)), Status::MetaOnly),
+            entry("docs/real.txt", false, Some(meta(2)), Some(meta(3)), Status::Different),
+            entry("docs/nested", true, Some(meta(0)), Some(meta(0)), Status::Same),
+            entry("docs/nested/nuevo.txt", false, Some(meta(4)), None, Status::LeftOnly),
+            entry("otro.txt", false, Some(meta(5)), Some(meta(5)), Status::Same),
+        ];
+        let vis = content_diff_paths(&entries);
+        // Diferencias reales y sus carpetas contenedoras: visibles.
+        assert!(vis.contains(&PathBuf::from("docs/real.txt")));
+        assert!(vis.contains(&PathBuf::from("docs/nested/nuevo.txt")));
+        assert!(vis.contains(&PathBuf::from("docs")));
+        assert!(vis.contains(&PathBuf::from("docs/nested")));
+        // Solo metadatos o solo saltos de línea: omitidos.
+        assert!(!vis.contains(&PathBuf::from("docs/eol.txt")));
+        assert!(!vis.contains(&PathBuf::from("docs/meta.txt")));
+        assert!(!vis.contains(&PathBuf::from("otro.txt")));
+    }
+
+    #[test]
+    fn borrado_por_lotes_ordena_y_detecta_lados() {
+        use std::collections::BTreeSet;
+        let entries = vec![
+            entry("docs", true, Some(meta(0)), Some(meta(0)), Status::Same),
+            entry("docs/a.txt", false, Some(meta(1)), Some(meta(1)), Status::Same),
+            entry("docs/b.txt", false, Some(meta(2)), None, Status::LeftOnly),
+        ];
+        let selected: BTreeSet<usize> = [0, 1, 2].into_iter().collect();
+        let p = super::DeletePrompt::from_selection(&entries, &selected, true, true).unwrap();
+        // Hijos antes que el padre para poder vaciar la carpeta.
+        assert_eq!(p.items[0].rel, PathBuf::from("docs/a.txt"));
+        assert_eq!(p.items[1].rel, PathBuf::from("docs/b.txt"));
+        assert_eq!(p.items[2].rel, PathBuf::from("docs"));
+        assert!(p.left && p.right);
+        // b.txt solo está a la izquierda; con la derecha en solo lectura queda desmarcada.
+        let p2 = super::DeletePrompt::from_selection(&entries, &selected, true, false).unwrap();
+        assert!(p2.left);
+        assert!(!p2.right);
     }
 }

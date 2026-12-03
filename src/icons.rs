@@ -33,6 +33,10 @@ pub enum Icon {
     Approx,
     /// Salto de línea (↵): el texto es igual y solo cambian los saltos de línea.
     Return,
+    /// Información / Propiedades (i)
+    Info,
+    /// Sincronización (dos flechas formando un círculo)
+    Sync,
 }
 
 /// Dibuja un icono centrado en `rect`.
@@ -174,6 +178,70 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 (-dir * r + 0.4, cy - 0.05),
                 (-dir * r, cy + 0.55),
             ]);
+        }
+        Icon::Info => {
+            // Círculo con 'i' en el centro
+            let r = s * 0.6;
+            p.circle_stroke(c, r, st);
+            // Punto superior de la i
+            p.circle_filled(pos2(c.x, c.y - r * 0.35), s * 0.1, color);
+            // Línea vertical de la i
+            let line_st = Stroke::new((s * 0.18).max(1.2), color);
+            p.line_segment(
+                [pos2(c.x, c.y - r * 0.1), pos2(c.x, c.y + r * 0.45)],
+                line_st,
+            );
+        }
+        Icon::Sync => {
+            // Dos flechas formando un círculo (sincronización)
+            let r_outer = s * 0.6;
+            let r_inner = s * 0.35;
+            let arrow_len = (r_outer - r_inner) * 0.7;
+            
+            // Flecha superior (horario)
+            let cx = c.x;
+            let cy = c.y;
+            // Arco superior
+            let mut prev: Option<(f32, f32)> = None;
+            for k in 0..=16 {
+                let a = -std::f32::consts::PI * 0.5 + std::f32::consts::PI * (k as f32 / 16.0) * 1.5;
+                let q = (cx + r_outer * a.cos(), cy + r_outer * a.sin());
+                if let Some(pq) = prev {
+                    p.line_segment([pos2(pq.0, pq.1), pos2(q.0, q.1)], st);
+                }
+                prev = Some(q);
+            }
+            // Punta de flecha superior
+            let a = std::f32::consts::PI * 0.25;
+            let tip = (cx + r_outer * a.cos(), cy + r_outer * a.sin());
+            let base1 = (cx + (r_outer - arrow_len) * (a + 0.5).cos(), cy + (r_outer - arrow_len) * (a + 0.5).sin());
+            let base2 = (cx + (r_outer - arrow_len) * (a - 0.5).cos(), cy + (r_outer - arrow_len) * (a - 0.5).sin());
+            p.add(Shape::convex_polygon(
+                vec![pos2(tip.0, tip.1), pos2(base1.0, base1.1), pos2(base2.0, base2.1)],
+                color,
+                Stroke::NONE,
+            ));
+            
+            // Flecha inferior (antihorario)
+            prev = None;
+            for k in 0..=16 {
+                let a = std::f32::consts::PI * 0.5 + std::f32::consts::PI * (k as f32 / 16.0) * 1.5;
+                let q = (cx + r_outer * a.cos(), cy + r_outer * a.sin());
+                if let Some(pq) = prev {
+                    p.line_segment([pos2(pq.0, pq.1), pos2(q.0, q.1)], st);
+                }
+                prev = Some(q);
+            }
+            // Punta de flecha inferior
+            let a = -std::f32::consts::PI * 0.25;
+            let tip = (cx + r_outer * a.cos(), cy + r_outer * a.sin());
+            let base1 = (cx + (r_outer - arrow_len) * (a + 0.5).cos(), cy + (r_outer - arrow_len) * (a + 0.5).sin());
+            let base2 = (cx + (r_outer - arrow_len) * (a - 0.5).cos(), cy + (r_outer - arrow_len) * (a - 0.5).sin());
+            p.add(Shape::convex_polygon(
+                vec![pos2(tip.0, tip.1), pos2(base1.0, base1.1), pos2(base2.0, base2.1)],
+                color,
+                Stroke::NONE,
+            ));
         }
     }
 }

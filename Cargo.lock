@@ -2477,6 +2477,7 @@ dependencies = [
  "git2",
  "image",
  "keyring",
+ "regex",
  "rfd",
  "serde",
  "serde_json",

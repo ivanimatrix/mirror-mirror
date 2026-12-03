@@ -24,6 +24,8 @@ syntect = { version = "5", default-features = false, features = ["default-fancy"
 git2 = { version = "0.19", default-features = false }
 # Carga de imágenes para el icono de la aplicación
 image = "0.25"
+# Expresiones regulares para patrones de exclusión glob
+regex = "1"
 
 # Llavero del sistema para las contraseñas de los perfiles
 [target.'cfg(target_os = "linux")'.dependencies]

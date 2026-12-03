@@ -152,41 +152,45 @@ fn classify_local(
     m2: &Meta,
     meta_check: bool,
 ) -> Status {
-    if m1.size != m2.size {
-        return Status::Different;
-    }
-    let equal = if m1.size <= LOCAL_READ {
-        match (std::fs::read(pa), std::fs::read(pb)) {
-            (Ok(x), Ok(y)) => {
-                if x == y {
-                    true
-                } else if looks_text(&x) && looks_text(&y) && normalize_eol(&x) == normalize_eol(&y) {
-                    return Status::EolOnly;
+    let max = m1.size.max(m2.size);
+
+    // Camino rápido para tamaños pequeños: una sola lectura de cada archivo.
+    if max <= LOCAL_READ {
+        if let (Ok(x), Ok(y)) = (std::fs::read(pa), std::fs::read(pb)) {
+            if x == y {
+                return if meta_check && local_meta_differs(m1, m2) {
+                    Status::MetaOnly
                 } else {
-                    return Status::Different;
-                }
+                    Status::Same
+                };
             }
-            _ => false,
+            // Aunque el tamaño difiera (CRLF vs LF), puede ser el mismo texto.
+            if looks_text(&x) && looks_text(&y) && normalize_eol(&x) == normalize_eol(&y) {
+                return Status::EolOnly;
+            }
+            return Status::Different;
         }
-    } else {
-        files_equal(pa, pb)
-    };
-    if !equal {
-        // Archivos grandes: comprobar si solo cambian los saltos de línea.
-        if m1.size <= EOL_MAX {
-            if let (Ok(x), Ok(y)) = (std::fs::read(pa), std::fs::read(pb)) {
-                if looks_text(&x) && looks_text(&y) && normalize_eol(&x) == normalize_eol(&y) {
-                    return Status::EolOnly;
-                }
+    }
+
+    // Archivos grandes: igualdad por streaming.
+    if m1.size == m2.size && files_equal(pa, pb) {
+        return if meta_check && local_meta_differs(m1, m2) {
+            Status::MetaOnly
+        } else {
+            Status::Same
+        };
+    }
+
+    // El tamaño difiere o el contenido no es idéntico: ¿solo cambian los saltos
+    // de línea? Se comparan normalizados (hasta EOL_MAX).
+    if max <= EOL_MAX {
+        if let (Ok(x), Ok(y)) = (std::fs::read(pa), std::fs::read(pb)) {
+            if looks_text(&x) && looks_text(&y) && normalize_eol(&x) == normalize_eol(&y) {
+                return Status::EolOnly;
             }
         }
-        return Status::Different;
     }
-    if meta_check && local_meta_differs(m1, m2) {
-        Status::MetaOnly
-    } else {
-        Status::Same
-    }
+    Status::Different
 }
 
 
@@ -367,5 +371,52 @@ pub fn decode(bytes: Vec<u8>) -> Result<(String, bool), String> {
     match String::from_utf8(bytes) {
         Ok(s) => Ok((s, true)),
         Err(e) => Ok((String::from_utf8_lossy(e.as_bytes()).into_owned(), false)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify_local, normalize_eol, Meta, Status};
+    use std::io::Write;
+    use std::path::PathBuf;
+
+    fn write_tmp(name: &str, bytes: &[u8]) -> PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!("mirror_mirror_scan_{}_{}", std::process::id(), name));
+        let mut f = std::fs::File::create(&p).unwrap();
+        f.write_all(bytes).unwrap();
+        p
+    }
+
+    fn classify(a: &[u8], b: &[u8], meta_check: bool) -> Status {
+        let pa = write_tmp("a", a);
+        let pb = write_tmp("b", b);
+        let m1 = Meta {
+            size: a.len() as u64,
+            ..Default::default()
+        };
+        let m2 = Meta {
+            size: b.len() as u64,
+            ..Default::default()
+        };
+        let st = classify_local(&pa, &pb, &m1, &m2, meta_check);
+        let _ = std::fs::remove_file(&pa);
+        let _ = std::fs::remove_file(&pb);
+        st
+    }
+
+    #[test]
+    fn normaliza_saltos_de_linea() {
+        assert_eq!(normalize_eol(b"a\r\nb\rc\n"), b"a\nb\nc\n");
+    }
+
+    #[test]
+    fn detecta_solo_saltos_de_linea_aunque_cambie_el_tamano() {
+        // LF frente a CRLF: mismo texto, tamaño distinto -> EolOnly, no Different.
+        assert_eq!(classify(b"uno\ndos\ntres\n", b"uno\r\ndos\r\ntres\r\n", false), Status::EolOnly);
+        // Mismo texto y mismo tamaño -> Same.
+        assert_eq!(classify(b"uno\ndos\n", b"uno\ndos\n", false), Status::Same);
+        // Contenido realmente distinto -> Different.
+        assert_eq!(classify(b"uno\ndos\n", b"uno\ntres\n", false), Status::Different);
     }
 }
