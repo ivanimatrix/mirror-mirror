@@ -1,0 +1,10 @@
+target/release/mirror-mirror usr/bin/
+mirror-mirror.desktop usr/share/applications/
+assets/icon-16.png usr/share/icons/hicolor/16x16/apps/mirror-mirror.png
+assets/icon-32.png usr/share/icons/hicolor/32x32/apps/mirror-mirror.png
+assets/icon-48.png usr/share/icons/hicolor/48x48/apps/mirror-mirror.png
+assets/icon-64.png usr/share/icons/hicolor/64x64/apps/mirror-mirror.png
+assets/icon-128.png usr/share/icons/hicolor/128x128/apps/mirror-mirror.png
+assets/icon-256.png usr/share/icons/hicolor/256x256/apps/mirror-mirror.png
+assets/icon-512.png usr/share/icons/hicolor/512x512/apps/mirror-mirror.png
+assets/icon.svg usr/share/icons/hicolor/scalable/apps/mirror-mirror.svg

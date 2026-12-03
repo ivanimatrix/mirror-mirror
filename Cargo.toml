@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = "Comparador open source de carpetas y archivos con soporte de ramas git"
 license = "MIT"
+# Icono de la aplicación (Windows .ico, macOS .icns, Linux .png)
+# El .icns se genera en macOS con: iconutil -c icns assets/icon.iconset
+# include = ["assets/icon.ico", "assets/icon.iconset", "assets/icon.svg"]  # opcional para distribución
 
 [dependencies]
 eframe = "0.29"
@@ -19,6 +22,8 @@ serde_json = "1"
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 # Sin openssl/ssh: solo leemos repositorios locales
 git2 = { version = "0.19", default-features = false }
+# Carga de imágenes para el icono de la aplicación
+image = "0.25"
 
 # Llavero del sistema para las contraseñas de los perfiles
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -39,3 +44,36 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Configuración para cargo-bundle (macOS .app, Windows .msi, Linux .deb/.appimage)
+[package.metadata.bundle]
+name = "Mirror Mirror"
+identifier = "org.mirror_mirror.MirrorMirror"
+version = "0.1.0"
+authors = ["Ivan Imatrix <ivan@example.com>"]
+description = "Comparador de carpetas y archivos (local, SFTP, FTP, Git)"
+license = "MIT"
+license-file = "LICENSE"
+categories = ["public.utilities", "public.developer.tools"]
+copyright = "Copyright (c) 2026 Ivan Imatrix"
+icon = "assets/mirror-mirror.icns"  # macOS (generar con iconutil)
+# icon = "assets/icon.ico"          # Windows
+# resources = ["assets/icon.svg"]   # Linux (AppImage)
+
+[package.metadata.bundle.macos]
+# minimum-system-version = "10.15"  # Catalina+
+# signing-identity = "Developer ID Application: Tu Nombre"  # para firmar
+# entitlements = "entitlements.plist"  # si necesitas sandbox/hardened runtime
+
+[package.metadata.bundle.windows]
+# certificate-thumbprint = "..."  # para firmar (opcional)
+# timestamp-url = "http://timestamp.digicert.com"
+
+[package.metadata.bundle.deb]
+maintainer = "Ivan Imatrix <ivan@example.com>"
+section = "utils"
+priority = "optional"
+depends = ["libssl3", "libssh2-1"]
+
+[package.metadata.bundle.appimage]
+# desktop-file = "mirror-mirror.desktop"  # opcional, auto-detecta

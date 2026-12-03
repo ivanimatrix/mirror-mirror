@@ -1,0 +1,57 @@
+app-id: org.mirror_mirror.MirrorMirror
+runtime: org.freedesktop.Platform
+runtime-version: '23.08'
+sdk: org.freedesktop.Sdk
+command: mirror-mirror
+finish-args:
+  - --share=network           # SFTP/FTP
+  - --share=ipc               # Portales GTK
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --filesystem=host         # Acceso a carpetas locales
+  - --talk-name=org.freedesktop.secrets  # Keyring (contraseñas)
+  - --env=GTK_THEME=Adwaita:dark
+  - --env=GTK_THEME=Adwaita:light
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /man
+  - /share/doc
+  - /share/gtk-doc
+  - '*.la'
+  - '*.a'
+modules:
+  - name: openssl
+    buildsystem: simple
+    build-commands: []
+    sources:
+      - type: file
+        path: /usr/lib/x86_64-linux-gnu/libssl.so.3
+        dest: lib/
+      - type: file
+        path: /usr/lib/x86_64-linux-gnu/libcrypto.so.3
+        dest: lib/
+  - name: libssh2
+    buildsystem: simple
+    build-commands: []
+    sources:
+      - type: file
+        path: /usr/lib/x86_64-linux-gnu/libssh2.so.1
+        dest: lib/
+  - name: mirror-mirror
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --locked --target=x86_64-unknown-linux-gnu
+      - install -Dm755 target/x86_64-unknown-linux-gnu/release/mirror-mirror /app/bin/mirror-mirror
+      - install -Dm644 mirror-mirror.desktop /app/share/applications/org.mirror_mirror.MirrorMirror.desktop
+      - for size in 16 32 48 64 128 256 512; do
+          install -Dm644 assets/icon-${size}.png /app/share/icons/hicolor/${size}x${size}/apps/org.mirror_mirror.MirrorMirror.png;
+        done
+      - install -Dm644 assets/icon.svg /app/share/icons/hicolor/scalable/apps/org.mirror_mirror.MirrorMirror.svg
+    sources:
+      - type: git
+        url: https://github.com/ivanimatrix/espejito_espejito.git
+        tag: v0.1.0
+    env:
+      CARGO_TARGET_DIR: target
+      RUSTFLAGS: "-C target-cpu=x86-64-v2"

@@ -1,0 +1,63 @@
+# Maintainer: Ivan Imatrix <ivan@example.com>
+pkgname=mirror-mirror
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Folder and file comparison tool (local, SFTP, FTP, Git)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/ivanimatrix/espejito_espejito"
+license=('MIT')
+depends=('openssl' 'libssh2' 'gcc-libs' 'glibc')
+makedepends=('rust' 'cargo')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')  # Actualizar al publicar release
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    export CARGO_TARGET_DIR=target
+    cargo build --release --locked
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    cargo test --locked
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    
+    # Binario
+    install -Dm755 "target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+    
+    # .desktop
+    install -Dm644 "mirror-mirror.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
+    
+    # Iconos
+    for size in 16 32 48 64 128 256 512; do
+        install -Dm644 "assets/icon-${size}.png" \
+            "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/$pkgname.png"
+    done
+    install -Dm644 "assets/icon.svg" \
+        "$pkgdir/usr/share/icons/hicolor/scalable/apps/$pkgname.svg"
+    
+    # Licencia
+    install -Dm644 "LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+
+# Post-install: actualizar cachés de iconos y desktop
+post_install() {
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
+    update-desktop-database -q /usr/share/applications 2>/dev/null || true
+}
+
+post_upgrade() {
+    post_install
+}
+
+post_remove() {
+    post_install
+}

@@ -17,6 +17,7 @@ use eframe::egui::{
     Sense, Stroke, Ui, Visuals,
 };
 use gitinfo::GitInfo;
+use image;
 use icons::{icon_button, menu_icon_item, paint_icon, Icon};
 use profiles::{Profile, Session};
 use remote::{Auth, ConnInfo, Fs, Spec};
@@ -35,11 +36,13 @@ const ROW_H: f32 = 24.0;
 const ORANGE: Color32 = Color32::from_rgb(224, 170, 72);
 
 fn main() -> eframe::Result<()> {
+    let icon = load_icon();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 840.0])
             .with_min_inner_size([900.0, 600.0])
-            .with_title("Mirror Mirror"),
+            .with_title("Mirror Mirror")
+            .with_icon(icon),
         ..Default::default()
     };
     eframe::run_native(
@@ -50,6 +53,21 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(App::new()))
         }),
     )
+}
+
+/// Carga el icono de la aplicación desde los assets embebidos.
+fn load_icon() -> egui::IconData {
+    // Intenta cargar el icono PNG de 256x256 (buen tamaño para ventana/tray).
+    let png_bytes = include_bytes!("../assets/icon-256.png");
+    let image = image::load_from_memory(png_bytes)
+        .expect("icono PNG válido")
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    egui::IconData {
+        rgba: image.into_raw(),
+        width,
+        height,
+    }
 }
 
 // ───────────────────────────── Estilo ─────────────────────────────

@@ -1,0 +1,18 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@ --buildsystem=cargo
+
+override_dh_auto_build:
+	cargo build --release --locked
+
+override_dh_auto_install:
+	dh_auto_install
+	# Los iconos y .desktop se instalan via mirror-mirror.install
+
+override_dh_auto_clean:
+	dh_auto_clean
+	cargo clean
+
+# No ejecutar tests en el build del paquete (requieren entorno gráfico)
+override_dh_auto_test:

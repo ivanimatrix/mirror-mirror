@@ -1,0 +1,26 @@
+Source: mirror-mirror
+Section: utils
+Priority: optional
+Maintainer: Ivan Imatrix <ivan@example.com>
+Build-Depends: debhelper-compat (= 13), cargo (>= 1.70), rustc (>= 1.70), libssl-dev, libssh2-1-dev, pkg-config
+Standards-Version: 4.6.2
+Homepage: https://github.com/ivanimatrix/espejito_espejito
+Vcs-Git: https://github.com/ivanimatrix/espejito_espejito.git
+Vcs-Browser: https://github.com/ivanimatrix/espejito_espejito
+
+Package: mirror-mirror
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, libssl3, libssh2-1
+Description: Folder and file comparison tool (local, SFTP, FTP, Git)
+ Mirror Mirror is an open-source folder/file comparison tool inspired by
+ Beyond Compare. It compares folders recursively and files line by line,
+ side by side.
+ .
+ Features:
+  * Local folders, SFTP/FTP servers, or Git branches (read-only)
+  * Copy files and folders between sides
+  * In-place editing with unified diff view
+  * Syntax highlighting for many languages
+  * Sessions to save/restore comparisons
+  * System keyring integration for passwords
+  * Dark/light theme
