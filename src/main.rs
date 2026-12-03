@@ -549,21 +549,46 @@ struct DeletePrompt {
 
 impl DeletePrompt {
     fn from_selection(entries: &[Entry], selected: &BTreeSet<usize>, can_l: bool, can_r: bool) -> Option<Self> {
-        let mut items: Vec<DeleteItem> = selected
+        let rows: Vec<(PathBuf, bool, bool, bool)> = selected
             .iter()
             .filter_map(|&i| entries.get(i))
-            .map(|e| DeleteItem {
-                rel: e.rel.clone(),
-                is_dir: e.is_dir,
-                in_left: e.left.is_some(),
-                in_right: e.right.is_some(),
+            .map(|e| (e.rel.clone(), e.is_dir, e.left.is_some(), e.right.is_some()))
+            .collect();
+        Self::from_rows(rows, can_l, can_r)
+    }
+
+    /// Construye el borrado por lotes a partir de `(ruta, es_carpeta, está_izq, está_der)`.
+    /// Si se elige una carpeta junto con elementos de su interior, solo se
+    /// conserva la carpeta: borrarla ya elimina todo su contenido.
+    fn from_rows(
+        rows: Vec<(PathBuf, bool, bool, bool)>,
+        can_l: bool,
+        can_r: bool,
+    ) -> Option<Self> {
+        let mut all: Vec<DeleteItem> = rows
+            .into_iter()
+            .map(|(rel, is_dir, in_left, in_right)| DeleteItem {
+                rel,
+                is_dir,
+                in_left,
+                in_right,
             })
             .collect();
-        if items.is_empty() {
+        if all.is_empty() {
             return None;
         }
+        // De menos a más profundo, conservando solo los elementos que no
+        // estén contenidos en otra carpeta ya seleccionada.
+        all.sort_by(|a, b| a.rel.components().count().cmp(&b.rel.components().count()));
+        let mut items: Vec<DeleteItem> = Vec::new();
+        for it in all {
+            if items.iter().any(|kept| it.rel.starts_with(&kept.rel)) {
+                continue;
+            }
+            items.push(it);
+        }
         // Profundidad descendente: se borran primero los hijos y luego el padre.
-        items.sort_by(|a, b| b.rel.components().count().cmp(&a.rel.components().count()));
+        items.reverse();
         let exists_l = items.iter().any(|i| i.in_left);
         let exists_r = items.iter().any(|i| i.in_right);
         Some(Self {
@@ -1201,6 +1226,15 @@ fn git_for(spec: &Spec) -> Option<GitInfo> {
     Some(g)
 }
 
+/// Rectángulos de widgets registrados durante las pruebas headless de egui.
+#[cfg(test)]
+#[derive(Default)]
+struct DbgRects {
+    rows: Vec<Rect>,
+    toolbar_delete: Option<Rect>,
+    dialog_delete: Option<Rect>,
+}
+
 struct App {
     cfg_l: SourceCfg,
     cfg_r: SourceCfg,
@@ -1209,6 +1243,9 @@ struct App {
     /// Orígenes de la última comparación terminada (los usa «Refrescar»).
     spec_l: Option<Spec>,
     spec_r: Option<Spec>,
+    /// Rectángulos de widgets para las pruebas de interacción (solo `cfg(test)`).
+    #[cfg(test)]
+    dbg: DbgRects,
     /// Orígenes de la comparación en curso.
     pending: Option<(Spec, Spec)>,
     cancel: Arc<AtomicBool>,
@@ -1223,6 +1260,12 @@ struct App {
     scanning: bool,
     rx: Option<Receiver<Result<ScanResult, String>>>,
     selected: BTreeSet<usize>,
+    /// Última fila pulsada en la tabla, para seleccionar rangos con Mayús.
+    last_clicked: Option<usize>,
+    /// Selección múltiple del modo árbol (rutas relativas).
+    tree_selected: HashSet<PathBuf>,
+    /// Última fila pulsada en el árbol `(lado, ruta)`, para rangos con Mayús.
+    tree_anchor: Option<(bool, PathBuf)>,
     branch_prompt: Option<BranchPrompt>,
     copy_prompt: Option<CopyPlan>,
     manage_prompt: Option<ManagePrompt>,
@@ -1303,6 +1346,8 @@ impl App {
             session_name: String::new(),
             spec_l: None,
             spec_r: None,
+            #[cfg(test)]
+            dbg: DbgRects::default(),
             pending: None,
             cancel: Arc::new(AtomicBool::new(false)),
             entries: vec![],
@@ -1314,6 +1359,9 @@ impl App {
             scanning: false,
             rx: None,
             selected: BTreeSet::new(),
+            last_clicked: None,
+            tree_selected: HashSet::new(),
+            tree_anchor: None,
             branch_prompt: None,
             copy_prompt: None,
             manage_prompt: None,
@@ -1463,6 +1511,9 @@ impl App {
         self.rx = Some(rx);
         self.scanning = true;
         self.selected.clear();
+        self.last_clicked = None;
+        self.tree_selected.clear();
+        self.tree_anchor = None;
         self.tree_gen_l += 1; // descarta listados que aún estén en curso
         self.tree_gen_r += 1;
         self.stale = false;
@@ -1555,8 +1606,17 @@ impl App {
                     self.carry_msg = format!("{msg}. ");
                     self.msg = self.carry_msg.clone();
                     self.selected.clear();
+                    self.last_clicked = None;
+                    self.tree_selected.clear();
+                    self.tree_anchor = None;
                     self.collapsed.clear();
-                    self.refresh(ctx);
+                    if self.tree_mode || self.entries.is_empty() {
+                        // Borrado desde el modo árbol: se vuelven a listar los lados.
+                        self.list_side(true, ctx);
+                        self.list_side(false, ctx);
+                    } else {
+                        self.refresh(ctx);
+                    }
                 }
             }
         }
@@ -2039,7 +2099,12 @@ impl App {
                     let valid = (p.left && exists_l) || (p.right && exists_r);
                     let button =
                         egui::Button::new(RichText::new("Borrar").color(Color32::from_rgb(230, 90, 90)));
-                    if ui.add_enabled(valid, button).clicked() {
+                    let btn = ui.add_enabled(valid, button);
+                    #[cfg(test)]
+                    {
+                        self.dbg.dialog_delete = Some(btn.rect);
+                    }
+                    if btn.clicked() {
                         go = true;
                     }
                     if ui.button("Cancelar").clicked() {
@@ -2064,15 +2129,20 @@ impl App {
             self.msg = "Hay otra operación en curso".into();
             return;
         }
-        let (Some(spec_l), Some(spec_r)) = (self.spec_l.clone(), self.spec_r.clone()) else {
-            return;
-        };
-        let do_l = p.left && spec_l.writable();
-        let do_r = p.right && spec_r.writable();
+        // Puede ocurrir en el modo árbol, antes de haber comparado: los
+        // orígenes aún no están cargados pero sí el formulario.
+        let spec_l = self.spec_l.clone().or_else(|| self.cfg_l.to_spec().ok());
+        let spec_r = self.spec_r.clone().or_else(|| self.cfg_r.to_spec().ok());
+        let do_l = p.left && spec_l.as_ref().is_some_and(|s| s.writable());
+        let do_r = p.right && spec_r.as_ref().is_some_and(|s| s.writable());
         if !do_l && !do_r {
             self.msg = "No hay ningún lado escribible seleccionado".into();
             return;
         }
+        let (spec_l, spec_r) = (
+            if do_l { spec_l } else { None },
+            if do_r { spec_r } else { None },
+        );
 
         let (tx, rx) = channel();
         self.op_rx = Some(rx);
@@ -2086,15 +2156,13 @@ impl App {
 
         std::thread::spawn(move || {
             let run = || -> Result<OpOutcome, String> {
-                let mut left_fs = if do_l {
-                    Some(remote::connect(&spec_l)?)
-                } else {
-                    None
+                let mut left_fs = match &spec_l {
+                    Some(s) => Some(remote::connect(s).map_err(|e| format!("Izquierda: {e}"))?),
+                    None => None,
                 };
-                let mut right_fs = if do_r {
-                    Some(remote::connect(&spec_r)?)
-                } else {
-                    None
+                let mut right_fs = match &spec_r {
+                    Some(s) => Some(remote::connect(s).map_err(|e| format!("Derecha: {e}"))?),
+                    None => None,
                 };
                 let mut files = 0usize;
                 let mut dirs = 0usize;
@@ -3281,6 +3349,11 @@ impl App {
     // ───────────── Vista de carpetas ─────────────
 
     fn folders_view(&mut self, ui: &mut Ui) {
+        #[cfg(test)]
+        {
+            self.dbg.rows.clear();
+            self.dbg.toolbar_delete = None;
+        }
         if self.entries.is_empty() || self.tree_mode {
             self.tree_panes(ui);
             return;
@@ -3325,7 +3398,7 @@ impl App {
             }
             chip(ui, &format!("{} solo a la izquierda", count(Status::LeftOnly)), status_color(Status::LeftOnly, dark), status_text(Status::LeftOnly, dark));
             chip(ui, &format!("{} solo a la derecha", count(Status::RightOnly)), status_color(Status::RightOnly, dark), status_text(Status::RightOnly, dark));
-            ui.label(RichText::new("Clic: seleccionar · Ctrl+clic: varios · Doble clic: diferencias · Clic derecho: copiar · Supr: borrar").weak().size(12.0));
+            ui.label(RichText::new("Clic: seleccionar · Ctrl+clic: varios · Mayús+clic: rango · Doble clic: diferencias · Clic derecho: copiar · Supr: borrar").weak().size(12.0));
         });
         ui.add_space(2.0);
 
@@ -3361,11 +3434,14 @@ impl App {
             {
                 want_copy = Some(false);
             }
-            if ui
+            let del_btn = ui
                 .add_enabled(any && (can_l || can_r), egui::Button::new("Borrar selección…"))
-                .on_hover_text("Borra de un lado o de ambos los archivos y carpetas seleccionados")
-                .clicked()
+                .on_hover_text("Borra de un lado o de ambos los archivos y carpetas seleccionados");
+            #[cfg(test)]
             {
+                self.dbg.toolbar_delete = Some(del_btn.rect);
+            }
+            if del_btn.clicked() {
                 want_delete = true;
             }
             ui.menu_button("Nuevo", |ui| {
@@ -3445,6 +3521,7 @@ impl App {
         }
         if clear_sel {
             self.selected.clear();
+            self.last_clicked = None;
         }
         if expand_all {
             self.collapsed.clear();
@@ -3503,7 +3580,7 @@ impl App {
         };
         let (mut open, mut click, mut rclick, mut menu_act, mut menu_manage) = (
             None,
-            None::<(usize, bool)>,
+            None::<(usize, bool, bool)>,
             None,
             None::<(usize, MenuAct)>,
             None::<(usize, bool, ManageAct)>,
@@ -3530,6 +3607,8 @@ impl App {
                         // clics: las interacciones reales se hacen por lado más abajo.
                         let (full_rect, _) =
                             ui.allocate_exact_size(vec2(row_w, ROW_H), Sense::hover());
+                        #[cfg(test)]
+                        self.dbg.rows.push(full_rect);
                         let p = ui.painter().clone();
                         p.rect_filled(full_rect, 0.0, status_color(e.status, dark));
                         // Carpeta que contiene diferencias (aunque ella misma exista en ambos lados).
@@ -3599,14 +3678,22 @@ impl App {
                             if e.is_dir && on_tri(lr) {
                                 toggle = Some(e.rel.clone());
                             } else {
-                                click = Some((i, ui.input(|inp| inp.modifiers.command)));
+                                click = Some((
+                                    i,
+                                    ui.input(|inp| inp.modifiers.command),
+                                    ui.input(|inp| inp.modifiers.shift),
+                                ));
                             }
                         }
                         if resp_r.clicked() {
                             if e.is_dir && on_tri(rr) {
                                 toggle = Some(e.rel.clone());
                             } else {
-                                click = Some((i, ui.input(|inp| inp.modifiers.command)));
+                                click = Some((
+                                    i,
+                                    ui.input(|inp| inp.modifiers.command),
+                                    ui.input(|inp| inp.modifiers.shift),
+                                ));
                             }
                         }
                         if resp_l.secondary_clicked() || resp_r.secondary_clicked() {
@@ -3762,8 +3849,13 @@ impl App {
                 self.collapsed.insert(rel);
             }
         }
-        if let Some((i, multi)) = click {
-            if multi {
+        if let Some((i, multi, shift)) = click {
+            if shift {
+                let anchor = self.last_clicked.unwrap_or(i);
+                let (a, b) = (anchor.min(i), anchor.max(i));
+                self.selected.clear();
+                self.selected.extend(a..=b);
+            } else if multi {
                 if !self.selected.remove(&i) {
                     self.selected.insert(i);
                 }
@@ -3771,12 +3863,14 @@ impl App {
                 self.selected.clear();
                 self.selected.insert(i);
             }
+            self.last_clicked = Some(i);
         }
         if let Some(i) = rclick {
             if !self.selected.contains(&i) {
                 self.selected.clear();
                 self.selected.insert(i);
             }
+            self.last_clicked = Some(i);
         }
         if let Some((i, act)) = menu_act {
             match act {
@@ -4591,17 +4685,321 @@ mod tests {
             entry("docs", true, Some(meta(0)), Some(meta(0)), Status::Same),
             entry("docs/a.txt", false, Some(meta(1)), Some(meta(1)), Status::Same),
             entry("docs/b.txt", false, Some(meta(2)), None, Status::LeftOnly),
+            entry("suelto.txt", false, Some(meta(3)), Some(meta(3)), Status::Same),
         ];
-        let selected: BTreeSet<usize> = [0, 1, 2].into_iter().collect();
+        // Elegir la carpeta junto con sus hijos deja solo la carpeta: borrarla
+        // ya elimina todo su contenido. Los hermanos sí se conservan.
+        let selected: BTreeSet<usize> = [0, 1, 2, 3].into_iter().collect();
         let p = super::DeletePrompt::from_selection(&entries, &selected, true, true).unwrap();
-        // Hijos antes que el padre para poder vaciar la carpeta.
-        assert_eq!(p.items[0].rel, PathBuf::from("docs/a.txt"));
-        assert_eq!(p.items[1].rel, PathBuf::from("docs/b.txt"));
-        assert_eq!(p.items[2].rel, PathBuf::from("docs"));
+        assert_eq!(p.items.len(), 2);
+        assert!(p.items.iter().any(|i| i.rel == PathBuf::from("docs")));
+        assert!(p.items.iter().any(|i| i.rel == PathBuf::from("suelto.txt")));
         assert!(p.left && p.right);
         // b.txt solo está a la izquierda; con la derecha en solo lectura queda desmarcada.
         let p2 = super::DeletePrompt::from_selection(&entries, &selected, true, false).unwrap();
         assert!(p2.left);
         assert!(!p2.right);
+    }
+
+    #[test]
+    fn borrado_por_lotes_elimina_en_disco() {
+        use std::sync::mpsc::TryRecvError;
+        let base = std::env::temp_dir().join(format!("mm_batch_del_{}", std::process::id()));
+        let l = base.join("l");
+        let r = base.join("r");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(l.join("sub")).unwrap();
+        std::fs::create_dir_all(&r).unwrap();
+        std::fs::write(l.join("a.txt"), b"x").unwrap();
+        std::fs::write(l.join("sub/b.txt"), b"y").unwrap();
+        std::fs::write(r.join("a.txt"), b"x").unwrap();
+        std::fs::write(r.join("c.txt"), b"z").unwrap();
+
+        let mut app = super::App::new();
+        app.spec_l = Some(crate::remote::Spec::Local(l.clone()));
+        app.spec_r = Some(crate::remote::Spec::Local(r.clone()));
+        app.entries = vec![
+            entry("a.txt", false, Some(meta(1)), Some(meta(1)), Status::Same),
+            entry("sub", true, Some(meta(0)), None, Status::LeftOnly),
+            entry("sub/b.txt", false, Some(meta(1)), None, Status::LeftOnly),
+            entry("c.txt", false, None, Some(meta(1)), Status::RightOnly),
+        ];
+        app.selected = (0..app.entries.len()).collect();
+        let p = super::DeletePrompt::from_selection(&app.entries, &app.selected, true, true).unwrap();
+        let ctx = super::egui::Context::default();
+        app.start_batch_delete(p, &ctx);
+        assert!(app.op_rx.is_some(), "no arrancó el borrado: {:#?}", app.msg);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match app.op_rx.as_ref().unwrap().try_recv() {
+                Ok(res) => {
+                    res.expect("el borrado devolvió error");
+                    break;
+                }
+                Err(TryRecvError::Empty) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => panic!("el borrado no terminó: {e:?}"),
+            }
+        }
+        assert!(!l.join("a.txt").exists());
+        assert!(!l.join("sub").exists());
+        assert!(!r.join("a.txt").exists());
+        assert!(!r.join("c.txt").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn ui_render(
+        app: &mut super::App,
+        ctx: &super::egui::Context,
+        events: Vec<super::egui::Event>,
+        mods: super::egui::Modifiers,
+        dialog: bool,
+    ) {
+        let input = super::egui::RawInput {
+            screen_rect: Some(super::egui::Rect::from_min_size(
+                super::egui::pos2(0.0, 0.0),
+                super::egui::vec2(1200.0, 900.0),
+            )),
+            events,
+            modifiers: mods,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            if dialog {
+                app.delete_window(ctx);
+            } else {
+                super::egui::CentralPanel::default().show(ctx, |ui| app.folders_view(ui));
+            }
+        });
+    }
+
+    fn ui_click(
+        app: &mut super::App,
+        ctx: &super::egui::Context,
+        pos: super::egui::Pos2,
+        ctrl: bool,
+        shift: bool,
+        dialog: bool,
+    ) {
+        let mods = super::egui::Modifiers {
+            ctrl,
+            command: ctrl,
+            shift,
+            ..Default::default()
+        };
+        ui_render(
+            app,
+            ctx,
+            vec![super::egui::Event::PointerMoved(pos)],
+            mods,
+            dialog,
+        );
+        ui_render(
+            app,
+            ctx,
+            vec![super::egui::Event::PointerButton {
+                pos,
+                button: super::egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: mods,
+            }],
+            mods,
+            dialog,
+        );
+        ui_render(
+            app,
+            ctx,
+            vec![super::egui::Event::PointerButton {
+                pos,
+                button: super::egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: mods,
+            }],
+            mods,
+            dialog,
+        );
+    }
+
+    #[test]
+    fn ui_flujo_borrado_multiple() {
+        use super::egui;
+        use egui::Modifiers;
+        use std::sync::mpsc::TryRecvError;
+
+        let base = std::env::temp_dir().join(format!("mm_ui_del_{}", std::process::id()));
+        let l = base.join("l");
+        let r = base.join("r");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&l).unwrap();
+        std::fs::create_dir_all(&r).unwrap();
+        for n in ["a", "b"] {
+            std::fs::write(l.join(format!("{n}.txt")), b"x").unwrap();
+            std::fs::write(r.join(format!("{n}.txt")), b"x").unwrap();
+        }
+
+        let mut app = super::App::new();
+        app.spec_l = Some(crate::remote::Spec::Local(l.clone()));
+        app.spec_r = Some(crate::remote::Spec::Local(r.clone()));
+        app.entries = vec![
+            entry("a.txt", false, Some(meta(1)), Some(meta(1)), Status::Same),
+            entry("b.txt", false, Some(meta(1)), Some(meta(1)), Status::Same),
+        ];
+
+        let ctx = egui::Context::default();
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+        let rows = app.dbg.rows.clone();
+        assert_eq!(rows.len(), 2, "no se dibujaron las filas");
+        // La fila tiene dos mitades (izquierda/derecha) y un hueco central:
+        // se pulsa dentro de la mitad izquierda.
+        let spots: Vec<egui::Pos2> = rows
+            .iter()
+            .map(|r| egui::pos2(r.left() + 100.0, r.center().y))
+            .collect();
+
+        // Ctrl+clic en las dos filas: selección múltiple.
+        ui_click(&mut app, &ctx, spots[0], true, false, false);
+        ui_click(&mut app, &ctx, spots[1], true, false, false);
+        assert_eq!(app.selected.len(), 2, "Ctrl+clic no selecciona varios");
+
+        // Clic normal + Mayús+clic: rango.
+        ui_click(&mut app, &ctx, spots[0], false, false, false);
+        assert_eq!(app.selected.len(), 1);
+        ui_click(&mut app, &ctx, spots[1], false, true, false);
+        assert_eq!(app.selected.len(), 2, "Mayús+clic no selecciona el rango");
+
+        // Pulsar «Borrar selección…».
+        let tb = app.dbg.toolbar_delete.expect("no hay botón de borrar");
+        ui_click(&mut app, &ctx, tb.center(), false, false, false);
+        let prompt = app.delete_prompt.as_ref().expect("no se abrió el diálogo");
+        assert_eq!(prompt.items.len(), 2);
+
+        // Pulsar «Borrar» en el diálogo (dos frames para que se asiente).
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), true);
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), true);
+        let db = app.dbg.dialog_delete.expect("no hay botón Borrar en el diálogo");
+        ui_click(&mut app, &ctx, db.center(), false, false, true);
+        assert!(app.op_rx.is_some(), "el diálogo no inició el borrado: {}", app.msg);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match app.op_rx.as_ref().unwrap().try_recv() {
+                Ok(res) => {
+                    res.expect("el borrado devolvió error");
+                    break;
+                }
+                Err(TryRecvError::Empty) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => panic!("el borrado no terminó: {e:?}"),
+            }
+        }
+        assert!(!l.join("a.txt").exists());
+        assert!(!l.join("b.txt").exists());
+        assert!(!r.join("a.txt").exists());
+        assert!(!r.join("b.txt").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ui_flujo_borrado_multiple_en_arbol() {
+        use super::egui;
+        use crate::treeview::{SideTree, TreeRow};
+        use egui::Modifiers;
+        use std::sync::mpsc::TryRecvError;
+
+        let base = std::env::temp_dir().join(format!("mm_ui_tree_{}", std::process::id()));
+        let l = base.join("l");
+        let r = base.join("r");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(l.join("sub")).unwrap();
+        std::fs::create_dir_all(r.join("sub")).unwrap();
+        for d in [&l, &r] {
+            std::fs::write(d.join("a.txt"), b"x").unwrap();
+            std::fs::write(d.join("sub/b.txt"), b"y").unwrap();
+        }
+
+        let rows = vec![
+            TreeRow {
+                rel: PathBuf::from("a.txt"),
+                is_dir: false,
+                size: 1,
+                modified: None,
+                depth: 0,
+            },
+            TreeRow {
+                rel: PathBuf::from("sub"),
+                is_dir: true,
+                size: 0,
+                modified: None,
+                depth: 0,
+            },
+            TreeRow {
+                rel: PathBuf::from("sub/b.txt"),
+                is_dir: false,
+                size: 1,
+                modified: None,
+                depth: 1,
+            },
+        ];
+
+        let mut app = super::App::new();
+        app.spec_l = Some(crate::remote::Spec::Local(l.clone()));
+        app.spec_r = Some(crate::remote::Spec::Local(r.clone()));
+        app.tree_mode = true;
+        app.tree_l = SideTree {
+            rows: rows.clone(),
+            label: "izquierda".into(),
+            ..Default::default()
+        };
+        app.tree_r = SideTree {
+            rows,
+            label: "derecha".into(),
+            ..Default::default()
+        };
+
+        let ctx = egui::Context::default();
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+        let rects = app.dbg.rows.clone();
+        assert!(
+            rects.len() >= 4,
+            "no se dibujaron las filas del árbol: {}",
+            rects.len()
+        );
+
+        // Ctrl+clic en «a.txt» y en la carpeta «sub» del panel izquierdo.
+        ui_click(&mut app, &ctx, rects[0].center(), true, false, false);
+        ui_click(&mut app, &ctx, rects[1].center(), true, false, false);
+        assert_eq!(app.tree_selected.len(), 2, "Ctrl+clic en el árbol");
+
+        let tb = app.dbg.toolbar_delete.expect("no hay botón de borrar en el árbol");
+        ui_click(&mut app, &ctx, tb.center(), false, false, false);
+        let prompt = app.delete_prompt.as_ref().expect("no se abrió el diálogo");
+        assert_eq!(prompt.items.len(), 2);
+
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), true);
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), true);
+        let db = app.dbg.dialog_delete.expect("no hay botón Borrar en el diálogo");
+        ui_click(&mut app, &ctx, db.center(), false, false, true);
+        assert!(app.op_rx.is_some(), "el diálogo no inició el borrado: {}", app.msg);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match app.op_rx.as_ref().unwrap().try_recv() {
+                Ok(res) => {
+                    res.expect("el borrado devolvió error");
+                    break;
+                }
+                Err(TryRecvError::Empty) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => panic!("el borrado no terminó: {e:?}"),
+            }
+        }
+        assert!(!l.join("a.txt").exists());
+        assert!(!l.join("sub").exists());
+        assert!(!r.join("a.txt").exists());
+        assert!(!r.join("sub").exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

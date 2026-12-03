@@ -4,8 +4,8 @@
 //! en el panel, sin esperar a pulsar «Comparar».
 
 use crate::scan::{Entry, Meta, Status};
-use crate::{paint_side, status_color, status_text, App, ManageAct, ManagePrompt, ORANGE};
-use eframe::egui::{self, vec2, FontId, Frame, RichText, Sense, Ui};
+use crate::{paint_side, status_color, status_text, App, DeletePrompt, ManageAct, ManagePrompt, ORANGE};
+use eframe::egui::{self, vec2, FontId, Frame, RichText, Sense, Stroke, Ui};
 use crate::remote;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -15,6 +15,7 @@ use std::time::SystemTime;
 
 const TREE_ROW_H: f32 = 22.0;
 
+#[derive(Clone)]
 pub struct TreeRow {
     pub rel: PathBuf,
     pub is_dir: bool,
@@ -65,6 +66,8 @@ impl App {
         tree.error = None;
         tree.label = spec.describe();
         self.tree_mode = true;
+        self.tree_selected.clear();
+        self.tree_anchor = None;
         self.msg = "Listando carpeta…".into();
 
         let tx = self.tree_tx.clone();
@@ -184,71 +187,117 @@ impl App {
             return;
         }
 
-        // Barra de acciones para el modo árbol: crear carpeta/archivo en la raíz.
-        let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
-        let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
-        if can_l || can_r {
-            ui.horizontal(|ui| {
-                let mut root_manage: Option<ManagePrompt> = None;
-                ui.menu_button("Nuevo", |ui| {
-                    if ui.add_enabled(can_l, egui::Button::new("Carpeta en la izquierda…")).clicked() {
-                        root_manage = Some(ManagePrompt {
-                            left: true,
-                            act: ManageAct::NewDir,
-                            rel: PathBuf::new(),
-                            name: String::new(),
-                            is_dir: true,
-                            error: None,
-                            focus: true,
-                        });
-                        ui.close_menu();
-                    }
-                    if ui.add_enabled(can_r, egui::Button::new("Carpeta en la derecha…")).clicked() {
-                        root_manage = Some(ManagePrompt {
-                            left: false,
-                            act: ManageAct::NewDir,
-                            rel: PathBuf::new(),
-                            name: String::new(),
-                            is_dir: true,
-                            error: None,
-                            focus: true,
-                        });
-                        ui.close_menu();
-                    }
-                    ui.separator();
-                    if ui.add_enabled(can_l, egui::Button::new("Archivo en la izquierda…")).clicked() {
-                        root_manage = Some(ManagePrompt {
-                            left: true,
-                            act: ManageAct::NewFile,
-                            rel: PathBuf::new(),
-                            name: String::new(),
-                            is_dir: false,
-                            error: None,
-                            focus: true,
-                        });
-                        ui.close_menu();
-                    }
-                    if ui.add_enabled(can_r, egui::Button::new("Archivo en la derecha…")).clicked() {
-                        root_manage = Some(ManagePrompt {
-                            left: false,
-                            act: ManageAct::NewFile,
-                            rel: PathBuf::new(),
-                            name: String::new(),
-                            is_dir: false,
-                            error: None,
-                            focus: true,
-                        });
-                        ui.close_menu();
-                    }
-                })
-                .response
-                .on_hover_text("Crea una carpeta o un archivo en la raíz de un lado");
-                if let Some(p) = root_manage {
-                    self.manage_prompt = Some(p);
+        // Barra de acciones para el modo árbol: crear y borrar.
+        let writable_l = self
+            .spec_l
+            .as_ref()
+            .map(|s| s.writable())
+            .or_else(|| self.cfg_l.to_spec().ok().map(|s| s.writable()))
+            .unwrap_or(false);
+        let writable_r = self
+            .spec_r
+            .as_ref()
+            .map(|s| s.writable())
+            .or_else(|| self.cfg_r.to_spec().ok().map(|s| s.writable()))
+            .unwrap_or(false);
+        let mut want_delete = false;
+        let mut clear_sel = false;
+        ui.horizontal(|ui| {
+            let mut root_manage: Option<ManagePrompt> = None;
+            ui.menu_button("Nuevo", |ui| {
+                if ui.add_enabled(writable_l, egui::Button::new("Carpeta en la izquierda…")).clicked() {
+                    root_manage = Some(ManagePrompt {
+                        left: true,
+                        act: ManageAct::NewDir,
+                        rel: PathBuf::new(),
+                        name: String::new(),
+                        is_dir: true,
+                        error: None,
+                        focus: true,
+                    });
+                    ui.close_menu();
                 }
-            });
-            ui.add_space(2.0);
+                if ui.add_enabled(writable_r, egui::Button::new("Carpeta en la derecha…")).clicked() {
+                    root_manage = Some(ManagePrompt {
+                        left: false,
+                        act: ManageAct::NewDir,
+                        rel: PathBuf::new(),
+                        name: String::new(),
+                        is_dir: true,
+                        error: None,
+                        focus: true,
+                    });
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui.add_enabled(writable_l, egui::Button::new("Archivo en la izquierda…")).clicked() {
+                    root_manage = Some(ManagePrompt {
+                        left: true,
+                        act: ManageAct::NewFile,
+                        rel: PathBuf::new(),
+                        name: String::new(),
+                        is_dir: false,
+                        error: None,
+                        focus: true,
+                    });
+                    ui.close_menu();
+                }
+                if ui.add_enabled(writable_r, egui::Button::new("Archivo en la derecha…")).clicked() {
+                    root_manage = Some(ManagePrompt {
+                        left: false,
+                        act: ManageAct::NewFile,
+                        rel: PathBuf::new(),
+                        name: String::new(),
+                        is_dir: false,
+                        error: None,
+                        focus: true,
+                    });
+                    ui.close_menu();
+                }
+            })
+            .response
+            .on_hover_text("Crea una carpeta o un archivo en la raíz de un lado");
+            if let Some(p) = root_manage {
+                self.manage_prompt = Some(p);
+            }
+            ui.separator();
+            ui.label(format!("{} seleccionados", self.tree_selected.len()));
+            let any = !self.tree_selected.is_empty() && (writable_l || writable_r);
+            let del_btn = ui
+                .add_enabled(any, egui::Button::new("Borrar selección…"))
+                .on_hover_text("Borra de un lado o de ambos los archivos y carpetas seleccionados");
+            #[cfg(test)]
+            {
+                self.dbg.toolbar_delete = Some(del_btn.rect);
+            }
+            if del_btn.clicked() {
+                want_delete = true;
+            }
+            if ui
+                .add_enabled(!self.tree_selected.is_empty(), egui::Button::new("Limpiar"))
+                .clicked()
+            {
+                clear_sel = true;
+            }
+        });
+        if clear_sel {
+            self.tree_selected.clear();
+            self.tree_anchor = None;
         }
+        // Tecla Supr: borrar la selección del árbol.
+        if !self.tree_selected.is_empty()
+            && (writable_l || writable_r)
+            && !ui.ctx().wants_keyboard_input()
+            && ui.input(|i| i.key_pressed(egui::Key::Delete))
+        {
+            want_delete = true;
+        }
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new("Clic: seleccionar · Ctrl+clic: varios · Mayús+clic: rango · Supr: borrar")
+                .weak()
+                .size(12.0),
+        );
 
         let entries = &self.entries;
         let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
@@ -266,6 +315,11 @@ impl App {
                 can_l,
                 can_r,
                 &spec_l_label,
+                &mut self.tree_selected,
+                &mut self.tree_anchor,
+                &mut want_delete,
+                #[cfg(test)]
+                &mut self.dbg.rows,
             ) {
                 self.manage_prompt = Some(p);
             }
@@ -279,10 +333,30 @@ impl App {
                 can_l,
                 can_r,
                 &spec_r_label,
+                &mut self.tree_selected,
+                &mut self.tree_anchor,
+                &mut want_delete,
+                #[cfg(test)]
+                &mut self.dbg.rows,
             ) {
                 self.manage_prompt = Some(p);
             }
         });
+        // Abre el diálogo de borrado por lotes para la selección del árbol.
+        if want_delete {
+            let mut rows: Vec<(PathBuf, bool, bool, bool)> = Vec::new();
+            for rel in &self.tree_selected {
+                let l = self.tree_l.rows.iter().find(|r| &r.rel == rel);
+                let rr = self.tree_r.rows.iter().find(|r| &r.rel == rel);
+                let is_dir = l.or(rr).map(|r| r.is_dir).unwrap_or(false);
+                if l.is_some() || rr.is_some() {
+                    rows.push((rel.clone(), is_dir, l.is_some(), rr.is_some()));
+                }
+            }
+            if let Some(p) = DeletePrompt::from_rows(rows, writable_l, writable_r) {
+                self.delete_prompt = Some(p);
+            }
+        }
     }
 }
 
@@ -308,6 +382,11 @@ fn tree_side(
     can_l: bool,
     can_r: bool,
     _label: &str,
+    selected: &mut HashSet<PathBuf>,
+    anchor: &mut Option<(bool, PathBuf)>,
+    want_delete: &mut bool,
+    #[cfg(test)]
+    dbg_rows: &mut Vec<egui::Rect>,
 ) -> Option<ManagePrompt> {
     let (mut expand_all, mut collapse_all) = (false, false);
     // Carpetas (y archivos) con diferencias: se resaltan en el listado.
@@ -380,6 +459,8 @@ fn tree_side(
                         let r = &t.rows[i];
                         let (rect, resp) =
                             ui.allocate_exact_size(vec2(ui.available_width(), TREE_ROW_H), Sense::click_and_drag());
+                        #[cfg(test)]
+                        dbg_rows.push(rect);
                         let p = ui.painter().clone();
                         let name = r.rel.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         // Resaltado de carpetas (y archivos) con diferencias.
@@ -391,16 +472,79 @@ fn tree_side(
                         if resp.hovered() {
                             p.rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(128, 128, 128, 24));
                         }
+                        if selected.contains(&r.rel) {
+                            let sel = ui.visuals().selection;
+                            p.rect_filled(rect, 0.0, sel.bg_fill.gamma_multiply(0.45));
+                            p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, sel.stroke.color));
+                        }
                         let meta = Meta { size: r.size, modified: r.modified, mode: None };
                         let open = t.expanded.contains(&r.rel);
                         let name_fg = if has_diff { status_text(Status::Different, dark) } else { fg };
                         paint_side(&p, rect, &name, r.depth, r.is_dir, open, &meta, false, has_diff, name_fg, dim, &font);
-                        if r.is_dir && resp.clicked() {
+                        // ¿El clic fue sobre el triángulo de despliegue?
+                        let on_tri = |side: egui::Rect| -> bool {
+                            let c = egui::pos2(
+                                side.left() + 16.0 + r.depth as f32 * 16.0 + 4.0,
+                                side.center().y,
+                            );
+                            ui.input(|inp| inp.pointer.interact_pos())
+                                .is_some_and(|pp| {
+                                    egui::Rect::from_center_size(c, vec2(18.0, TREE_ROW_H))
+                                        .contains(pp)
+                                })
+                        };
+                        if resp.clicked() {
+                            let cmd = ui.input(|i| i.modifiers.command);
+                            let shift = ui.input(|i| i.modifiers.shift);
+                            if r.is_dir && on_tri(rect) {
+                                toggle = Some(r.rel.clone());
+                            } else if shift {
+                                let ai = anchor
+                                    .as_ref()
+                                    .filter(|(l, _)| *l == left)
+                                    .and_then(|(_, arel)| {
+                                        visible.iter().position(|&vi| &t.rows[vi].rel == arel)
+                                    });
+                                match ai.and_then(|ai| {
+                                    visible.iter().position(|&vi| vi == i).map(|ci| (ai, ci))
+                                }) {
+                                    Some((ai, ci)) => {
+                                        let (lo, hi) = (ai.min(ci), ai.max(ci));
+                                        selected.clear();
+                                        for &vi in &visible[lo..=hi] {
+                                            selected.insert(t.rows[vi].rel.clone());
+                                        }
+                                        *anchor = Some((left, r.rel.clone()));
+                                    }
+                                    None => {
+                                        selected.clear();
+                                        selected.insert(r.rel.clone());
+                                        *anchor = Some((left, r.rel.clone()));
+                                    }
+                                }
+                            } else if cmd {
+                                if !selected.remove(&r.rel) {
+                                    selected.insert(r.rel.clone());
+                                }
+                                *anchor = Some((left, r.rel.clone()));
+                            } else {
+                                selected.clear();
+                                selected.insert(r.rel.clone());
+                                *anchor = Some((left, r.rel.clone()));
+                            }
+                        }
+                        if r.is_dir && resp.double_clicked() {
                             toggle = Some(r.rel.clone());
                         }
                         // Clic derecho: menú contextual exclusivo del lado clicado
                         let is_left = left;
                         resp.context_menu(|ui| {
+                            // El menú actúa sobre la fila pulsada si no estaba seleccionada.
+                            if !selected.contains(&r.rel) {
+                                selected.clear();
+                                selected.insert(r.rel.clone());
+                                *anchor = Some((left, r.rel.clone()));
+                            }
                             if is_left {
                                 if ui.add_enabled(can_l, egui::Button::new("Nueva carpeta…")).clicked() {
                                     menu_manage = Some((i, ManageAct::NewDir));
@@ -419,6 +563,20 @@ fn tree_side(
                                     menu_manage = Some((i, ManageAct::Delete));
                                     ui.close_menu();
                                 }
+                                if selected.len() > 1
+                                    && ui
+                                        .add_enabled(
+                                            can_l || can_r,
+                                            egui::Button::new(format!(
+                                                "Borrar selección… ({} elementos)",
+                                                selected.len()
+                                            )),
+                                        )
+                                        .clicked()
+                                {
+                                    *want_delete = true;
+                                    ui.close_menu();
+                                }
                             } else {
                                 if ui.add_enabled(can_r, egui::Button::new("Nueva carpeta…")).clicked() {
                                     menu_manage = Some((i, ManageAct::NewDir));
@@ -435,6 +593,20 @@ fn tree_side(
                                 }
                                 if ui.add_enabled(can_r, egui::Button::new("Borrar…")).clicked() {
                                     menu_manage = Some((i, ManageAct::Delete));
+                                    ui.close_menu();
+                                }
+                                if selected.len() > 1
+                                    && ui
+                                        .add_enabled(
+                                            can_l || can_r,
+                                            egui::Button::new(format!(
+                                                "Borrar selección… ({} elementos)",
+                                                selected.len()
+                                            )),
+                                        )
+                                        .clicked()
+                                {
+                                    *want_delete = true;
                                     ui.close_menu();
                                 }
                             }
