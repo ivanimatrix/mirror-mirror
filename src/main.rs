@@ -1293,6 +1293,8 @@ struct App {
     diff_context: usize,
     /// Resaltado de sintaxis en la vista de archivos.
     diff_highlight: bool,
+    /// Ajuste de líneas largas (word wrap) en la comparación de archivos.
+    diff_wrap: bool,
     /// Detectar archivos que solo difieren en metadatos o saltos de línea.
     meta_check: bool,
     /// Carpetas contraídas en la tabla de comparación.
@@ -1382,6 +1384,7 @@ impl App {
             diff_show_all: true,
             diff_context: 3,
             diff_highlight: true,
+            diff_wrap: false,
             meta_check: true,
             collapsed: HashSet::new(),
             sites: profiles::load_sites(),

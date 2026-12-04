@@ -70,6 +70,47 @@ fn cell_width(c: char) -> usize {
     if c == '\t' { 4 } else { 1 }
 }
 
+/// Número de celdas (columnas visuales) de una línea, expandiendo tabuladores.
+fn line_cells(s: &str) -> usize {
+    s.chars().map(cell_width).sum()
+}
+
+/// Columna visual (con tabuladores expandidos) para una columna de caracteres.
+fn expanded_col(s: &str, col: usize) -> usize {
+    s.chars().take(col).map(cell_width).sum()
+}
+
+/// Columna de caracteres (sin expandir) más cercana a una columna visual.
+fn original_col(s: &str, xcol: usize) -> usize {
+    let mut acc = 0usize;
+    for (i, c) in s.chars().enumerate() {
+        if acc >= xcol {
+            return i;
+        }
+        acc += cell_width(c);
+    }
+    s.chars().count()
+}
+
+/// Trabajo de texto con ajuste de líneas, para que el pintado, el cursor y la
+/// selección usen exactamente el mismo reparto de líneas visuales.
+/// Respeta palabras completas: no parte una palabra por la mitad.
+fn wrapped_job(text: &str, font: &FontId, color: Color32, ww: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = ww;
+    job.wrap.break_anywhere = false;
+    job.append(
+        &text.replace('\t', "    "),
+        0.0,
+        egui::TextFormat {
+            font_id: font.clone(),
+            color,
+            ..Default::default()
+        },
+    );
+    job
+}
+
 /// Posición horizontal (en píxeles) de la columna `col` dentro del texto.
 fn col_to_x(text: &str, col: usize, cw: f32) -> f32 {
     text.chars().take(col).map(cell_width).sum::<usize>() as f32 * cw
@@ -230,6 +271,15 @@ pub struct DiffView {
     /// Mostrar todo el código, o solo las diferencias con `context` líneas alrededor.
     pub show_all: bool,
     pub context: usize,
+    /// Ajustar las líneas largas al ancho del panel (word wrap).
+    pub wrap: bool,
+    /// Desplazamiento horizontal compartido por ambos paneles (en píxeles).
+    pub h_off: f32,
+    /// Mayor número de celdas por línea de cada lado (para el ancho del desplazamiento horizontal).
+    max_cells_l: usize,
+    max_cells_r: usize,
+    /// Alturas de fila cacheadas para el ajuste de líneas: (versión, ancho, alturas).
+    wrap_cache: Option<(u64, u32, Vec<f32>)>,
     /// Lo que se dibuja: filas y tramos ocultos.
     pub items: Vec<Item>,
     expanded: Vec<(usize, usize)>,
@@ -307,6 +357,11 @@ impl DiffView {
             applied_r: BTreeSet::new(),
             show_all: true,
             context: 3,
+            wrap: false,
+            h_off: 0.0,
+            max_cells_l: 0,
+            max_cells_r: 0,
+            wrap_cache: None,
             items: vec![],
             expanded: vec![],
             search_l: Search::default(),
@@ -506,6 +561,9 @@ impl DiffView {
         self.hunks = hunks;
         self.added = added;
         self.removed = removed;
+        self.max_cells_l = self.lines_l.iter().map(|s| line_cells(s)).max().unwrap_or(0);
+        self.max_cells_r = self.lines_r.iter().map(|s| line_cells(s)).max().unwrap_or(0);
+        self.wrap_cache = None;
         self.expanded.clear();
         self.rebuild_view();
         self.rebuild_spans();
@@ -720,6 +778,7 @@ impl DiffView {
     /// diferencias, las líneas que se acaban de pasar (para ver el resultado) y
     /// `context` líneas alrededor; el resto se agrupa en tramos ocultos.
     pub fn rebuild_view(&mut self) {
+        self.wrap_cache = None;
         let n = self.rows.len();
         if self.show_all {
             self.items = (0..n).map(Item::Row).collect();
@@ -1896,50 +1955,172 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
     let mut evs: Vec<Ev> = Vec::new();
     let down = ui.input(|i| i.pointer.primary_down());
 
+    // Ancho disponible para el texto de cada panel (descontando la barra vertical).
+    let bar = ui.spacing().scroll.bar_width + ui.spacing().scroll.bar_inner_margin;
+    let outer_w = ui.available_width();
+    let pane_avail = ((outer_w - bar - gut) / 2.0).max(120.0);
+    let wrap_w = if d.wrap {
+        Some((pane_avail - text_off - 10.0).max(48.0))
+    } else {
+        None
+    };
+    // Ancho necesario para la línea más larga y desplazamiento máximo.
+    let need_pane = text_off + d.max_cells_l.max(d.max_cells_r) as f32 * cw + 12.0;
+    let max_off = if wrap_w.is_some() {
+        0.0
+    } else {
+        (need_pane - pane_avail).max(0.0)
+    };
+    if wrap_w.is_some() {
+        d.h_off = 0.0;
+    } else {
+        d.h_off = d.h_off.clamp(0.0, max_off);
+    }
+    let row_w = pane_avail * 2.0 + gut;
+    // Alturas de cada elemento visible. Con ajuste de líneas dependen del texto;
+    // se cachean hasta que cambie el contenido o el ancho del panel.
+    let wrap_heights: Option<Vec<f32>> = match wrap_w {
+        Some(ww) => {
+            let key = (d.edit_version, ww.to_bits());
+            let cached = d
+                .wrap_cache
+                .as_ref()
+                .filter(|(v, w, hs)| *v == key.0 && *w == key.1 && hs.len() == d.items.len())
+                .map(|(_, _, hs)| hs.clone());
+            match cached {
+                Some(hs) => Some(hs),
+                None => {
+                    let wrap_h = |text: Option<&str>| -> f32 {
+                        match text {
+                            Some(t) if !t.is_empty() => ui
+                                .fonts(|f| {
+                                    f.layout_job(wrapped_job(t, &font, Color32::WHITE, ww))
+                                })
+                                .size()
+                                .y,
+                            _ => 0.0,
+                        }
+                    };
+                    let hs: Vec<f32> = d
+                        .items
+                        .iter()
+                        .map(|it| match *it {
+                            Item::Row(i) => {
+                                let row = &d.rows[i];
+                                let lh = row
+                                    .l
+                                    .and_then(|n| d.lines_l.get(n - 1))
+                                    .map(String::as_str)
+                                    .map(|t| wrap_h(Some(t)))
+                                    .unwrap_or(0.0);
+                                let rh = row
+                                    .r
+                                    .and_then(|n| d.lines_r.get(n - 1))
+                                    .map(String::as_str)
+                                    .map(|t| wrap_h(Some(t)))
+                                    .unwrap_or(0.0);
+                                lh.max(rh).max(DIFF_ROW_H - 2.0) + 2.0
+                            }
+                            Item::Gap { .. } => DIFF_ROW_H,
+                        })
+                        .collect();
+                    d.wrap_cache = Some((key.0, key.1, hs.clone()));
+                    Some(hs)
+                }
+            }
+        }
+        None => None,
+    };
+    let height_at = |vi: usize| -> f32 {
+        wrap_heights
+            .as_ref()
+            .map_or(DIFF_ROW_H, |hs| hs[vi])
+    };
+    let total_h = || -> f32 {
+        wrap_heights
+            .as_ref()
+            .map_or(d.items.len() as f32 * DIFF_ROW_H, |hs| hs.iter().sum())
+    };
+    let offset_at = |idx: usize| -> f32 {
+        match &wrap_heights {
+            Some(hs) => hs[..idx.min(hs.len())].iter().sum(),
+            None => idx as f32 * DIFF_ROW_H,
+        }
+    };
+
     // Desplazamiento pedido: al navegar se deja margen arriba; si es el cursor,
     // se mueve lo justo para que quede visible.
     let nav_scroll = d.scroll_to.take();
     let caret_scroll = d.caret_scroll.take();
     let scroll_off = nav_scroll
-        .map(|row| d.item_of_row(row).saturating_sub(2) as f32 * DIFF_ROW_H)
+        .map(|row| offset_at(d.item_of_row(row).saturating_sub(2)))
         .or_else(|| {
             caret_scroll.map(|row| {
                 let it = d.item_of_row(row);
                 let len = d.view_len.max(1);
                 if it < d.view_first {
-                    it.saturating_sub(1) as f32 * DIFF_ROW_H
+                    offset_at(it.saturating_sub(1))
                 } else {
-                    (it + 1).saturating_sub(len) as f32 * DIFF_ROW_H
+                    offset_at((it + 1).saturating_sub(len))
                 }
             })
         });
     let cur_hunk = d.current_hunk().map(|h| d.hunks[h]);
     let (mut seen_first, mut seen_len) = (d.view_first, d.view_len);
 
+    let has_bars = max_off > 0.5;
+    let bar_h = if has_bars { 16.0 } else { 0.0 };
+    let avail = ui.available_size_before_wrap();
+    let content_h = (avail.y - bar_h).max(40.0);
+
     {
         let dv: &DiffView = &*d;
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let mut area = egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .drag_to_scroll(false); // arrastrar selecciona líneas, no desplaza
-            if let Some(off) = scroll_off {
-                area = area.vertical_scroll_offset(off);
-            }
-            area.show_rows(ui, DIFF_ROW_H, dv.items.len(), |ui, range| {
-                    seen_first = range.start;
-                    seen_len = range.end.saturating_sub(range.start);
-                    for vi in range {
+        ui.allocate_ui_with_layout(
+            vec2(avail.x, content_h),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_min_size(vec2(avail.x, content_h));
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.spacing_mut().scroll.floating = false;
+                let mut area = egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .drag_to_scroll(false); // arrastrar selecciona líneas, no desplaza
+                if let Some(off) = scroll_off {
+                    area = area.vertical_scroll_offset(off);
+                }
+                area.show_viewport(ui, |ui, viewport| {
+                    let total_h = total_h();
+                    ui.set_min_height(total_h);
+                    // Desplazamiento horizontal (0 si el texto está ajustado).
+                    let x_off = if wrap_w.is_some() { 0.0 } else { dv.h_off };
+                    // Primera fila visible y desplazamiento dentro del contenido.
+                    let mut top = 0.0f32;
+                    let mut first = 0usize;
+                    while first < dv.items.len() && top + height_at(first) < viewport.min.y {
+                        top += height_at(first);
+                        first += 1;
+                    }
+                    ui.add_space(top);
+                    seen_first = first;
+                    let mut seen = 0usize;
+                    let mut yy = top;
+                    for vi in first..dv.items.len() {
+                        let h = height_at(vi);
+                        if yy > viewport.max.y {
+                            break;
+                        }
+                        yy += h;
+                        seen += 1;
                         let i = match dv.items[vi] {
                             Item::Row(i) => i,
                             Item::Gap { start, end } => {
                                 let (rect, resp) =
-                                    ui.allocate_exact_size(vec2(ui.available_width(), DIFF_ROW_H), Sense::click());
+                                    ui.allocate_exact_size(vec2(row_w, h), Sense::click());
                                 let p = ui.painter().clone();
                                 let a = if resp.hovered() { 44 } else { 24 };
                                 p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(128, 128, 128, a));
                                 p.text(
-                                    rect.center(),
+                                    pos2(ui.clip_rect().center().x, rect.center().y),
                                     Align2::CENTER_CENTER,
                                     format!("···  {} líneas iguales (clic para mostrarlas)  ···", end - start),
                                     FontId::proportional(12.0),
@@ -1954,12 +2135,12 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                         let row = &dv.rows[i];
                         let sense = if dv.editable { Sense::click_and_drag() } else { Sense::hover() };
                         let (rect, resp) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), DIFF_ROW_H), sense);
+                            ui.allocate_exact_size(vec2(row_w, h), sense);
                         let p = ui.painter().clone();
                         let w = (rect.width() - gut) / 2.0;
-                        let lr = Rect::from_min_size(rect.min, vec2(w, DIFF_ROW_H));
-                        let gr = Rect::from_min_size(pos2(rect.min.x + w, rect.min.y), vec2(gut, DIFF_ROW_H));
-                        let rr = Rect::from_min_size(pos2(rect.min.x + w + gut, rect.min.y), vec2(w, DIFF_ROW_H));
+                        let lr = Rect::from_min_size(rect.min, vec2(w, h));
+                        let gr = Rect::from_min_size(pos2(rect.min.x + w, rect.min.y), vec2(gut, h));
+                        let rr = Rect::from_min_size(pos2(rect.min.x + w + gut, rect.min.y), vec2(w, h));
                         let (lbg, rbg) = match row.kind {
                             Kind::Same => (Color32::TRANSPARENT, Color32::TRANSPARENT),
                             Kind::Changed => (red, green),
@@ -2008,19 +2189,42 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                             } else {
                                 (0, len)
                             };
-                            let x0 = pane.left() + text_off + col_to_x(text, a, cw);
-                            let x1 = pane.left() + text_off + col_to_x(text, b, cw);
-                            p.with_clip_rect(pane).rect_filled(
-                                Rect::from_min_max(
-                                    pos2(x0, pane.top() + 1.0),
-                                    pos2((x1).max(x0 + 2.0), pane.bottom() - 1.0),
-                                ),
-                                0.0,
-                                text_sel_bg,
-                            );
+                            if let Some(ww) = wrap_w {
+                                let galley = p.layout_job(wrapped_job(
+                                    text,
+                                    &font,
+                                    Color32::WHITE,
+                                    ww,
+                                ));
+                                let ea = expanded_col(text, a);
+                                let eb = expanded_col(text, b);
+                                let pc = p.with_clip_rect(pane);
+                                for r in wrapped_selection_rects(&galley, ea, eb) {
+                                    pc.rect_filled(
+                                        r.translate(vec2(pane.left() + text_off, pane.top() + 2.0)),
+                                        0.0,
+                                        text_sel_bg,
+                                    );
+                                }
+                            } else {
+                                let x0 = pane.left() + text_off + col_to_x(text, a, cw) - x_off;
+                                let x1 = pane.left() + text_off + col_to_x(text, b, cw) - x_off;
+                                let clip = Rect::from_min_max(
+                                    pos2(pane.left() + text_off, pane.top()),
+                                    pane.right_bottom(),
+                                );
+                                p.with_clip_rect(clip).rect_filled(
+                                    Rect::from_min_max(
+                                        pos2(x0, pane.top() + 1.0),
+                                        pos2((x1).max(x0 + 2.0), pane.bottom() - 1.0),
+                                    ),
+                                    0.0,
+                                    text_sel_bg,
+                                );
+                            }
                         }
-                        paint_line(&p, lr, lbg, lno.zip(ltxt), app_l, sp_l, dark, fg, dim, &font);
-                        paint_line(&p, rr, rbg, rno.zip(rtxt), app_r, sp_r, dark, fg, dim, &font);
+                        paint_line(&p, lr, lbg, lno.zip(ltxt), app_l, sp_l, dark, fg, dim, &font, wrap_w, x_off);
+                        paint_line(&p, rr, rbg, rno.zip(rtxt), app_r, sp_r, dark, fg, dim, &font, wrap_w, x_off);
                         // Coincidencias de la búsqueda (amarillo) y línea a la que se saltó (contorno)
                         let found = |s: &Search, row: usize| -> (bool, bool) {
                             if !s.open || s.query.is_empty() {
@@ -2072,17 +2276,41 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                             };
                             if line_no.is_some_and(|n| n - 1 == dv.caret.line) {
                                 if let Some(text) = text {
-                                    let x = pane.left()
-                                        + text_off
-                                        + col_to_x(text, dv.caret.col, cw);
                                     let pc = p.with_clip_rect(pane);
-                                    pc.line_segment(
-                                        [
-                                            pos2(x, pane.top() + 2.0),
-                                            pos2(x, pane.bottom() - 2.0),
-                                        ],
-                                        Stroke::new(1.6_f32, fg),
-                                    );
+                                    if let Some(ww) = wrap_w {
+                                        let galley = pc.layout_job(wrapped_job(
+                                            text,
+                                            &font,
+                                            Color32::WHITE,
+                                            ww,
+                                        ));
+                                        let ec = expanded_col(text, dv.caret.col);
+                                        let cur = galley.from_ccursor(egui::text::CCursor::new(ec));
+                                        let r = galley.pos_from_cursor(&cur);
+                                        let x = pane.left() + text_off + r.left();
+                                        let y0 = pane.top() + 2.0 + r.top();
+                                        let y1 = y0 + r.height().max(4.0);
+                                        pc.line_segment(
+                                            [pos2(x, y0), pos2(x, y1)],
+                                            Stroke::new(1.6_f32, fg),
+                                        );
+                                    } else {
+                                        let x = pane.left()
+                                            + text_off
+                                            + col_to_x(text, dv.caret.col, cw)
+                                            - x_off;
+                                        let clip = Rect::from_min_max(
+                                            pos2(pane.left() + text_off, pane.top()),
+                                            pane.right_bottom(),
+                                        );
+                                        p.with_clip_rect(clip).line_segment(
+                                            [
+                                                pos2(x, pane.top() + 2.0),
+                                                pos2(x, pane.bottom() - 2.0),
+                                            ],
+                                            Stroke::new(1.6_f32, fg),
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -2114,22 +2342,43 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                                 || (pp.x >= lr.left() && pp.x < lr.left() + 44.0)
                                 || (pp.x >= rr.left() && pp.x < rr.left() + 44.0)
                         });
-                        let map_caret = |x: Option<f32>| -> Option<(bool, usize, usize)> {
-                            let x = x?;
-                            if x >= lr.left() && x <= lr.right() {
-                                lno.zip(ltxt).map(|(n, t)| {
-                                    (true, n - 1, x_to_col(t, x - (lr.left() + text_off), cw))
-                                })
-                            } else if x >= rr.left() && x <= rr.right() {
-                                rno.zip(rtxt).map(|(n, t)| {
-                                    (false, n - 1, x_to_col(t, x - (rr.left() + text_off), cw))
-                                })
+                        let map_caret = |pos: Option<egui::Pos2>| -> Option<(bool, usize, usize)> {
+                            let pos = pos?;
+                            let (left_side, pane, line, text) =
+                                if pos.x >= lr.left() && pos.x <= lr.right() {
+                                    (true, lr, lno, ltxt)
+                                } else if pos.x >= rr.left() && pos.x <= rr.right() {
+                                    (false, rr, rno, rtxt)
+                                } else {
+                                    return None;
+                                };
+                            let (n, t) = line.zip(text)?;
+                            let col = if let Some(ww) = wrap_w {
+                                let galley = ui.fonts(|f| {
+                                    f.layout_job(wrapped_job(
+                                        t,
+                                        &font,
+                                        Color32::WHITE,
+                                        ww,
+                                    ))
+                                });
+                                let local = vec2(
+                                    pos.x - (pane.left() + text_off),
+                                    pos.y - (pane.top() + 2.0),
+                                );
+                                let cur = galley.cursor_from_pos(local);
+                                original_col(t, cur.ccursor.index)
                             } else {
-                                None
-                            }
+                                x_to_col(
+                                    t,
+                                    pos.x - (pane.left() + text_off) + x_off,
+                                    cw,
+                                )
+                            };
+                            Some((left_side, n - 1, col))
                         };
-                        let caret_at = map_caret(press.map(|p| p.x));
-                        let hover_caret_at = map_caret(ptr.map(|p| p.x));
+                        let caret_at = map_caret(press);
+                        let hover_caret_at = map_caret(ptr);
                         if resp.drag_started() {
                             if let (Some((left_side, line, col)), false, false) =
                                 (caret_at, cmd, in_gutter)
@@ -2225,11 +2474,24 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                             }
                         }
                     }
+                    seen_len = seen;
                 });
-        });
+            },
+        );
         if dv.dragging && !down {
             evs.push(Ev::EndDrag);
         }
+    }
+    // Una barra por panel, ambas sobre el mismo desplazamiento.
+    if has_bars {
+        let (bar_rect, _) = ui.allocate_exact_size(vec2(avail.x, bar_h), Sense::hover());
+        let left_rect = Rect::from_min_size(bar_rect.min, vec2(pane_avail, bar_h));
+        let right_rect = Rect::from_min_size(
+            pos2(bar_rect.left() + pane_avail + gut, bar_rect.top()),
+            vec2(pane_avail, bar_h),
+        );
+        paint_hbar(ui, left_rect, &mut d.h_off, max_off, ui.id().with("hbar_izq"));
+        paint_hbar(ui, right_rect, &mut d.h_off, max_off, ui.id().with("hbar_der"));
     }
 
     d.view_first = seen_first;
@@ -2384,6 +2646,8 @@ fn paint_line(
     fg: Color32,
     dim: Color32,
     font: &FontId,
+    wrap: Option<f32>,
+    x_off: f32,
 ) {
     p.rect_filled(r, 0.0, bg);
     if applied && line.is_some() {
@@ -2391,19 +2655,59 @@ fn paint_line(
         p.rect_filled(Rect::from_min_size(r.min, vec2(3.0, r.height())), 0.0, Color32::from_rgb(0, 190, 200));
     }
     if let Some((n, s)) = line {
-        let cy = r.center().y;
-        p.text(pos2(r.left() + 40.0, cy), Align2::RIGHT_CENTER, n.to_string(), font.clone(), dim);
+        let (num_pos, num_align) = if wrap.is_some() {
+            (pos2(r.left() + 40.0, r.top() + 2.0), Align2::RIGHT_TOP)
+        } else {
+            (pos2(r.left() + 40.0, r.center().y), Align2::RIGHT_CENTER)
+        };
+        p.text(num_pos, num_align, n.to_string(), font.clone(), dim);
+        let text_x = r.left() + 48.0 - x_off;
         let clip = Rect::from_min_max(pos2(r.left() + 48.0, r.top()), r.right_bottom());
         let pc = p.with_clip_rect(clip);
+        if let Some(ww) = wrap {
+            let mut job = egui::text::LayoutJob::default();
+            job.wrap.max_width = ww;
+            job.wrap.break_anywhere = false;
+            match spans {
+                Some(sp) if !sp.is_empty() => {
+                    for span in sp.iter() {
+                        let col = if dark { span.dark } else { span.light };
+                        job.append(
+                            &span.text.replace('\t', "    "),
+                            0.0,
+                            egui::TextFormat {
+                                font_id: font.clone(),
+                                color: col,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+                _ => {
+                    job.append(
+                        &s.replace('\t', "    "),
+                        0.0,
+                        egui::TextFormat {
+                            font_id: font.clone(),
+                            color: fg,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            let galley = pc.layout_job(job);
+            pc.galley(pos2(text_x, r.top() + 2.0), galley, fg);
+            return;
+        }
         match spans {
             Some(sp) if !sp.is_empty() => {
-                let mut x = r.left() + 48.0;
+                let mut x = text_x;
                 for span in sp.iter() {
                     let col = if dark { span.dark } else { span.light };
                     let galley = pc.layout_no_wrap(span.text.replace('\t', "    "), font.clone(), col);
                     let w = galley.size().x;
                     let h = galley.size().y;
-                    pc.galley(pos2(x, cy - h / 2.0), galley, col);
+                    pc.galley(pos2(x, r.center().y - h / 2.0), galley, col);
                     x += w;
                     if x > r.right() {
                         break;
@@ -2412,7 +2716,7 @@ fn paint_line(
             }
             _ => {
                 pc.text(
-                    pos2(r.left() + 48.0, cy),
+                    pos2(text_x, r.center().y),
                     Align2::LEFT_CENTER,
                     s.replace('\t', "    "),
                     font.clone(),
@@ -2421,6 +2725,92 @@ fn paint_line(
             }
         }
     }
+}
+
+/// Barra de desplazamiento horizontal propia de un panel. El desplazamiento
+/// es compartido, así que mover una barra mueve el texto de ambos paneles.
+fn paint_hbar(ui: &mut Ui, rect: Rect, off: &mut f32, max_off: f32, id: egui::Id) {
+    let resp = ui.interact(rect, id, Sense::click_and_drag());
+    // Mismo cursor que la barra vertical de egui (flecha), incluso si una fila
+    // de texto queda detrás de la barra.
+    if resp.contains_pointer() || resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
+    }
+    let track = rect.shrink2(vec2(4.0, 5.0));
+    if track.width() <= 4.0 {
+        return;
+    }
+    let vis = ui.visuals();
+    let p = ui.painter();
+    p.rect_filled(
+        track,
+        4.0,
+        vis.widgets.inactive.bg_fill.gamma_multiply(0.55),
+    );
+    let visible_frac = (track.width() / (track.width() + max_off)).clamp(0.04, 1.0);
+    let thumb_w = (track.width() * visible_frac).clamp(24.0, track.width());
+    let t = if max_off > 0.0 {
+        (*off / max_off).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let thumb_x = track.left() + t * (track.width() - thumb_w);
+    let thumb = Rect::from_min_size(pos2(thumb_x, track.top()), vec2(thumb_w, track.height()));
+    let col = if resp.dragged() {
+        vis.widgets.active.bg_fill
+    } else if resp.hovered() {
+        vis.widgets.hovered.bg_fill
+    } else {
+        vis.widgets.inactive.bg_fill
+    };
+    p.rect_filled(thumb, 4.0, col);
+    let range = (track.width() - thumb_w).max(1.0);
+    if resp.dragged() {
+        let dx = ui.input(|i| i.pointer.delta().x);
+        *off = (*off + dx * (max_off / range)).clamp(0.0, max_off);
+    } else if resp.clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let t = ((pos.x - track.left() - thumb_w * 0.5) / range).clamp(0.0, 1.0);
+            *off = t * max_off;
+        }
+    }
+}
+
+/// Rectángulos (relativos a la galley) que cubren una selección de caracteres
+/// `[a, b)` dentro de un texto ajustado en varias líneas visuales.
+fn wrapped_selection_rects(galley: &egui::Galley, a: usize, b: usize) -> Vec<Rect> {
+    let mut out = Vec::new();
+    if a >= b {
+        return out;
+    }
+    let mut idx = 0usize;
+    for row in &galley.rows {
+        let n = row.glyphs.len();
+        let start = idx;
+        let end = idx + n;
+        idx = end;
+        if b <= start || a >= end {
+            continue;
+        }
+        let lo = a.max(start) - start;
+        let hi = b.min(end) - start;
+        let x0 = if lo == 0 {
+            row.rect.left()
+        } else {
+            row.glyphs[lo].pos.x
+        };
+        let x1 = if hi == 0 {
+            row.rect.left()
+        } else {
+            let g = &row.glyphs[hi - 1];
+            g.pos.x + g.advance_width
+        };
+        out.push(Rect::from_min_max(
+            pos2(x0, row.rect.top()),
+            pos2(x1, row.rect.bottom()),
+        ));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -2568,10 +2958,70 @@ mod tests {
         run(&mut d, vec![]);
     }
 
+    /// Columnas con tabuladores y ajuste de líneas en varias filas visuales.
+    #[test]
+    fn ajuste_de_lineas_y_columnas() {
+        assert_eq!(line_cells("\tx"), 5);
+        assert_eq!(expanded_col("\tab", 1), 4);
+        assert_eq!(original_col("\tab", 4), 1);
+
+        let long = "palabra ".repeat(80);
+        let mut d = DiffView::from_texts(
+            &format!("{long}\n"),
+            &format!("{long}\n"),
+            true,
+            true,
+            true,
+        );
+        assert!(d.max_cells_l >= 640);
+        d.wrap = true;
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = paint_diff(ui, &mut d, true, true);
+            });
+        });
+        let (_, _, hs) = d.wrap_cache.as_ref().expect("sin caché de alturas");
+        assert!(
+            hs[0] > DIFF_ROW_H * 2.0,
+            "la línea larga debe ocupar varias filas visuales: {}",
+            hs[0]
+        );
+        // Con ajuste activo no queda desplazamiento horizontal.
+        d.h_off = 120.0;
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = paint_diff(ui, &mut d, true, true);
+            });
+        });
+        assert_eq!(d.h_off, 0.0, "con word wrap no hay desplazamiento horizontal");
+
+        // Sin ajuste el desplazamiento se limita al ancho real del texto.
+        d.wrap = false;
+        d.h_off = 1.0e9;
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = paint_diff(ui, &mut d, true, true);
+            });
+        });
+        assert!(d.h_off < 1.0e9 && d.h_off >= 0.0, "desplazamiento sin límite");
+    }
+
     /// El doble clic elige la palabra bajo el cursor.
     #[test]
-    fn seleccion_de_palabra() {
-        assert_eq!(word_bounds("hola mundo", 1), (0, 4));
+    fn seleccion_de_palabra() {        assert_eq!(word_bounds("hola mundo", 1), (0, 4));
         assert_eq!(word_bounds("hola mundo", 6), (5, 10));
         assert_eq!(word_bounds("  x_1 +", 3), (2, 5));
         assert_eq!(word_bounds("", 0), (0, 0));
@@ -2676,10 +3126,74 @@ mod tests {
         assert_eq!(ctx.memory(|m| m.focused()), focus_before);
     }
 
+    #[test]
+    fn cursor_de_las_barras_coincide() {
+        let text = (0..200)
+            .map(|i| format!("linea {i} {}", "x".repeat(100)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut d = DiffView::from_texts(&text, &text, true, true, true);
+        let ctx = egui::Context::default();
+        let mut frame = |d: &mut DiffView, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = paint_diff(ui, d, true, true);
+                });
+            })
+        };
+        // Barra vertical de egui.
+        let out = frame(&mut d, vec![egui::Event::PointerMoved(pos2(796.0, 300.0))]);
+        let vertical = out.platform_output.cursor_icon;
+        // Barra horizontal propia (abajo, dentro del panel izquierdo).
+        let out = frame(&mut d, vec![egui::Event::PointerMoved(pos2(100.0, 592.0))]);
+        let horizontal = out.platform_output.cursor_icon;
+        assert_eq!(
+            horizontal, vertical,
+            "el cursor de la barra horizontal debe coincidir con el de la vertical"
+        );
+    }
+
+    /// El ajuste de líneas mueve palabras completas, sin partir letras.
+    #[test]
+    fn word_wrap_respeta_palabras_completas() {
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            let font = FontId::monospace(13.0);
+            let text = "uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece";
+            let job = wrapped_job(text, &font, Color32::WHITE, 120.0);
+            let galley = ctx.fonts(|f| f.layout_job(job));
+            assert!(
+                galley.rows.len() > 1,
+                "el texto debe ocupar varias líneas"
+            );
+            let chars: Vec<char> = text.chars().collect();
+            let mut idx = 0usize;
+            for (ri, row) in galley.rows.iter().enumerate() {
+                if ri > 0 {
+                    let prev = chars[idx - 1];
+                    let first = chars[idx];
+                    assert!(
+                        prev.is_whitespace() || first.is_whitespace(),
+                        "se partió una palabra al inicio de la línea visual {ri}"
+                    );
+                }
+                idx += row.glyphs.len();
+            }
+        });
+    }
+
     /// Guardar fija el estado actual como referencia.
     #[test]
-    fn guardar_limpia_los_cambios() {
-        let mut d = DiffView::from_texts("a\n", "a\n", true, true, true);
+    fn guardar_limpia_los_cambios() {        let mut d = DiffView::from_texts("a\n", "a\n", true, true, true);
         d.set_caret(false, 0, 1, false);
         d.insert_text("\nb", 0.0);
         assert_eq!(d.buf_r, "a\nb\n");

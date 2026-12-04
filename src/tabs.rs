@@ -367,12 +367,14 @@ impl App {
     /// Recibe los archivos que terminaron de cargarse y el resaltado en segundo plano.
     pub fn poll_tabs(&mut self, ctx: &egui::Context) {
         let (all, context, hl) = (self.diff_show_all, self.diff_context, self.diff_highlight);
+        let wrap = self.diff_wrap;
         let mut repaint = false;
         for t in self.tabs.iter_mut() {
             match t.rx.as_ref().map(|rx| rx.try_recv()) {
                 Some(Ok(mut dv)) => {
                     dv.set_view(all, context);
                     dv.highlight = hl;
+                    dv.wrap = wrap;
                     t.diff = Some(dv);
                     t.rx = None;
                     t.hl_done = false;
@@ -1205,6 +1207,7 @@ impl App {
         // Hay que volver a calcular el resaltado (se editó o se fusionó algo).
         let mut hl_stale = false;
         let mut new_hl: Option<bool> = None;
+        let mut new_wrap: Option<bool> = None;
         let mut nav: Option<bool> = None; // Some(true) = siguiente
         let mut meta_act: Option<MetaAct> = None;
         let mut act = DiffAction::default();
@@ -1321,6 +1324,14 @@ impl App {
                 if hl_pending {
                     ui.add(egui::Spinner::new().size(12.0));
                     ui.label(RichText::new("Resaltando…").weak().size(12.0));
+                }
+                let mut wrap = d.wrap;
+                if ui
+                    .checkbox(&mut wrap, "Ajustar líneas (Word Wrap)")
+                    .on_hover_text("Ajusta las líneas largas al ancho del panel (word wrap).\nDesactivado, el texto se desplaza horizontalmente.")
+                    .changed()
+                {
+                    new_wrap = Some(wrap);
                 }
                 ui.separator();
                 ui.label(RichText::new("Ver:").strong());
@@ -1440,6 +1451,14 @@ impl App {
                 }
                 if h {
                     t.hl_done = false;
+                }
+            }
+        }
+        if let Some(w) = new_wrap {
+            self.diff_wrap = w;
+            for t in self.tabs.iter_mut() {
+                if let Some(d) = t.diff.as_mut() {
+                    d.wrap = w;
                 }
             }
         }
