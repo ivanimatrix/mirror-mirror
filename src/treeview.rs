@@ -7,13 +7,83 @@ use crate::scan::{Entry, Meta, Status};
 use crate::{paint_side, status_color, status_text, App, DeletePrompt, ManageAct, ManagePrompt, ORANGE};
 use eframe::egui::{self, vec2, FontId, Frame, RichText, Sense, Stroke, Ui};
 use crate::remote;
+use ignore::gitignore::Gitignore;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::SystemTime;
 
 const TREE_ROW_H: f32 = 22.0;
+
+/// Carga el matcher de .gitignore desde la raíz del repositorio.
+fn load_gitignore(root: &Path) -> Option<Gitignore> {
+    let gitignore_path = root.join(".gitignore");
+    if gitignore_path.exists() {
+        Gitignore::new(&gitignore_path).0.into()
+    } else {
+        None
+    }
+}
+
+/// Carga el .gitignore que corresponde a un origen, si es una carpeta local.
+fn gitignore_for(spec: Option<&remote::Spec>) -> Option<Gitignore> {
+    match spec {
+        Some(remote::Spec::Local(p)) => load_gitignore(p),
+        _ => None,
+    }
+}
+
+/// Filtra las filas según .gitignore si la opción está activada.
+fn filter_gitignored(rows: &[TreeRow], matcher: Option<&Gitignore>, hide: bool) -> Vec<TreeRow> {
+    let Some(matcher) = matcher else {
+        return rows.to_vec();
+    };
+    if !hide {
+        return rows.to_vec();
+    }
+    rows.iter()
+        .filter(|r| {
+            !matcher
+                .matched_path_or_any_parents(r.rel.as_path(), r.is_dir)
+                .is_ignore()
+        })
+        .cloned()
+        .collect()
+}
+
+/// ¿Debe ocultarse esta fila de la comparación por .gitignore?
+///
+/// Se oculta solo si todos los lados en los que existe la fila la ignoran. Así
+/// un archivo que existe a ambos lados y solo está ignorado en uno sigue visible.
+pub fn hidden_by_gitignore(
+    e: &Entry,
+    gi_l: Option<&Gitignore>,
+    hide_l: bool,
+    gi_r: Option<&Gitignore>,
+    hide_r: bool,
+) -> bool {
+    let hidden_on = |left: bool| -> Option<bool> {
+        let (exists, gi, hide) = if left {
+            (e.left.is_some(), gi_l, hide_l)
+        } else {
+            (e.right.is_some(), gi_r, hide_r)
+        };
+        if !exists {
+            return None;
+        }
+        if !hide {
+            return Some(false);
+        }
+        Some(gi.is_some_and(|m| {
+            m.matched_path_or_any_parents(e.rel.as_path(), e.is_dir)
+                .is_ignore()
+        }))
+    };
+    let hl = hidden_on(true);
+    let hr = hidden_on(false);
+    (hl.is_some() || hr.is_some()) && hl.unwrap_or(true) && hr.unwrap_or(true)
+}
 
 #[derive(Clone)]
 pub struct TreeRow {
@@ -33,6 +103,10 @@ pub struct SideTree {
     pub label: String,
     /// Carpetas desplegadas (como en un explorador de archivos). Por defecto todas contraídas.
     pub expanded: HashSet<PathBuf>,
+    /// Matcher para .gitignore (si el lado es un repo git local).
+    pub gitignore: Option<Gitignore>,
+    /// Si true, oculta archivos/carpetas que coincidan con .gitignore.
+    pub hide_gitignored: bool,
 }
 
 /// Resultado de un listado en segundo plano.
@@ -40,7 +114,7 @@ pub struct TreeMsg {
     pub left: bool,
     /// Se descarta si ya hay un listado más reciente de ese lado.
     pub gen: u64,
-    pub res: Result<Vec<TreeRow>, String>,
+    pub res: Result<(Vec<TreeRow>, Option<Gitignore>), String>,
 }
 
 impl App {
@@ -73,11 +147,19 @@ impl App {
         let tx = self.tree_tx.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let run = || -> Result<Vec<TreeRow>, String> {
+            let run = || -> Result<(Vec<TreeRow>, Option<Gitignore>), String> {
                 let cancel = Arc::new(AtomicBool::new(false));
                 let mut fs = remote::connect(&spec)?;
                 let listing = fs.list(&cancel)?;
-                Ok(listing
+                
+                // Si es un sistema de archivos local, intenta cargar .gitignore
+                let gitignore = if let Some(local_path) = fs.local_path(Path::new("")) {
+                    load_gitignore(&local_path)
+                } else {
+                    None
+                };
+                
+                let rows = listing
                     .into_iter()
                     .map(|(rel, (is_dir, meta))| TreeRow {
                         depth: rel.components().count().saturating_sub(1),
@@ -86,7 +168,9 @@ impl App {
                         size: meta.size,
                         modified: meta.modified,
                     })
-                    .collect())
+                    .collect();
+                
+                Ok((rows, gitignore))
             };
             let _ = tx.send(TreeMsg { left, gen, res: run() });
             ctx.request_repaint();
@@ -106,13 +190,15 @@ impl App {
             }
             tree.loading = false;
             match msg.res {
-                Ok(rows) => {
+                Ok((rows, gitignore)) => {
                     self.msg = format!("{} elementos listados", rows.len());
                     tree.rows = rows;
+                    tree.gitignore = gitignore;
                     tree.error = None;
                 }
                 Err(e) => {
                     tree.rows.clear();
+                    tree.gitignore = None;
                     tree.error = Some(e);
                 }
             }
@@ -141,9 +227,15 @@ impl App {
                 .as_ref()
                 .map(|s| s.describe())
                 .unwrap_or_default();
+            let gitignore = gitignore_for(if left {
+                self.spec_l.as_ref()
+            } else {
+                self.spec_r.as_ref()
+            });
             let tree = if left { &mut self.tree_l } else { &mut self.tree_r };
             tree.rows = rows;
             tree.label = label;
+            tree.gitignore = gitignore;
             tree.loading = false;
             tree.error = None;
         }
@@ -200,9 +292,10 @@ impl App {
             .map(|s| s.writable())
             .or_else(|| self.cfg_r.to_spec().ok().map(|s| s.writable()))
             .unwrap_or(false);
-        let mut want_delete = false;
+        let mut want_delete: Option<Option<bool>> = None;
         let mut clear_sel = false;
-        ui.horizontal(|ui| {
+        let mut sel_all = false;
+        ui.horizontal_wrapped(|ui| {
             let mut root_manage: Option<ManagePrompt> = None;
             ui.menu_button("Nuevo", |ui| {
                 if ui.add_enabled(writable_l, egui::Button::new("Carpeta en la izquierda…")).clicked() {
@@ -271,7 +364,7 @@ impl App {
                 self.dbg.toolbar_delete = Some(del_btn.rect);
             }
             if del_btn.clicked() {
-                want_delete = true;
+                want_delete = Some(None);
             }
             if ui
                 .add_enabled(!self.tree_selected.is_empty(), egui::Button::new("Limpiar"))
@@ -279,9 +372,35 @@ impl App {
             {
                 clear_sel = true;
             }
+            if ui
+                .button("Seleccionar todo")
+                .on_hover_text("Selecciona todos los elementos de ambos lados (también Ctrl+A)")
+                .clicked()
+            {
+                sel_all = true;
+            }
+            ui.separator();
+            // Checkbox "Ocultar .gitignore" por lado (solo si hay .gitignore en ese lado).
+            if self.tree_l.gitignore.is_some() {
+                ui.checkbox(&mut self.tree_l.hide_gitignored, "Ocultar .gitignore (izq)")
+                    .on_hover_text("Oculta archivos y carpetas listados en .gitignore de la izquierda");
+            }
+            if self.tree_r.gitignore.is_some() {
+                ui.checkbox(&mut self.tree_r.hide_gitignored, "Ocultar .gitignore (der)")
+                    .on_hover_text("Oculta archivos y carpetas listados en .gitignore de la derecha");
+            }
         });
         if clear_sel {
             self.tree_selected.clear();
+            self.tree_anchor = None;
+        }
+        let ctrl_a = !ui.ctx().wants_keyboard_input()
+            && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A));
+        if sel_all || ctrl_a {
+            self.tree_selected.clear();
+            for r in self.tree_l.rows.iter().chain(self.tree_r.rows.iter()) {
+                self.tree_selected.insert(r.rel.clone());
+            }
             self.tree_anchor = None;
         }
         // Tecla Supr: borrar la selección del árbol.
@@ -290,7 +409,7 @@ impl App {
             && !ui.ctx().wants_keyboard_input()
             && ui.input(|i| i.key_pressed(egui::Key::Delete))
         {
-            want_delete = true;
+            want_delete = Some(None);
         }
         ui.add_space(2.0);
         ui.label(
@@ -300,17 +419,27 @@ impl App {
         );
 
         let entries = &self.entries;
+        let diffs = paths_with_diffs(entries);
         let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
         let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
         let spec_l_label = self.spec_l.as_ref().map(|s| s.describe()).unwrap_or_default();
         let spec_r_label = self.spec_r.as_ref().map(|s| s.describe()).unwrap_or_default();
+        
+        // Aplica filtro .gitignore antes de mostrar
+        let filtered_l = filter_gitignored(&self.tree_l.rows, self.tree_l.gitignore.as_ref(), self.tree_l.hide_gitignored);
+        let filtered_r = filter_gitignored(&self.tree_r.rows, self.tree_r.gitignore.as_ref(), self.tree_r.hide_gitignored);
+        
+        // Guardamos las filas filtradas temporalmente para el árbol
+        let orig_l = std::mem::replace(&mut self.tree_l.rows, filtered_l);
+        let orig_r = std::mem::replace(&mut self.tree_r.rows, filtered_r);
+        
         ui.columns(2, |c| {
             if let Some(p) = tree_side(
                 &mut c[0],
                 "arbol_izq",
                 "Izquierda",
                 &mut self.tree_l,
-                entries,
+                &diffs,
                 true,
                 can_l,
                 can_r,
@@ -328,7 +457,7 @@ impl App {
                 "arbol_der",
                 "Derecha",
                 &mut self.tree_r,
-                entries,
+                &diffs,
                 false,
                 can_l,
                 can_r,
@@ -342,8 +471,12 @@ impl App {
                 self.manage_prompt = Some(p);
             }
         });
+        
+        // Restauramos las filas originales
+        self.tree_l.rows = orig_l;
+        self.tree_r.rows = orig_r;
         // Abre el diálogo de borrado por lotes para la selección del árbol.
-        if want_delete {
+        if let Some(side) = want_delete {
             let mut rows: Vec<(PathBuf, bool, bool, bool)> = Vec::new();
             for rel in &self.tree_selected {
                 let l = self.tree_l.rows.iter().find(|r| &r.rel == rel);
@@ -353,7 +486,7 @@ impl App {
                     rows.push((rel.clone(), is_dir, l.is_some(), rr.is_some()));
                 }
             }
-            if let Some(p) = DeletePrompt::from_rows(rows, writable_l, writable_r) {
+            if let Some(p) = DeletePrompt::from_rows(rows, writable_l, writable_r, side) {
                 self.delete_prompt = Some(p);
             }
         }
@@ -377,20 +510,18 @@ fn tree_side(
     id: &str,
     title: &str,
     t: &mut SideTree,
-    entries: &[Entry],
+    diffs: &HashSet<PathBuf>,
     left: bool,
     can_l: bool,
     can_r: bool,
     _label: &str,
     selected: &mut HashSet<PathBuf>,
     anchor: &mut Option<(bool, PathBuf)>,
-    want_delete: &mut bool,
+    want_delete: &mut Option<Option<bool>>,
     #[cfg(test)]
     dbg_rows: &mut Vec<egui::Rect>,
 ) -> Option<ManagePrompt> {
     let (mut expand_all, mut collapse_all) = (false, false);
-    // Carpetas (y archivos) con diferencias: se resaltan en el listado.
-    let diffs = paths_with_diffs(entries);
     Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -559,22 +690,32 @@ fn tree_side(
                                     menu_manage = Some((i, ManageAct::Rename));
                                     ui.close_menu();
                                 }
-                                if ui.add_enabled(can_l, egui::Button::new("Borrar…")).clicked() {
-                                    menu_manage = Some((i, ManageAct::Delete));
-                                    ui.close_menu();
-                                }
-                                if selected.len() > 1
-                                    && ui
+                                if selected.len() > 1 {
+                                    if ui
                                         .add_enabled(
-                                            can_l || can_r,
+                                            can_l,
                                             egui::Button::new(format!(
                                                 "Borrar selección… ({} elementos)",
                                                 selected.len()
                                             )),
                                         )
                                         .clicked()
+                                    {
+                                        *want_delete = Some(Some(true));
+                                        ui.close_menu();
+                                    }
+                                    if ui
+                                        .add_enabled(can_l, egui::Button::new("Borrar solo este…"))
+                                        .clicked()
+                                    {
+                                        menu_manage = Some((i, ManageAct::Delete));
+                                        ui.close_menu();
+                                    }
+                                } else if ui
+                                    .add_enabled(can_l, egui::Button::new("Borrar…"))
+                                    .clicked()
                                 {
-                                    *want_delete = true;
+                                    menu_manage = Some((i, ManageAct::Delete));
                                     ui.close_menu();
                                 }
                             } else {
@@ -591,22 +732,32 @@ fn tree_side(
                                     menu_manage = Some((i, ManageAct::Rename));
                                     ui.close_menu();
                                 }
-                                if ui.add_enabled(can_r, egui::Button::new("Borrar…")).clicked() {
-                                    menu_manage = Some((i, ManageAct::Delete));
-                                    ui.close_menu();
-                                }
-                                if selected.len() > 1
-                                    && ui
+                                if selected.len() > 1 {
+                                    if ui
                                         .add_enabled(
-                                            can_l || can_r,
+                                            can_r,
                                             egui::Button::new(format!(
                                                 "Borrar selección… ({} elementos)",
                                                 selected.len()
                                             )),
                                         )
                                         .clicked()
+                                    {
+                                        *want_delete = Some(Some(false));
+                                        ui.close_menu();
+                                    }
+                                    if ui
+                                        .add_enabled(can_r, egui::Button::new("Borrar solo este…"))
+                                        .clicked()
+                                    {
+                                        menu_manage = Some((i, ManageAct::Delete));
+                                        ui.close_menu();
+                                    }
+                                } else if ui
+                                    .add_enabled(can_r, egui::Button::new("Borrar…"))
+                                    .clicked()
                                 {
-                                    *want_delete = true;
+                                    menu_manage = Some((i, ManageAct::Delete));
                                     ui.close_menu();
                                 }
                             }

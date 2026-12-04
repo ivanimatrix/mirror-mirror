@@ -78,6 +78,11 @@ pub struct Session {
     pub deep: bool,
     #[serde(default = "default_true")]
     pub meta_check: bool,
+    /// Oculta en la vista los archivos que ignora el .gitignore de cada lado.
+    #[serde(default)]
+    pub hide_gitignore_l: bool,
+    #[serde(default)]
+    pub hide_gitignore_r: bool,
     #[serde(default)]
     pub saved_at: String,
 }

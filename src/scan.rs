@@ -2,7 +2,7 @@ use crate::remote::{Fs, Listing, CANCELLED};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::collections::{BTreeSet, HashSet};
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -83,22 +83,117 @@ fn looks_text(b: &[u8]) -> bool {
     !b.iter().take(8000).any(|&x| x == 0)
 }
 
-/// Pasa CRLF y CR sueltos a LF, para comparar texto sin importar el estilo de saltos de línea.
-fn normalize_eol(b: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'\r' {
-            out.push(b'\n');
-            if b.get(i + 1) == Some(&b'\n') {
-                i += 1;
+/// Iterador que normaliza CRLF y CR sueltos a LF sin reservar memoria.
+struct EolIter<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl Iterator for EolIter<'_> {
+    type Item = u8;
+    fn next(&mut self) -> Option<u8> {
+        let c = *self.b.get(self.i)?;
+        self.i += 1;
+        if c == b'\r' {
+            if self.b.get(self.i) == Some(&b'\n') {
+                self.i += 1;
             }
+            Some(b'\n')
         } else {
-            out.push(b[i]);
+            Some(c)
         }
-        i += 1;
     }
-    out
+}
+
+/// ¿El mismo texto ignorando el estilo de saltos de línea? Sin copias.
+fn eol_equal(a: &[u8], b: &[u8]) -> bool {
+    EolIter { b: a, i: 0 }.eq(EolIter { b: b, i: 0 })
+}
+
+/// Lectura en streaming con los saltos de línea normalizados, para comparar
+/// archivos grandes sin cargarlos enteros en memoria.
+struct EolStream {
+    r: BufReader<File>,
+    pos: usize,
+    len: usize,
+    cr: bool,
+    done: bool,
+}
+
+impl EolStream {
+    fn new(f: File) -> Self {
+        Self {
+            r: BufReader::new(f),
+            pos: 0,
+            len: 0,
+            cr: false,
+            done: false,
+        }
+    }
+
+    fn ensure(&mut self) -> bool {
+        if self.pos < self.len {
+            return true;
+        }
+        if self.done {
+            return false;
+        }
+        if self.len > 0 {
+            self.r.consume(self.len);
+            self.len = 0;
+            self.pos = 0;
+        }
+        match self.r.fill_buf() {
+            Ok(b) if !b.is_empty() => {
+                self.len = b.len();
+                self.pos = 0;
+                true
+            }
+            _ => {
+                self.done = true;
+                false
+            }
+        }
+    }
+}
+
+impl Iterator for EolStream {
+    type Item = u8;
+    fn next(&mut self) -> Option<u8> {
+        if self.cr {
+            self.cr = false;
+            if self.ensure() && self.r.buffer()[self.pos] == b'\n' {
+                self.pos += 1;
+            }
+            return Some(b'\n');
+        }
+        if !self.ensure() {
+            return None;
+        }
+        let c = self.r.buffer()[self.pos];
+        self.pos += 1;
+        if c == b'\r' {
+            self.cr = true;
+            return self.next();
+        }
+        Some(c)
+    }
+}
+
+/// Igualdad de texto (ignorando saltos de línea) en streaming; un byte NUL
+/// delata un binario y corta la comparación.
+fn files_eol_equal(pa: &Path, pb: &Path) -> bool {
+    let (Ok(fa), Ok(fb)) = (File::open(pa), File::open(pb)) else {
+        return false;
+    };
+    let (mut a, mut b) = (EolStream::new(fa), EolStream::new(fb));
+    loop {
+        match (a.next(), b.next()) {
+            (Some(x), Some(y)) if x == y && x != 0 => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
 }
 
 /// ¿Difieren los metadatos (permisos o fecha de modificación)?
@@ -165,7 +260,7 @@ fn classify_local(
                 };
             }
             // Aunque el tamaño difiera (CRLF vs LF), puede ser el mismo texto.
-            if looks_text(&x) && looks_text(&y) && normalize_eol(&x) == normalize_eol(&y) {
+            if looks_text(&x) && looks_text(&y) && eol_equal(&x, &y) {
                 return Status::EolOnly;
             }
             return Status::Different;
@@ -182,13 +277,9 @@ fn classify_local(
     }
 
     // El tamaño difiere o el contenido no es idéntico: ¿solo cambian los saltos
-    // de línea? Se comparan normalizados (hasta EOL_MAX).
-    if max <= EOL_MAX {
-        if let (Ok(x), Ok(y)) = (std::fs::read(pa), std::fs::read(pb)) {
-            if looks_text(&x) && looks_text(&y) && normalize_eol(&x) == normalize_eol(&y) {
-                return Status::EolOnly;
-            }
-        }
+    // de línea? Comparación normalizada en streaming (sin cargar los archivos).
+    if max <= EOL_MAX && files_eol_equal(pa, pb) {
+        return Status::EolOnly;
     }
     Status::Different
 }
@@ -224,7 +315,7 @@ fn classify_file(
         // ¿El texto es igual y solo cambian los saltos de línea?
         if can_read && m1.size.max(m2.size) <= EOL_MAX {
             if let (Ok(x), Ok(y)) = (left.read(k, EOL_MAX), right.read(k, EOL_MAX)) {
-                if looks_text(&x) && looks_text(&y) && normalize_eol(&x) == normalize_eol(&y) {
+                if looks_text(&x) && looks_text(&y) && eol_equal(&x, &y) {
                     return Status::EolOnly;
                 }
             }
@@ -376,13 +467,20 @@ pub fn decode(bytes: Vec<u8>) -> Result<(String, bool), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{classify_local, normalize_eol, Meta, Status};
+    use super::{classify_local, eol_equal, Meta, Status};
     use std::io::Write;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn write_tmp(name: &str, bytes: &[u8]) -> PathBuf {
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
         let mut p = std::env::temp_dir();
-        p.push(format!("mirror_mirror_scan_{}_{}", std::process::id(), name));
+        p.push(format!(
+            "mirror_mirror_scan_{}_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed),
+            name
+        ));
         let mut f = std::fs::File::create(&p).unwrap();
         f.write_all(bytes).unwrap();
         p
@@ -407,7 +505,10 @@ mod tests {
 
     #[test]
     fn normaliza_saltos_de_linea() {
-        assert_eq!(normalize_eol(b"a\r\nb\rc\n"), b"a\nb\nc\n");
+        assert!(eol_equal(b"a\r\nb\rc\n", b"a\nb\nc\n"));
+        assert!(eol_equal(b"", b""));
+        assert!(!eol_equal(b"a\n", b"a"));
+        assert!(!eol_equal(b"a\r\n", b"a\r\r\n"));
     }
 
     #[test]
@@ -418,5 +519,21 @@ mod tests {
         assert_eq!(classify(b"uno\ndos\n", b"uno\ndos\n", false), Status::Same);
         // Contenido realmente distinto -> Different.
         assert_eq!(classify(b"uno\ndos\n", b"uno\ntres\n", false), Status::Different);
+    }
+
+    /// Por encima de LOCAL_READ la comparación de saltos de línea es en
+    /// streaming: no debe cargar los archivos enteros ni fallar en los bordes
+    /// de los búferes.
+    #[test]
+    fn archivos_grandes_solo_saltos_de_linea() {
+        let base = "linea de prueba con texto\n".repeat(120_000);
+        assert!(base.len() > 2 * 1024 * 1024);
+        let crlf = base.replace('\n', "\r\n");
+        assert_eq!(classify(base.as_bytes(), crlf.as_bytes(), false), Status::EolOnly);
+        let cr = base.replace('\n', "\r");
+        assert_eq!(classify(base.as_bytes(), cr.as_bytes(), false), Status::EolOnly);
+        let mut otro = base.clone();
+        otro.push('x');
+        assert_eq!(classify(base.as_bytes(), otro.as_bytes(), false), Status::Different);
     }
 }

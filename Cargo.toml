@@ -26,6 +26,7 @@ git2 = { version = "0.19", default-features = false }
 image = "0.25"
 # Expresiones regulares para patrones de exclusión glob
 regex = "1"
+ignore = "0.4.35"
 
 # Llavero del sistema para las contraseñas de los perfiles
 [target.'cfg(target_os = "linux")'.dependencies]

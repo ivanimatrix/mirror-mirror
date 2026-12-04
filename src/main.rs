@@ -548,13 +548,19 @@ struct DeletePrompt {
 }
 
 impl DeletePrompt {
-    fn from_selection(entries: &[Entry], selected: &BTreeSet<usize>, can_l: bool, can_r: bool) -> Option<Self> {
+    fn from_selection(
+        entries: &[Entry],
+        selected: &BTreeSet<usize>,
+        can_l: bool,
+        can_r: bool,
+        side: Option<bool>,
+    ) -> Option<Self> {
         let rows: Vec<(PathBuf, bool, bool, bool)> = selected
             .iter()
             .filter_map(|&i| entries.get(i))
             .map(|e| (e.rel.clone(), e.is_dir, e.left.is_some(), e.right.is_some()))
             .collect();
-        Self::from_rows(rows, can_l, can_r)
+        Self::from_rows(rows, can_l, can_r, side)
     }
 
     /// Construye el borrado por lotes a partir de `(ruta, es_carpeta, está_izq, está_der)`.
@@ -564,6 +570,7 @@ impl DeletePrompt {
         rows: Vec<(PathBuf, bool, bool, bool)>,
         can_l: bool,
         can_r: bool,
+        side: Option<bool>,
     ) -> Option<Self> {
         let mut all: Vec<DeleteItem> = rows
             .into_iter()
@@ -576,6 +583,14 @@ impl DeletePrompt {
             .collect();
         if all.is_empty() {
             return None;
+        }
+        // Si el borrado viene de un panel concreto, solo cuentan los elementos
+        // que existen en ese panel.
+        if let Some(s) = side {
+            all.retain(|i| if s { i.in_left } else { i.in_right });
+            if all.is_empty() {
+                return None;
+            }
         }
         // De menos a más profundo, conservando solo los elementos que no
         // estén contenidos en otra carpeta ya seleccionada.
@@ -593,8 +608,8 @@ impl DeletePrompt {
         let exists_r = items.iter().any(|i| i.in_right);
         Some(Self {
             items,
-            left: can_l && exists_l,
-            right: can_r && exists_r,
+            left: can_l && exists_l && side != Some(false),
+            right: can_r && exists_r && side != Some(true),
             error: None,
         })
     }
@@ -1233,6 +1248,7 @@ struct DbgRects {
     rows: Vec<Rect>,
     toolbar_delete: Option<Rect>,
     dialog_delete: Option<Rect>,
+    context_delete: Option<Rect>,
 }
 
 struct App {
@@ -1250,6 +1266,10 @@ struct App {
     pending: Option<(Spec, Spec)>,
     cancel: Arc<AtomicBool>,
     entries: Vec<Entry>,
+    /// Sube cada vez que cambian las filas comparadas (invalida cachés de vista).
+    entries_version: u64,
+    /// Caché del filtro «Solo contenido»: rutas con diferencia real y sus carpetas.
+    content_cache: Option<(u64, HashSet<PathBuf>)>,
     git_l: Option<GitInfo>,
     git_r: Option<GitInfo>,
     only_diff: bool,
@@ -1353,6 +1373,8 @@ impl App {
             pending: None,
             cancel: Arc::new(AtomicBool::new(false)),
             entries: vec![],
+            entries_version: 0,
+            content_cache: None,
             git_l: None,
             git_r: None,
             only_diff: false,
@@ -1429,6 +1451,8 @@ impl App {
             std::mem::swap(&mut e.left, &mut e.right);
             e.status = swapped_status(e.status);
         }
+        self.entries_version = self.entries_version.wrapping_add(1);
+        self.content_cache = None;
 
         // Listados de árbol (modo previo a comparar).
         std::mem::swap(&mut self.tree_l, &mut self.tree_r);
@@ -1561,6 +1585,8 @@ impl App {
                     let pre = std::mem::take(&mut self.carry_msg);
                     self.msg = format!("{pre}Comparación terminada: {n} archivos con diferencias");
                     self.entries = res.entries;
+                    self.entries_version = self.entries_version.wrapping_add(1);
+                    self.content_cache = None;
                     self.git_l = res.git_l;
                     self.git_r = res.git_r;
                     self.fill_trees_from_entries();
@@ -2036,13 +2062,17 @@ impl App {
 
     /// Ventana de confirmación para borrar la selección (uno o ambos lados).
     fn delete_window(&mut self, ctx: &egui::Context) {
-        let Some(mut p) = self.delete_prompt.take() else {
+        let Some(p) = self.delete_prompt.take() else {
             return;
         };
-        let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
-        let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
         let exists_l = p.items.iter().any(|i| i.in_left);
         let exists_r = p.items.iter().any(|i| i.in_right);
+        let target = match (p.left, p.right) {
+            (true, true) => "ambos lados",
+            (true, false) => "el lado izquierdo",
+            (false, true) => "el lado derecho",
+            (false, false) => "ningún lado",
+        };
 
         let mut close = false;
         let mut go = false;
@@ -2052,18 +2082,13 @@ impl App {
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_min_width(460.0);
-                ui.label(RichText::new(format!("{} elemento(s) seleccionado(s)", p.items.len())).strong());
-                ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    ui.add_enabled(
-                        can_l && exists_l,
-                        egui::Checkbox::new(&mut p.left, "Izquierda"),
-                    );
-                    ui.add_enabled(
-                        can_r && exists_r,
-                        egui::Checkbox::new(&mut p.right, "Derecha"),
-                    );
-                });
+                ui.label(
+                    RichText::new(format!(
+                        "Se borrarán {} elemento(s) de {target}.",
+                        p.items.len()
+                    ))
+                    .strong(),
+                );
                 ui.add_space(4.0);
                 egui::ScrollArea::vertical()
                     .id_salt("delete_list")
@@ -2094,6 +2119,13 @@ impl App {
                     "Esta acción no se puede deshacer."
                 };
                 ui.label(RichText::new(warning).color(ORANGE).size(12.5));
+                if !p.left && !p.right {
+                    ui.label(
+                        RichText::new("No hay ningún lado escribible con elementos seleccionados.")
+                            .color(ORANGE)
+                            .size(12.5),
+                    );
+                }
                 if let Some(e) = &p.error {
                     ui.label(RichText::new(e).color(ORANGE).size(12.5));
                 }
@@ -2979,6 +3011,8 @@ impl App {
             content_only: self.content_only,
             deep: self.deep,
             meta_check: self.meta_check,
+            hide_gitignore_l: self.tree_l.hide_gitignored,
+            hide_gitignore_r: self.tree_r.hide_gitignored,
             saved_at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
         };
         if let Some(x) = self.sessions.iter_mut().find(|s| s.name == name) {
@@ -3029,6 +3063,8 @@ impl App {
         self.content_only = s.content_only;
         self.deep = s.deep;
         self.meta_check = s.meta_check;
+        self.tree_l.hide_gitignored = s.hide_gitignore_l;
+        self.tree_r.hide_gitignored = s.hide_gitignore_r;
         self.session_name = s.name.clone();
 
         let mut sl = match self.cfg_l.to_spec() {
@@ -3356,6 +3392,7 @@ impl App {
         {
             self.dbg.rows.clear();
             self.dbg.toolbar_delete = None;
+            self.dbg.context_delete = None;
         }
         if self.entries.is_empty() || self.tree_mode {
             self.tree_panes(ui);
@@ -3383,14 +3420,27 @@ impl App {
             }
         }
 
-        // Resumen
+        // Resumen: un solo recorrido para todos los contadores.
         let dark = ui.visuals().dark_mode;
-        let count = |s: Status| self.entries.iter().filter(|e| !e.is_dir && e.status == s).count();
+        let (mut n_same, mut n_diff, mut n_meta, mut n_eol, mut n_left, mut n_right) =
+            (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+        for e in &self.entries {
+            if e.is_dir {
+                continue;
+            }
+            match e.status {
+                Status::Same => n_same += 1,
+                Status::Different => n_diff += 1,
+                Status::MetaOnly => n_meta += 1,
+                Status::EolOnly => n_eol += 1,
+                Status::LeftOnly => n_left += 1,
+                Status::RightOnly => n_right += 1,
+            }
+        }
         ui.horizontal(|ui| {
-            chip(ui, &format!("{} iguales", count(Status::Same)), ui.visuals().widgets.inactive.bg_fill, ui.visuals().text_color());
-            chip(ui, &format!("{} diferentes", count(Status::Different)), status_color(Status::Different, dark), status_text(Status::Different, dark))
+            chip(ui, &format!("{n_same} iguales"), ui.visuals().widgets.inactive.bg_fill, ui.visuals().text_color());
+            chip(ui, &format!("{n_diff} diferentes"), status_color(Status::Different, dark), status_text(Status::Different, dark))
                 .on_hover_text("El contenido es distinto");
-            let (n_meta, n_eol) = (count(Status::MetaOnly), count(Status::EolOnly));
             if n_meta > 0 {
                 chip(ui, &format!("{n_meta} solo metadatos"), status_color(Status::MetaOnly, dark), status_text(Status::MetaOnly, dark))
                     .on_hover_text("Contenido idéntico; difieren la fecha de modificación o los permisos");
@@ -3399,15 +3449,16 @@ impl App {
                 chip(ui, &format!("{n_eol} solo saltos de línea"), status_color(Status::EolOnly, dark), status_text(Status::EolOnly, dark))
                     .on_hover_text("El texto es igual; difieren los saltos de línea (LF, CRLF…)");
             }
-            chip(ui, &format!("{} solo a la izquierda", count(Status::LeftOnly)), status_color(Status::LeftOnly, dark), status_text(Status::LeftOnly, dark));
-            chip(ui, &format!("{} solo a la derecha", count(Status::RightOnly)), status_color(Status::RightOnly, dark), status_text(Status::RightOnly, dark));
+            chip(ui, &format!("{n_left} solo a la izquierda"), status_color(Status::LeftOnly, dark), status_text(Status::LeftOnly, dark));
+            chip(ui, &format!("{n_right} solo a la derecha"), status_color(Status::RightOnly, dark), status_text(Status::RightOnly, dark));
             ui.label(RichText::new("Clic: seleccionar · Ctrl+clic: varios · Mayús+clic: rango · Doble clic: diferencias · Clic derecho: copiar · Supr: borrar").weak().size(12.0));
         });
         ui.add_space(2.0);
 
         let busy = self.busy();
-        let (mut want_copy, mut sel_diffs, mut clear_sel, mut want_undo) = (None::<bool>, false, false, false);
-        let mut want_delete = false;
+        let (mut want_copy, mut sel_diffs, mut sel_all, mut clear_sel, mut want_undo) =
+            (None::<bool>, false, false, false, false);
+        let mut want_delete: Option<Option<bool>> = None;
         let (mut expand_all, mut collapse_all) = (false, false);
         let mut root_manage: Option<(bool, ManageAct)> = None;
         let undo_tip = self
@@ -3422,7 +3473,7 @@ impl App {
                 )
             })
             .unwrap_or_default();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(format!("{} seleccionados", self.selected.len()));
             let any = !self.selected.is_empty() && !busy;
             if icon_button(ui, Icon::ArrowR, "Copiar selección", any)
@@ -3445,7 +3496,7 @@ impl App {
                 self.dbg.toolbar_delete = Some(del_btn.rect);
             }
             if del_btn.clicked() {
-                want_delete = true;
+                want_delete = Some(None);
             }
             ui.menu_button("Nuevo", |ui| {
                 if ui.add_enabled(can_l, egui::Button::new("Carpeta en la izquierda…")).clicked() {
@@ -3471,8 +3522,25 @@ impl App {
             if ui.button("Seleccionar diferencias").clicked() {
                 sel_diffs = true;
             }
+            if ui
+                .button("Seleccionar todo")
+                .on_hover_text("Selecciona todas las filas visibles (también Ctrl+A)")
+                .clicked()
+            {
+                sel_all = true;
+            }
             if ui.button("Limpiar").clicked() {
                 clear_sel = true;
+            }
+            ui.separator();
+            // Ocultar lo que indique el .gitignore de cada lado (solo si existe).
+            if self.tree_l.gitignore.is_some() {
+                ui.checkbox(&mut self.tree_l.hide_gitignored, "Ocultar .gitignore (izq)")
+                    .on_hover_text("Oculta archivos y carpetas que el .gitignore de la izquierda ignora");
+            }
+            if self.tree_r.gitignore.is_some() {
+                ui.checkbox(&mut self.tree_r.hide_gitignored, "Ocultar .gitignore (der)")
+                    .on_hover_text("Oculta archivos y carpetas que el .gitignore de la derecha ignora");
             }
             ui.separator();
             if ui.button("Expandir todo").clicked() {
@@ -3500,7 +3568,7 @@ impl App {
             && !ui.ctx().wants_keyboard_input()
             && ui.input(|i| i.key_pressed(egui::Key::Delete))
         {
-            want_delete = true;
+            want_delete = Some(None);
         }
         if let Some((left, act)) = root_manage {
             self.manage_prompt = Some(ManagePrompt {
@@ -3514,11 +3582,19 @@ impl App {
             });
         }
         if sel_diffs {
+            let gi_l = self.tree_l.gitignore.as_ref();
+            let gi_r = self.tree_r.gitignore.as_ref();
+            let hide_l = self.tree_l.hide_gitignored;
+            let hide_r = self.tree_r.hide_gitignored;
             self.selected = self
                 .entries
                 .iter()
                 .enumerate()
-                .filter(|(_, e)| !e.is_dir && e.status != Status::Same)
+                .filter(|(_, e)| {
+                    !e.is_dir
+                        && e.status != Status::Same
+                        && !crate::treeview::hidden_by_gitignore(e, gi_l, hide_l, gi_r, hide_r)
+                })
                 .map(|(i, _)| i)
                 .collect();
         }
@@ -3535,11 +3611,6 @@ impl App {
         if let Some(from_left) = want_copy {
             self.request_copy(from_left, false);
         }
-        if want_delete {
-            if let Some(p) = DeletePrompt::from_selection(&self.entries, &self.selected, can_l, can_r) {
-                self.delete_prompt = Some(p);
-            }
-        }
         if want_undo && !self.journal.is_empty() {
             let ctx = ui.ctx().clone();
             let last = self.journal.len() - 1;
@@ -3548,13 +3619,23 @@ impl App {
         ui.add_space(2.0);
 
         // Filas visibles: se ocultan las de carpetas contraídas y, con el filtro, las iguales.
-        let content_visible: HashSet<PathBuf> =
-            if self.only_diff && self.content_only {
-                content_diff_paths(&self.entries)
-            } else {
-                HashSet::new()
-            };
+        // El conjunto de «Solo contenido» se cachea mientras no cambien las filas.
+        let content_visible: Option<&HashSet<PathBuf>> = if self.only_diff && self.content_only {
+            let v = self.entries_version;
+            let stale = !matches!(&self.content_cache, Some((cv, _)) if *cv == v);
+            if stale {
+                let set = content_diff_paths(&self.entries);
+                self.content_cache = Some((v, set));
+            }
+            self.content_cache.as_ref().map(|(_, set)| set)
+        } else {
+            None
+        };
         let visible: Vec<usize> = {
+            let gi_l = self.tree_l.gitignore.as_ref();
+            let gi_r = self.tree_r.gitignore.as_ref();
+            let hide_gi_l = self.tree_l.hide_gitignored;
+            let hide_gi_r = self.tree_r.hide_gitignored;
             let mut v = Vec::new();
             let mut hide_below: Option<usize> = None;
             for (i, e) in self.entries.iter().enumerate() {
@@ -3564,9 +3645,12 @@ impl App {
                     }
                     hide_below = None;
                 }
+                if crate::treeview::hidden_by_gitignore(e, gi_l, hide_gi_l, gi_r, hide_gi_r) {
+                    continue;
+                }
                 if self.only_diff {
                     let keep = if self.content_only {
-                        content_visible.contains(&e.rel)
+                        content_visible.is_some_and(|set| set.contains(&e.rel))
                     } else {
                         e.has_diff
                     };
@@ -3581,6 +3665,14 @@ impl App {
             }
             v
         };
+        // Seleccionar todo (botón o Ctrl+A): todas las filas visibles.
+        let ctrl_a = !busy
+            && !ui.ctx().wants_keyboard_input()
+            && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A));
+        if sel_all || ctrl_a {
+            self.selected = visible.iter().copied().collect();
+            self.last_clicked = visible.last().copied();
+        }
         let (mut open, mut click, mut rclick, mut menu_act, mut menu_manage) = (
             None,
             None::<(usize, bool, bool)>,
@@ -3744,25 +3836,38 @@ impl App {
                                     menu_manage = Some((i, true, ManageAct::Rename));
                                     ui.close_menu();
                                 }
-                                if ui
+                                let multi = self.selected.len() > 1;
+                                if multi {
+                                    let sel_btn = ui.add_enabled(
+                                        can_l,
+                                        egui::Button::new(format!(
+                                            "Borrar selección… ({} elementos)",
+                                            self.selected.len()
+                                        )),
+                                    );
+                                    #[cfg(test)]
+                                    {
+                                        self.dbg.context_delete = Some(sel_btn.rect);
+                                    }
+                                    if sel_btn.clicked() {
+                                        want_delete = Some(Some(true));
+                                        ui.close_menu();
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            can_l && e.left.is_some(),
+                                            egui::Button::new("Borrar solo este…"),
+                                        )
+                                        .clicked()
+                                    {
+                                        menu_manage = Some((i, true, ManageAct::Delete));
+                                        ui.close_menu();
+                                    }
+                                } else if ui
                                     .add_enabled(can_l && e.left.is_some(), egui::Button::new("Borrar…"))
                                     .clicked()
                                 {
                                     menu_manage = Some((i, true, ManageAct::Delete));
-                                    ui.close_menu();
-                                }
-                                if self.selected.len() > 1
-                                    && ui
-                                        .add_enabled(
-                                            can_l || can_r,
-                                            egui::Button::new(format!(
-                                                "Borrar selección… ({} elementos)",
-                                                self.selected.len()
-                                            )),
-                                        )
-                                        .clicked()
-                                {
-                                    want_delete = true;
                                     ui.close_menu();
                                 }
                                 ui.separator();
@@ -3809,25 +3914,38 @@ impl App {
                                     menu_manage = Some((i, false, ManageAct::Rename));
                                     ui.close_menu();
                                 }
-                                if ui
+                                let multi = self.selected.len() > 1;
+                                if multi {
+                                    let sel_btn = ui.add_enabled(
+                                        can_r,
+                                        egui::Button::new(format!(
+                                            "Borrar selección… ({} elementos)",
+                                            self.selected.len()
+                                        )),
+                                    );
+                                    #[cfg(test)]
+                                    {
+                                        self.dbg.context_delete = Some(sel_btn.rect);
+                                    }
+                                    if sel_btn.clicked() {
+                                        want_delete = Some(Some(false));
+                                        ui.close_menu();
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            can_r && e.right.is_some(),
+                                            egui::Button::new("Borrar solo este…"),
+                                        )
+                                        .clicked()
+                                    {
+                                        menu_manage = Some((i, false, ManageAct::Delete));
+                                        ui.close_menu();
+                                    }
+                                } else if ui
                                     .add_enabled(can_r && e.right.is_some(), egui::Button::new("Borrar…"))
                                     .clicked()
                                 {
                                     menu_manage = Some((i, false, ManageAct::Delete));
-                                    ui.close_menu();
-                                }
-                                if self.selected.len() > 1
-                                    && ui
-                                        .add_enabled(
-                                            can_l || can_r,
-                                            egui::Button::new(format!(
-                                                "Borrar selección… ({} elementos)",
-                                                self.selected.len()
-                                            )),
-                                        )
-                                        .clicked()
-                                {
-                                    want_delete = true;
                                     ui.close_menu();
                                 }
                                 ui.separator();
@@ -3911,6 +4029,15 @@ impl App {
                     error: None,
                     focus: true,
                 });
+            }
+        }
+        // El borrado lanzado desde un menú contextual se procesa después de
+        // dibujar las filas (el menú se crea durante ese dibujo).
+        if let Some(side) = want_delete {
+            if let Some(p) =
+                DeletePrompt::from_selection(&self.entries, &self.selected, can_l, can_r, side)
+            {
+                self.delete_prompt = Some(p);
             }
         }
         if let Some(i) = open {
@@ -4472,6 +4599,61 @@ mod tests {
         assert!(!match_exclusions(PathBuf::from("src/main.rs").as_path(), excl));
     }
 
+    #[test]
+    fn oculta_gitignore_por_lado() {
+        let mut b = ignore::gitignore::GitignoreBuilder::new("/repo");
+        b.add_line(None, "*.log").unwrap();
+        b.add_line(None, "target/").unwrap();
+        let gi = b.build().unwrap();
+        let meta = || Some(Meta::default());
+
+        let solo_izq_log = entry("a.log", false, meta(), None, Status::LeftOnly);
+        let ambos_log = entry("b.log", false, meta(), meta(), Status::Same);
+        let normal = entry("c.txt", false, meta(), None, Status::LeftOnly);
+
+        // Sin activar el filtro no se oculta nada.
+        assert!(!crate::treeview::hidden_by_gitignore(
+            &solo_izq_log,
+            Some(&gi),
+            false,
+            None,
+            false
+        ));
+        // Existe solo en el lado que lo ignora: se oculta.
+        assert!(crate::treeview::hidden_by_gitignore(
+            &solo_izq_log,
+            Some(&gi),
+            true,
+            None,
+            false
+        ));
+        // Existe en ambos lados: si solo lo ignora uno, sigue visible.
+        assert!(!crate::treeview::hidden_by_gitignore(
+            &ambos_log,
+            Some(&gi),
+            true,
+            None,
+            true
+        ));
+        // Un archivo no ignorado permanece visible.
+        assert!(!crate::treeview::hidden_by_gitignore(
+            &normal,
+            Some(&gi),
+            true,
+            None,
+            false
+        ));
+        // El contenido de una carpeta ignorada también se oculta.
+        let dentro_de_target = entry("target/debug/x.bin", false, meta(), None, Status::LeftOnly);
+        assert!(crate::treeview::hidden_by_gitignore(
+            &dentro_de_target,
+            Some(&gi),
+            true,
+            None,
+            false
+        ));
+    }
+
     fn entry(
         rel: &str,
         is_dir: bool,
@@ -4693,15 +4875,28 @@ mod tests {
         // Elegir la carpeta junto con sus hijos deja solo la carpeta: borrarla
         // ya elimina todo su contenido. Los hermanos sí se conservan.
         let selected: BTreeSet<usize> = [0, 1, 2, 3].into_iter().collect();
-        let p = super::DeletePrompt::from_selection(&entries, &selected, true, true).unwrap();
+        let p = super::DeletePrompt::from_selection(&entries, &selected, true, true, None).unwrap();
         assert_eq!(p.items.len(), 2);
         assert!(p.items.iter().any(|i| i.rel == PathBuf::from("docs")));
         assert!(p.items.iter().any(|i| i.rel == PathBuf::from("suelto.txt")));
         assert!(p.left && p.right);
         // b.txt solo está a la izquierda; con la derecha en solo lectura queda desmarcada.
-        let p2 = super::DeletePrompt::from_selection(&entries, &selected, true, false).unwrap();
+        let p2 = super::DeletePrompt::from_selection(&entries, &selected, true, false, None).unwrap();
         assert!(p2.left);
         assert!(!p2.right);
+        // Restringido a un panel, solo se borra en ese lado.
+        let pl = super::DeletePrompt::from_selection(&entries, &selected, true, true, Some(true))
+            .unwrap();
+        assert!(pl.left && !pl.right && pl.items.iter().all(|i| i.in_left));
+        let pr = super::DeletePrompt::from_selection(&entries, &selected, true, true, Some(false))
+            .unwrap();
+        assert!(!pr.left && pr.right && pr.items.iter().all(|i| i.in_right));
+        // Si nada de lo seleccionado existe en ese panel, no hay borrado.
+        let solo_izq: BTreeSet<usize> = [2].into_iter().collect();
+        assert!(
+            super::DeletePrompt::from_selection(&entries, &solo_izq, true, true, Some(false))
+                .is_none()
+        );
     }
 
     #[test]
@@ -4728,7 +4923,7 @@ mod tests {
             entry("c.txt", false, None, Some(meta(1)), Status::RightOnly),
         ];
         app.selected = (0..app.entries.len()).collect();
-        let p = super::DeletePrompt::from_selection(&app.entries, &app.selected, true, true).unwrap();
+        let p = super::DeletePrompt::from_selection(&app.entries, &app.selected, true, true, None).unwrap();
         let ctx = super::egui::Context::default();
         app.start_batch_delete(p, &ctx);
         assert!(app.op_rx.is_some(), "no arrancó el borrado: {:#?}", app.msg);
@@ -4901,6 +5096,104 @@ mod tests {
         assert!(!l.join("b.txt").exists());
         assert!(!r.join("a.txt").exists());
         assert!(!r.join("b.txt").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ui_borrado_contextual_por_panel() {
+        use super::egui;
+        use egui::{Event, Modifiers, PointerButton};
+        use std::sync::mpsc::TryRecvError;
+
+        let base = std::env::temp_dir().join(format!("mm_ui_ctx_{}", std::process::id()));
+        let l = base.join("l");
+        let r = base.join("r");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&l).unwrap();
+        std::fs::create_dir_all(&r).unwrap();
+        for n in ["a", "b"] {
+            std::fs::write(l.join(format!("{n}.txt")), b"x").unwrap();
+            std::fs::write(r.join(format!("{n}.txt")), b"x").unwrap();
+        }
+
+        let mut app = super::App::new();
+        app.spec_l = Some(crate::remote::Spec::Local(l.clone()));
+        app.spec_r = Some(crate::remote::Spec::Local(r.clone()));
+        app.entries = vec![
+            entry("a.txt", false, Some(meta(1)), Some(meta(1)), Status::Same),
+            entry("b.txt", false, Some(meta(1)), Some(meta(1)), Status::Same),
+        ];
+
+        let ctx = egui::Context::default();
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+        let rows = app.dbg.rows.clone();
+        assert_eq!(rows.len(), 2);
+        let p0 = egui::pos2(rows[0].left() + 100.0, rows[0].center().y);
+        let p1 = egui::pos2(rows[1].left() + 100.0, rows[1].center().y);
+        ui_click(&mut app, &ctx, p0, true, false, false);
+        ui_click(&mut app, &ctx, p1, true, false, false);
+        assert_eq!(app.selected.len(), 2);
+
+        // Clic derecho en la mitad izquierda: menú de ese panel.
+        let mods = Modifiers::default();
+        for ev in [
+            Event::PointerMoved(p0),
+            Event::PointerButton {
+                pos: p0,
+                button: PointerButton::Secondary,
+                pressed: true,
+                modifiers: mods,
+            },
+            Event::PointerButton {
+                pos: p0,
+                button: PointerButton::Secondary,
+                pressed: false,
+                modifiers: mods,
+            },
+        ] {
+            ui_render(&mut app, &ctx, vec![ev], mods, false);
+        }
+        ui_render(&mut app, &ctx, vec![], mods, false);
+        ui_render(&mut app, &ctx, vec![], mods, false);
+        let item = app
+            .dbg
+            .context_delete
+            .expect("no se dibujó «Borrar selección…» en el menú");
+        ui_click(&mut app, &ctx, item.center(), false, false, false);
+
+        let prompt = app
+            .delete_prompt
+            .as_ref()
+            .expect("el menú contextual no abrió el diálogo");
+        assert!(
+            prompt.left && !prompt.right,
+            "debe borrar solo el panel izquierdo"
+        );
+        assert_eq!(prompt.items.len(), 2);
+
+        // Confirmar: solo desaparecen los archivos de la izquierda.
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), true);
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), true);
+        let db = app.dbg.dialog_delete.expect("sin botón Borrar");
+        ui_click(&mut app, &ctx, db.center(), false, false, true);
+        assert!(app.op_rx.is_some(), "no inició el borrado: {}", app.msg);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match app.op_rx.as_ref().unwrap().try_recv() {
+                Ok(res) => {
+                    res.expect("el borrado devolvió error");
+                    break;
+                }
+                Err(TryRecvError::Empty) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => panic!("el borrado no terminó: {e:?}"),
+            }
+        }
+        assert!(!l.join("a.txt").exists());
+        assert!(!l.join("b.txt").exists());
+        assert!(r.join("a.txt").exists(), "no debe borrar a la derecha");
+        assert!(r.join("b.txt").exists(), "no debe borrar a la derecha");
         let _ = std::fs::remove_dir_all(&base);
     }
 

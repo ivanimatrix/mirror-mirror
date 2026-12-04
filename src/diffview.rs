@@ -8,11 +8,16 @@ use crate::icons::{paint_icon, Icon};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui};
 use similar::{capture_diff_slices, Algorithm, DiffOp};
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 const DIFF_ROW_H: f32 = 19.0;
 const GUTTER: f32 = 58.0;
 const HISTORY_MAX: usize = 50;
+/// Memoria máxima del historial de deshacer/rehacer por vista.
+const HISTORY_MAX_BYTES: usize = 64 * 1024 * 1024;
+/// Entradas máximas de la caché de resaltado por línea.
+const SPAN_CACHE_MAX: usize = 100_000;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -92,6 +97,15 @@ fn original_col(s: &str, xcol: usize) -> usize {
     s.chars().count()
 }
 
+/// Expande tabuladores a cuatro espacios sin copiar si no hay ninguno.
+fn expand_tabs(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.contains('\t') {
+        std::borrow::Cow::Owned(s.replace('\t', "    "))
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
+}
+
 /// Trabajo de texto con ajuste de líneas, para que el pintado, el cursor y la
 /// selección usen exactamente el mismo reparto de líneas visuales.
 /// Respeta palabras completas: no parte una palabra por la mitad.
@@ -100,7 +114,7 @@ fn wrapped_job(text: &str, font: &FontId, color: Color32, ww: f32) -> egui::text
     job.wrap.max_width = ww;
     job.wrap.break_anywhere = false;
     job.append(
-        &text.replace('\t', "    "),
+        &expand_tabs(text),
         0.0,
         egui::TextFormat {
             font_id: font.clone(),
@@ -200,6 +214,8 @@ struct Snap {
     eol_r: &'static str,
     trail_l: bool,
     trail_r: bool,
+    /// Peso aproximado en bytes, para limitar la memoria del historial.
+    bytes: usize,
 }
 
 pub struct DiffView {
@@ -278,8 +294,9 @@ pub struct DiffView {
     /// Mayor número de celdas por línea de cada lado (para el ancho del desplazamiento horizontal).
     max_cells_l: usize,
     max_cells_r: usize,
-    /// Alturas de fila cacheadas para el ajuste de líneas: (versión, ancho, alturas).
-    wrap_cache: Option<(u64, u32, Vec<f32>)>,
+    /// Sumas acumuladas de alturas para el ajuste de líneas:
+    /// (versión, ancho, prefijos). `prefijos[i]` = altura de las primeras `i` filas.
+    wrap_cache: Option<(u64, u32, Arc<Vec<f32>>)>,
     /// Lo que se dibuja: filas y tramos ocultos.
     pub items: Vec<Item>,
     expanded: Vec<(usize, usize)>,
@@ -1548,6 +1565,8 @@ impl DiffView {
     // ───────────── Deshacer / rehacer en memoria ─────────────
 
     fn snap(&self) -> Snap {
+        let bytes = self.lines_l.iter().map(|s| s.len() + 24).sum::<usize>()
+            + self.lines_r.iter().map(|s| s.len() + 24).sum::<usize>();
         Snap {
             lines_l: self.lines_l.clone(),
             lines_r: self.lines_r.clone(),
@@ -1557,6 +1576,22 @@ impl DiffView {
             eol_r: self.eol_r,
             trail_l: self.trail_l,
             trail_r: self.trail_r,
+            bytes,
+        }
+    }
+
+    /// Limita el historial por número de pasos y por memoria total: con
+    /// archivos grandes, 50 instantáneas completas serían cientos de MB.
+    fn trim_history(&mut self) {
+        let over = |v: &[Snap]| -> bool {
+            v.len() > HISTORY_MAX
+                || v.iter().map(|s| s.bytes).sum::<usize>() > HISTORY_MAX_BYTES
+        };
+        while self.history.len() > 1 && over(&self.history) {
+            self.history.remove(0);
+        }
+        while self.future.len() > 1 && over(&self.future) {
+            self.future.remove(0);
         }
     }
 
@@ -1595,6 +1630,7 @@ impl DiffView {
         if let Some(prev) = self.history.pop() {
             let cur = self.snap();
             self.future.push(cur);
+            self.trim_history();
             self.restore(prev);
         }
     }
@@ -1603,6 +1639,7 @@ impl DiffView {
         if let Some(next) = self.future.pop() {
             let cur = self.snap();
             self.history.push(cur);
+            self.trim_history();
             self.restore(next);
         }
     }
@@ -1823,9 +1860,7 @@ impl DiffView {
     fn push_history(&mut self) {
         let snap = self.snap();
         self.history.push(snap);
-        if self.history.len() > HISTORY_MAX {
-            self.history.remove(0);
-        }
+        self.trim_history();
         self.future.clear();
         // La siguiente edición de texto abre una ráfaga nueva de deshacer.
         self.typing_time = f64::NEG_INFINITY;
@@ -1839,12 +1874,18 @@ impl DiffView {
         if let Some(h) = l {
             self.syntax_l = Some(h.syntax);
             for (text, spans) in self.lines_l.iter().zip(h.lines) {
+                if self.span_cache.len() >= SPAN_CACHE_MAX {
+                    break;
+                }
                 self.span_cache.insert(text.clone(), spans);
             }
         }
         if let Some(h) = r {
             self.syntax_r = Some(h.syntax);
             for (text, spans) in self.lines_r.iter().zip(h.lines) {
+                if self.span_cache.len() >= SPAN_CACHE_MAX {
+                    break;
+                }
                 self.span_cache.insert(text.clone(), spans);
             }
         }
@@ -1978,17 +2019,17 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
     }
     let row_w = pane_avail * 2.0 + gut;
     // Alturas de cada elemento visible. Con ajuste de líneas dependen del texto;
-    // se cachean hasta que cambie el contenido o el ancho del panel.
-    let wrap_heights: Option<Vec<f32>> = match wrap_w {
+    // se cachean (como sumas acumuladas) hasta que cambie el contenido o el ancho.
+    let wrap_prefix: Option<Arc<Vec<f32>>> = match wrap_w {
         Some(ww) => {
             let key = (d.edit_version, ww.to_bits());
             let cached = d
                 .wrap_cache
                 .as_ref()
-                .filter(|(v, w, hs)| *v == key.0 && *w == key.1 && hs.len() == d.items.len())
-                .map(|(_, _, hs)| hs.clone());
+                .filter(|(v, w, p)| *v == key.0 && *w == key.1 && p.len() == d.items.len() + 1)
+                .map(|(_, _, p)| Arc::clone(p));
             match cached {
-                Some(hs) => Some(hs),
+                Some(p) => Some(p),
                 None => {
                     let wrap_h = |text: Option<&str>| -> f32 {
                         match text {
@@ -2001,10 +2042,11 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                             _ => 0.0,
                         }
                     };
-                    let hs: Vec<f32> = d
-                        .items
-                        .iter()
-                        .map(|it| match *it {
+                    let mut prefix = Vec::with_capacity(d.items.len() + 1);
+                    prefix.push(0.0f32);
+                    let mut acc = 0.0f32;
+                    for it in &d.items {
+                        let h = match *it {
                             Item::Row(i) => {
                                 let row = &d.rows[i];
                                 let lh = row
@@ -2022,28 +2064,33 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                                 lh.max(rh).max(DIFF_ROW_H - 2.0) + 2.0
                             }
                             Item::Gap { .. } => DIFF_ROW_H,
-                        })
-                        .collect();
-                    d.wrap_cache = Some((key.0, key.1, hs.clone()));
-                    Some(hs)
+                        };
+                        acc += h;
+                        prefix.push(acc);
+                    }
+                    let p = Arc::new(prefix);
+                    d.wrap_cache = Some((key.0, key.1, Arc::clone(&p)));
+                    Some(p)
                 }
             }
         }
         None => None,
     };
     let height_at = |vi: usize| -> f32 {
-        wrap_heights
-            .as_ref()
-            .map_or(DIFF_ROW_H, |hs| hs[vi])
+        match &wrap_prefix {
+            Some(p) => p[vi + 1] - p[vi],
+            None => DIFF_ROW_H,
+        }
     };
     let total_h = || -> f32 {
-        wrap_heights
-            .as_ref()
-            .map_or(d.items.len() as f32 * DIFF_ROW_H, |hs| hs.iter().sum())
+        match &wrap_prefix {
+            Some(p) => p.last().copied().unwrap_or(0.0),
+            None => d.items.len() as f32 * DIFF_ROW_H,
+        }
     };
     let offset_at = |idx: usize| -> f32 {
-        match &wrap_heights {
-            Some(hs) => hs[..idx.min(hs.len())].iter().sum(),
+        match &wrap_prefix {
+            Some(p) => p[idx.min(p.len().saturating_sub(1))],
             None => idx as f32 * DIFF_ROW_H,
         }
     };
@@ -2093,13 +2140,19 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                     ui.set_min_height(total_h);
                     // Desplazamiento horizontal (0 si el texto está ajustado).
                     let x_off = if wrap_w.is_some() { 0.0 } else { dv.h_off };
-                    // Primera fila visible y desplazamiento dentro del contenido.
-                    let mut top = 0.0f32;
-                    let mut first = 0usize;
-                    while first < dv.items.len() && top + height_at(first) < viewport.min.y {
-                        top += height_at(first);
-                        first += 1;
-                    }
+                    // Primera fila visible: búsqueda binaria sobre las alturas
+                    // acumuladas (o aritmética directa si todas son iguales).
+                    let (first, top) = match &wrap_prefix {
+                        Some(p) => {
+                            let i = p[1..].partition_point(|&y| y <= viewport.min.y);
+                            (i, p[i])
+                        }
+                        None => {
+                            let i = ((viewport.min.y / DIFF_ROW_H).floor().max(0.0) as usize)
+                                .min(dv.items.len());
+                            (i, i as f32 * DIFF_ROW_H)
+                        }
+                    };
                     ui.add_space(top);
                     seen_first = first;
                     let mut seen = 0usize;
@@ -2673,7 +2726,7 @@ fn paint_line(
                     for span in sp.iter() {
                         let col = if dark { span.dark } else { span.light };
                         job.append(
-                            &span.text.replace('\t', "    "),
+                            &expand_tabs(&span.text),
                             0.0,
                             egui::TextFormat {
                                 font_id: font.clone(),
@@ -2685,7 +2738,7 @@ fn paint_line(
                 }
                 _ => {
                     job.append(
-                        &s.replace('\t', "    "),
+                        &expand_tabs(s),
                         0.0,
                         egui::TextFormat {
                             font_id: font.clone(),
@@ -2704,7 +2757,7 @@ fn paint_line(
                 let mut x = text_x;
                 for span in sp.iter() {
                     let col = if dark { span.dark } else { span.light };
-                    let galley = pc.layout_no_wrap(span.text.replace('\t', "    "), font.clone(), col);
+                    let galley = pc.layout_no_wrap(expand_tabs(&span.text).into_owned(), font.clone(), col);
                     let w = galley.size().x;
                     let h = galley.size().y;
                     pc.galley(pos2(x, r.center().y - h / 2.0), galley, col);
@@ -2718,7 +2771,7 @@ fn paint_line(
                 pc.text(
                     pos2(text_x, r.center().y),
                     Align2::LEFT_CENTER,
-                    s.replace('\t', "    "),
+                    expand_tabs(s),
                     font.clone(),
                     fg,
                 );
@@ -2986,10 +3039,10 @@ mod tests {
             });
         });
         let (_, _, hs) = d.wrap_cache.as_ref().expect("sin caché de alturas");
+        let primera = hs[1] - hs[0];
         assert!(
-            hs[0] > DIFF_ROW_H * 2.0,
-            "la línea larga debe ocupar varias filas visuales: {}",
-            hs[0]
+            primera > DIFF_ROW_H * 2.0,
+            "la línea larga debe ocupar varias filas visuales: {primera}"
         );
         // Con ajuste activo no queda desplazamiento horizontal.
         d.h_off = 120.0;
@@ -3134,7 +3187,7 @@ mod tests {
             .join("\n");
         let mut d = DiffView::from_texts(&text, &text, true, true, true);
         let ctx = egui::Context::default();
-        let mut frame = |d: &mut DiffView, events: Vec<egui::Event>| {
+        let frame = |d: &mut DiffView, events: Vec<egui::Event>| {
             let raw = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
                 events,
