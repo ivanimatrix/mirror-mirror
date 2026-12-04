@@ -744,6 +744,7 @@ impl App {
                             ("Ctrl+Z", "Deshacer la última edición o fusión"),
                             ("Ctrl+Y / Ctrl+Mayús+Z", "Rehacer"),
                             ("Ctrl+C / Ctrl+X / Ctrl+V", "Copiar, cortar y pegar texto"),
+                            ("Ctrl+A", "Seleccionar todo el texto del panel con el foco"),
                             ("Intro / Retroceso", "Editar el texto como en un editor"),
                             ("F4 / Alt+↓", "Siguiente diferencia"),
                             ("Mayús+F4 / Alt+↑", "Diferencia anterior"),
@@ -752,6 +753,12 @@ impl App {
                             ("Ctrl+G", "Ir a una línea"),
                             ("Ctrl+S", "Guardar cambios (lado izquierdo; si no, el derecho)"),
                             ("Flechas / Inicio / Fin", "Mover el cursor de texto"),
+                            ("Ctrl+Inicio / Ctrl+Fin", "Ir al principio / final del archivo"),
+                            ("Ctrl+Flechas", "Mover el cursor por palabras o párrafos"),
+                            ("Mayús+Flechas", "Seleccionar texto"),
+                            ("RePág / AvPág", "Desplazar el texto una página"),
+                            ("Doble clic", "Seleccionar la palabra bajo el cursor"),
+                            ("Escape", "Contraer la selección de texto"),
                             ("Enter", "Aceptar en los diálogos"),
                         ] {
                             ui.label(RichText::new(keys).monospace());
@@ -763,12 +770,24 @@ impl App {
                     ui.label(RichText::new("Comparación de carpetas").strong());
                     ui.add_space(4.0);
                     egui::Grid::new("atajos_carpetas").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
-                        ui.label(RichText::new("F5").monospace());
-                        ui.label("Refrescar la comparación");
-                        ui.end_row();
-                        ui.label(RichText::new("Doble clic").monospace());
-                        ui.label("Abrir un archivo en su propia pestaña");
-                        ui.end_row();
+                        for (keys, what) in [
+                            ("F5", "Refrescar la comparación"),
+                            ("Ctrl+A", "Seleccionar todas las filas visibles"),
+                            ("Supr", "Borrar la selección"),
+                            ("Ctrl+D", "Seleccionar diferencias de ambos lados"),
+                            ("Ctrl+Mayús+D", "Diferencias del lado izquierdo: oculta lo que solo existe a la derecha"),
+                            ("Ctrl+Alt+D", "Diferencias del lado derecho: oculta lo que solo existe a la izquierda"),
+                            ("Ctrl+Mayús+S", "Sincronización: simular y aplicar cambios"),
+                            ("Clic / Ctrl+clic / Mayús+clic", "Seleccionar / añadir / seleccionar un rango"),
+                            ("Doble clic", "Abrir un archivo en su propia pestaña"),
+                            ("Clic derecho", "Menú de acciones del lado pulsado"),
+                            ("Enter", "Aceptar en los diálogos"),
+                            ("Escape", "Cerrar los diálogos"),
+                        ] {
+                            ui.label(RichText::new(keys).monospace());
+                            ui.label(what);
+                            ui.end_row();
+                        }
                     });
                     ui.add_space(8.0);
                     ui.separator();

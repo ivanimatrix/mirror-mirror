@@ -3350,7 +3350,7 @@ impl App {
             }
             if ui
                 .add_enabled(can_refresh && !busy, egui::Button::new("Sincronizar…"))
-                .on_hover_text("Simula (dry-run) y aplica cambios entre los dos lados")
+                .on_hover_text("Simula (dry-run) y aplica cambios entre los dos lados (Ctrl+Mayús+S)")
                 .clicked()
             {
                 sync = true;
@@ -3501,6 +3501,28 @@ impl App {
         let busy = self.busy();
         let (mut want_copy, mut sel_diffs, mut sel_all, mut clear_sel, mut want_undo) =
             (None::<bool>, None::<DiffSide>, false, false, false);
+        // Atajos de la vista de carpetas (la pestaña de archivos usa Ctrl+S para guardar).
+        let no_text_focus = !ui.ctx().wants_keyboard_input();
+        if no_text_focus && !busy {
+            let key_side = ui.input(|i| {
+                if !i.modifiers.command || !i.key_pressed(egui::Key::D) {
+                    return None;
+                }
+                if i.modifiers.shift {
+                    Some(DiffSide::Left)
+                } else if i.modifiers.alt {
+                    Some(DiffSide::Right)
+                } else {
+                    Some(DiffSide::Both)
+                }
+            });
+            if sel_diffs.is_none() {
+                sel_diffs = key_side;
+            }
+            if ui.input(|i| i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::S)) {
+                self.open_sync();
+            }
+        }
         let mut want_delete: Option<Option<bool>> = None;
         let (mut expand_all, mut collapse_all) = (false, false);
         let mut root_manage: Option<(bool, ManageAct)> = None;
@@ -3566,7 +3588,7 @@ impl App {
             ui.menu_button("Seleccionar diferencias", |ui| {
                 if ui
                     .selectable_label(current_side == DiffSide::Both, "Ambos lados")
-                    .on_hover_text("Comportamiento habitual: se muestran y seleccionan todas las diferencias")
+                    .on_hover_text("Comportamiento habitual: se muestran y seleccionan todas las diferencias (Ctrl+D)")
                     .clicked()
                 {
                     sel_diffs = Some(DiffSide::Both);
@@ -3574,7 +3596,7 @@ impl App {
                 }
                 if ui
                     .selectable_label(current_side == DiffSide::Left, "Diferencias del lado izquierdo")
-                    .on_hover_text("En el panel derecho solo se muestran las carpetas y archivos que también existen en el izquierdo")
+                    .on_hover_text("En el panel derecho solo se muestran las carpetas y archivos que también existen en el izquierdo (Ctrl+Mayús+D)")
                     .clicked()
                 {
                     sel_diffs = Some(DiffSide::Left);
@@ -3582,7 +3604,7 @@ impl App {
                 }
                 if ui
                     .selectable_label(current_side == DiffSide::Right, "Diferencias del lado derecho")
-                    .on_hover_text("En el panel izquierdo solo se muestran las carpetas y archivos que también existen en el derecho")
+                    .on_hover_text("En el panel izquierdo solo se muestran las carpetas y archivos que también existen en el derecho (Ctrl+Alt+D)")
                     .clicked()
                 {
                     sel_diffs = Some(DiffSide::Right);
@@ -3590,7 +3612,7 @@ impl App {
                 }
             })
             .response
-            .on_hover_text("Elige qué panel se usa como referencia para ocultar lo que no coincide");
+            .on_hover_text("Elige qué panel se usa como referencia para ocultar lo que no coincide (Ctrl+D)");
             if ui
                 .button("Seleccionar todo")
                 .on_hover_text("Selecciona todas las filas visibles (también Ctrl+A)")
@@ -4756,6 +4778,46 @@ mod tests {
         assert!(app.collapsed.contains(&PathBuf::from("a")));
         assert!(app.collapsed.contains(&PathBuf::from("b")));
         assert!(!app.collapsed.contains(&PathBuf::from("a/x.txt")));
+    }
+
+    #[test]
+    fn atajos_de_seleccion_de_diferencias() {
+        use super::egui;
+        use egui::{Event, Key, Modifiers};
+        let m = || Some(Meta::default());
+        let entries = vec![
+            entry("a.txt", false, m(), None, Status::LeftOnly),
+            entry("b.txt", false, None, m(), Status::RightOnly),
+            entry("c.txt", false, m(), m(), Status::Same),
+        ];
+        let mut app = super::App::new();
+        app.entries = entries;
+        app.diff_side = super::DiffSide::Right;
+        let ctx = egui::Context::default();
+
+        // Ctrl+D: comportamiento normal, ambas diferencias.
+        let mods = Modifiers { command: true, ctrl: true, ..Default::default() };
+        ui_render(
+            &mut app,
+            &ctx,
+            vec![Event::Key { key: Key::D, physical_key: None, pressed: true, repeat: false, modifiers: mods }],
+            mods,
+            false,
+        );
+        assert_eq!(app.diff_side, super::DiffSide::Both);
+        assert_eq!(app.selected.len(), 2);
+
+        // Ctrl+Mayús+D: solo se selecciona lo que existe en la izquierda.
+        let mods = Modifiers { command: true, ctrl: true, shift: true, ..Default::default() };
+        ui_render(
+            &mut app,
+            &ctx,
+            vec![Event::Key { key: Key::D, physical_key: None, pressed: true, repeat: false, modifiers: mods }],
+            mods,
+            false,
+        );
+        assert_eq!(app.diff_side, super::DiffSide::Left);
+        assert_eq!(app.selected.len(), 1);
     }
 
     #[test]
