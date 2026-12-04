@@ -432,6 +432,15 @@ struct CopyReport {
     errors: Vec<String>,
 }
 
+/// Lado cuyas diferencias se van a seleccionar en la tabla de carpetas.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(crate) enum DiffSide {
+    #[default]
+    Both,
+    Left,
+    Right,
+}
+
 /// Modo de sincronización.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum SyncMode {
@@ -1321,6 +1330,8 @@ struct App {
     collapsed: HashSet<PathBuf>,
     /// Al terminar la próxima comparación, plegar todas las carpetas.
     collapse_next: bool,
+    /// Último lado elegido en «Seleccionar diferencias».
+    diff_side: DiffSide,
     /// Sitios remotos guardados y sus ventanas.
     sites: Vec<Profile>,
     site_editor: Option<SiteEditor>,
@@ -1412,6 +1423,7 @@ impl App {
             meta_check: true,
             collapsed: HashSet::new(),
             collapse_next: true,
+            diff_side: DiffSide::default(),
             sites: profiles::load_sites(),
             site_editor: None,
             site_manager: false,
@@ -3404,6 +3416,20 @@ impl App {
 
     // ───────────── Vista de carpetas ─────────────
 
+    /// Refresca el árbol de carpetas cargadas tras cambiar la selección de
+    /// diferencias: se reconstruye desde las entradas y solo quedan abiertas
+    /// las carpetas que contienen archivos seleccionados.
+    fn refresh_tree_for_selection(&mut self) {
+        let ancestors = ancestors_of(&self.entries, &self.selected);
+        self.collapsed = self
+            .entries
+            .iter()
+            .filter(|e| e.is_dir && !ancestors.contains(&e.rel))
+            .map(|e| e.rel.clone())
+            .collect();
+        self.fill_trees_from_entries();
+    }
+
     fn folders_view(&mut self, ui: &mut Ui) {
         #[cfg(test)]
         {
@@ -3442,7 +3468,7 @@ impl App {
         let (mut n_same, mut n_diff, mut n_meta, mut n_eol, mut n_left, mut n_right) =
             (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
         for e in &self.entries {
-            if e.is_dir {
+            if e.is_dir || !side_matches(e, self.diff_side) {
                 continue;
             }
             match e.status {
@@ -3474,7 +3500,7 @@ impl App {
 
         let busy = self.busy();
         let (mut want_copy, mut sel_diffs, mut sel_all, mut clear_sel, mut want_undo) =
-            (None::<bool>, false, false, false, false);
+            (None::<bool>, None::<DiffSide>, false, false, false);
         let mut want_delete: Option<Option<bool>> = None;
         let (mut expand_all, mut collapse_all) = (false, false);
         let mut root_manage: Option<(bool, ManageAct)> = None;
@@ -3536,9 +3562,35 @@ impl App {
             })
             .response
             .on_hover_text("Crea una carpeta o un archivo en la raíz de un lado");
-            if ui.button("Seleccionar diferencias").clicked() {
-                sel_diffs = true;
-            }
+            let current_side = self.diff_side;
+            ui.menu_button("Seleccionar diferencias", |ui| {
+                if ui
+                    .selectable_label(current_side == DiffSide::Both, "Ambos lados")
+                    .on_hover_text("Comportamiento habitual: se muestran y seleccionan todas las diferencias")
+                    .clicked()
+                {
+                    sel_diffs = Some(DiffSide::Both);
+                    ui.close_menu();
+                }
+                if ui
+                    .selectable_label(current_side == DiffSide::Left, "Diferencias del lado izquierdo")
+                    .on_hover_text("En el panel derecho solo se muestran las carpetas y archivos que también existen en el izquierdo")
+                    .clicked()
+                {
+                    sel_diffs = Some(DiffSide::Left);
+                    ui.close_menu();
+                }
+                if ui
+                    .selectable_label(current_side == DiffSide::Right, "Diferencias del lado derecho")
+                    .on_hover_text("En el panel izquierdo solo se muestran las carpetas y archivos que también existen en el derecho")
+                    .clicked()
+                {
+                    sel_diffs = Some(DiffSide::Right);
+                    ui.close_menu();
+                }
+            })
+            .response
+            .on_hover_text("Elige qué panel se usa como referencia para ocultar lo que no coincide");
             if ui
                 .button("Seleccionar todo")
                 .on_hover_text("Selecciona todas las filas visibles (también Ctrl+A)")
@@ -3598,22 +3650,20 @@ impl App {
                 focus: true,
             });
         }
-        if sel_diffs {
-            let gi_l = self.tree_l.gitignore.as_ref();
-            let gi_r = self.tree_r.gitignore.as_ref();
-            let hide_l = self.tree_l.hide_gitignored;
-            let hide_r = self.tree_r.hide_gitignored;
-            self.selected = self
-                .entries
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| {
-                    !e.is_dir
-                        && e.status != Status::Same
-                        && !crate::treeview::hidden_by_gitignore(e, gi_l, hide_l, gi_r, hide_r)
+        if let Some(side) = sel_diffs {
+            self.diff_side = side;
+            self.selected = {
+                let gi_l = self.tree_l.gitignore.as_ref();
+                let gi_r = self.tree_r.gitignore.as_ref();
+                let hide_l = self.tree_l.hide_gitignored;
+                let hide_r = self.tree_r.hide_gitignored;
+                diff_indices(&self.entries, side, |e| {
+                    crate::treeview::hidden_by_gitignore(e, gi_l, hide_l, gi_r, hide_r)
                 })
-                .map(|(i, _)| i)
-                .collect();
+            };
+            // El árbol de carpetas cargadas se recalcula para mostrar la selección.
+            self.refresh_tree_for_selection();
+            self.last_clicked = None;
         }
         if clear_sel {
             self.selected.clear();
@@ -3663,6 +3713,14 @@ impl App {
                     hide_below = None;
                 }
                 if crate::treeview::hidden_by_gitignore(e, gi_l, hide_gi_l, gi_r, hide_gi_r) {
+                    continue;
+                }
+                // Filtro por panel de referencia: se ocultan las entradas que no
+                // existen en el lado elegido (y todo su subárbol).
+                if !side_matches(e, self.diff_side) {
+                    if e.is_dir {
+                        hide_below = Some(e.depth);
+                    }
                     continue;
                 }
                 if self.only_diff {
@@ -4253,6 +4311,61 @@ fn chip(ui: &mut Ui, text: &str, fill: Color32, fg: Color32) -> egui::Response {
         .response
 }
 
+/// ¿Existe esta entrada en el lado de referencia?
+///
+/// Con `Both` todo pasa. Con `Left`/`Right` se ocultan las entradas que solo
+/// existen en el panel opuesto, de modo que cada panel muestra únicamente lo
+/// que coincide con el otro lado.
+pub(crate) fn side_matches(e: &Entry, side: DiffSide) -> bool {
+    match side {
+        DiffSide::Both => true,
+        DiffSide::Left => e.left.is_some(),
+        DiffSide::Right => e.right.is_some(),
+    }
+}
+
+/// Índices de las filas con diferencias del lado pedido.
+///
+/// «Ambos» toma toda diferencia; «Izquierda» y «Derecha» se quedan con las
+/// filas que existen en ese lado (las que solo están en el otro se descartan).
+fn diff_indices(
+    entries: &[Entry],
+    side: DiffSide,
+    is_hidden: impl Fn(&Entry) -> bool,
+) -> BTreeSet<usize> {
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            if e.is_dir || e.status == Status::Same || is_hidden(e) || !side_matches(e, side) {
+                return false;
+            }
+            true
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Carpetas que contienen alguna de las filas seleccionadas (y sus ancestros).
+fn ancestors_of(entries: &[Entry], selected: &BTreeSet<usize>) -> HashSet<PathBuf> {
+    let mut out = HashSet::new();
+    for &i in selected {
+        let Some(e) = entries.get(i) else { continue };
+        let mut path = e.rel.clone();
+        while let Some(parent) = path.parent() {
+            if parent.as_os_str().is_empty() {
+                break;
+            }
+            let parent = parent.to_path_buf();
+            if !out.insert(parent.clone()) {
+                break;
+            }
+            path = parent;
+        }
+    }
+    out
+}
+
 /// Tarjeta de información de git de un lado. Devuelve la rama pulsada, si hay.
 fn git_card(ui: &mut Ui, id: &str, info: &Option<GitInfo>, remote: Option<&str>) -> Option<String> {
     let dark = ui.visuals().dark_mode;
@@ -4643,6 +4756,77 @@ mod tests {
         assert!(app.collapsed.contains(&PathBuf::from("a")));
         assert!(app.collapsed.contains(&PathBuf::from("b")));
         assert!(!app.collapsed.contains(&PathBuf::from("a/x.txt")));
+    }
+
+    #[test]
+    fn oculta_entradas_del_panel_opuesto() {
+        use super::{side_matches, DiffSide};
+        let m = || Some(Meta::default());
+        let izq = entry("a.txt", false, m(), None, Status::LeftOnly);
+        let der = entry("b.txt", false, None, m(), Status::RightOnly);
+        let ambos = entry("c.txt", false, m(), m(), Status::Same);
+
+        assert!(side_matches(&izq, DiffSide::Both));
+        assert!(side_matches(&der, DiffSide::Both));
+        assert!(side_matches(&ambos, DiffSide::Both));
+
+        // Con referencia izquierda, lo que solo existe a la derecha se oculta.
+        assert!(side_matches(&izq, DiffSide::Left));
+        assert!(!side_matches(&der, DiffSide::Left));
+        assert!(side_matches(&ambos, DiffSide::Left));
+
+        // Y al revés con referencia derecha.
+        assert!(!side_matches(&izq, DiffSide::Right));
+        assert!(side_matches(&der, DiffSide::Right));
+        assert!(side_matches(&ambos, DiffSide::Right));
+    }
+
+    #[test]
+    fn seleccionar_diferencias_por_lado() {
+        use super::{ancestors_of, diff_indices, DiffSide};
+        let m = || Some(Meta::default());
+        let entries = vec![
+            entry("a.txt", false, m(), None, Status::LeftOnly),
+            entry("b.txt", false, None, m(), Status::RightOnly),
+            entry("c.txt", false, m(), m(), Status::Different),
+            entry("d.txt", false, m(), m(), Status::Same),
+            entry("src/e.txt", false, m(), None, Status::LeftOnly),
+        ];
+        let all = |_: &Entry| false;
+
+        assert_eq!(diff_indices(&entries, DiffSide::Both, all).len(), 4);
+        assert_eq!(diff_indices(&entries, DiffSide::Left, all).len(), 3);
+        assert_eq!(diff_indices(&entries, DiffSide::Right, all).len(), 2);
+
+        // Un archivo oculto por .gitignore no se selecciona en ningún modo.
+        let hidden = |e: &Entry| e.rel == PathBuf::from("c.txt");
+        assert_eq!(diff_indices(&entries, DiffSide::Both, hidden).len(), 3);
+
+        let anc = ancestors_of(&entries, &diff_indices(&entries, DiffSide::Left, all));
+        assert!(anc.contains(&PathBuf::from("src")));
+        assert!(!anc.contains(&PathBuf::from("docs")));
+    }
+
+    #[test]
+    fn refrescar_arbol_tras_seleccionar_diferencias() {
+        use std::collections::BTreeSet;
+        let m = || Some(Meta::default());
+        let entries = vec![
+            entry("src", true, m(), m(), Status::Same),
+            entry("src/e.txt", false, m(), None, Status::LeftOnly),
+            entry("docs", true, m(), m(), Status::Same),
+            entry("docs/f.txt", false, None, m(), Status::RightOnly),
+        ];
+        let mut app = super::App::new();
+        app.entries = entries;
+        app.selected = BTreeSet::from([1]); // solo src/e.txt
+        app.refresh_tree_for_selection();
+
+        assert!(app.collapsed.contains(&PathBuf::from("docs")));
+        assert!(!app.collapsed.contains(&PathBuf::from("src")));
+        // El árbol se reconstruye solo con el primer nivel.
+        assert_eq!(app.tree_l.rows.len(), 2);
+        assert_eq!(app.tree_r.rows.len(), 2);
     }
 
     #[test]

@@ -4,7 +4,10 @@
 //! en el panel, sin esperar a pulsar «Comparar».
 
 use crate::scan::{Entry, Meta, Status};
-use crate::{paint_side, status_color, status_text, App, DeletePrompt, ManageAct, ManagePrompt, ORANGE};
+use crate::{
+    paint_side, side_matches, status_color, status_text, App, DeletePrompt, DiffSide, ManageAct,
+    ManagePrompt, ORANGE,
+};
 use eframe::egui::{self, vec2, FontId, Frame, RichText, Sense, Stroke, Ui};
 use crate::remote;
 use ignore::gitignore::Gitignore;
@@ -548,9 +551,24 @@ impl App {
         let spec_l_label = self.spec_l.as_ref().map(|s| s.describe()).unwrap_or_default();
         let spec_r_label = self.spec_r.as_ref().map(|s| s.describe()).unwrap_or_default();
         
+        // Filtro por panel de referencia: el lado opuesto solo muestra lo que
+        // también existe en el lado elegido.
+        let present: HashSet<PathBuf> = entries
+            .iter()
+            .filter(|e| side_matches(e, self.diff_side))
+            .map(|e| e.rel.clone())
+            .collect();
+        let mut rows_l = self.tree_l.rows.clone();
+        let mut rows_r = self.tree_r.rows.clone();
+        match self.diff_side {
+            DiffSide::Both => {}
+            DiffSide::Left => rows_r.retain(|r| present.contains(&r.rel)),
+            DiffSide::Right => rows_l.retain(|r| present.contains(&r.rel)),
+        }
+
         // Aplica filtro .gitignore antes de mostrar
-        let filtered_l = filter_gitignored(&self.tree_l.rows, self.tree_l.gitignore.as_ref(), self.tree_l.hide_gitignored);
-        let filtered_r = filter_gitignored(&self.tree_r.rows, self.tree_r.gitignore.as_ref(), self.tree_r.hide_gitignored);
+        let filtered_l = filter_gitignored(&rows_l, self.tree_l.gitignore.as_ref(), self.tree_l.hide_gitignored);
+        let filtered_r = filter_gitignored(&rows_r, self.tree_r.gitignore.as_ref(), self.tree_r.hide_gitignored);
         
         // Guardamos las filas filtradas temporalmente para el árbol
         let orig_l = std::mem::replace(&mut self.tree_l.rows, filtered_l);
