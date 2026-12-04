@@ -91,6 +91,34 @@ pub trait Fs: Send {
     /// `(nombre, es_carpeta)` ordenado con las carpetas primero. Se usa para el
     /// explorador de carpetas remotas.
     fn list_dir(&mut self, rel: &Path, cancel: &AtomicBool) -> Result<Vec<(String, bool)>, String>;
+    /// Lista solo el contenido inmediato de `rel` con sus metadatos. Es la base
+    /// del árbol diferido de los paneles: cada carpeta se carga al desplegarla.
+    /// La implementación por defecto reutiliza `list_dir` y `stat`.
+    fn list_children(
+        &mut self,
+        rel: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<(PathBuf, bool, Meta)>, String> {
+        let items = self.list_dir(rel, cancel)?;
+        let mut out = Vec::with_capacity(items.len());
+        for (name, is_dir) in items {
+            if cancelled(cancel) {
+                return Err(CANCELLED.into());
+            }
+            let path = rel.join(&name);
+            let st = self.stat(&path);
+            out.push((
+                path,
+                is_dir,
+                Meta {
+                    size: st.size,
+                    modified: st.modified,
+                    mode: st.mode,
+                },
+            ));
+        }
+        Ok(out)
+    }
     /// Ruta absoluta del directorio `rel` según el servidor. Permite subir desde
     /// la carpeta de inicio (por ejemplo, el home) hasta la raíz.
     fn real_dir(&mut self, rel: &Path) -> Result<String, String>;
@@ -195,6 +223,26 @@ fn sort_rows(rows: &mut [(String, bool)]) {
     });
 }
 
+/// Ordena el contenido inmediato de una carpeta: carpetas primero, luego por
+/// nombre sin distinguir mayúsculas.
+fn sort_children(rows: &mut [(PathBuf, bool, Meta)]) {
+    rows.sort_by(|a, b| {
+        b.1.cmp(&a.1).then_with(|| {
+            let an = a
+                .0
+                .file_name()
+                .map(|n| n.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            let bn = b
+                .0
+                .file_name()
+                .map(|n| n.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            an.cmp(&bn)
+        })
+    });
+}
+
 /// Normaliza una ruta remota absoluta: sin barra final (salvo la raíz).
 fn normalize_remote(s: &str) -> String {
     let t = s.trim();
@@ -256,6 +304,37 @@ impl Fs for LocalFs {
             out.push((name, is_dir));
         }
         sort_rows(&mut out);
+        Ok(out)
+    }
+
+    fn list_children(
+        &mut self,
+        rel: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<(PathBuf, bool, Meta)>, String> {
+        let dir = self.root.join(rel);
+        let rd = fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut out = Vec::new();
+        for entry in rd.flatten() {
+            if cancelled(cancel) {
+                return Err(CANCELLED.into());
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name == ".git" {
+                continue;
+            }
+            let Ok(md) = entry.metadata() else { continue };
+            out.push((
+                rel.join(&name),
+                md.is_dir(),
+                Meta {
+                    size: md.len(),
+                    modified: md.modified().ok(),
+                    mode: mode_of(&md),
+                },
+            ));
+        }
+        sort_children(&mut out);
         Ok(out)
     }
 
@@ -416,6 +495,54 @@ impl Fs for GitFs {
             out.push((name.to_string(), entry.kind() == Some(ObjectType::Tree)));
         }
         sort_rows(&mut out);
+        Ok(out)
+    }
+
+    fn list_children(
+        &mut self,
+        rel: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<(PathBuf, bool, Meta)>, String> {
+        if cancelled(cancel) {
+            return Err(CANCELLED.into());
+        }
+        let root = self.repo.find_tree(self.tree).map_err(|e| e.to_string())?;
+        let tree = if rel.as_os_str().is_empty() {
+            root
+        } else {
+            let entry = root.get_path(rel).map_err(|e| e.to_string())?;
+            self.repo.find_tree(entry.id()).map_err(|e| e.to_string())?
+        };
+        let mut out = Vec::new();
+        for entry in tree.iter() {
+            if cancelled(cancel) {
+                return Err(CANCELLED.into());
+            }
+            let Some(name) = entry.name() else { continue };
+            if name == ".git" {
+                continue;
+            }
+            let is_dir = entry.kind() == Some(ObjectType::Tree);
+            let size = if is_dir {
+                0
+            } else {
+                self.repo
+                    .find_blob(entry.id())
+                    .map(|b| b.size() as u64)
+                    .unwrap_or(0)
+            };
+            let mode = Some((entry.filemode() as u32) & 0o777);
+            out.push((
+                rel.join(name),
+                is_dir,
+                Meta {
+                    size,
+                    modified: self.time,
+                    mode,
+                },
+            ));
+        }
+        sort_children(&mut out);
         Ok(out)
     }
 
@@ -621,6 +748,44 @@ impl Fs for SftpFs {
         Ok(out)
     }
 
+    fn list_children(
+        &mut self,
+        rel: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<(PathBuf, bool, Meta)>, String> {
+        if cancelled(cancel) {
+            return Err(CANCELLED.into());
+        }
+        let abs = rjoin(&self.root, rel);
+        let items = self
+            .sftp
+            .readdir(Path::new(&abs))
+            .map_err(|e| format!("{abs}: {e}"))?;
+        let mut out = Vec::new();
+        for (p, st) in items {
+            if cancelled(cancel) {
+                return Err(CANCELLED.into());
+            }
+            let Some(name) = p.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                continue;
+            };
+            if name == "." || name == ".." || name == ".git" {
+                continue;
+            }
+            out.push((
+                rel.join(&name),
+                st.is_dir(),
+                Meta {
+                    size: st.size.unwrap_or(0),
+                    modified: st.mtime.map(|t| UNIX_EPOCH + Duration::from_secs(t)),
+                    mode: st.perm.map(|m| m & 0o7777),
+                },
+            ));
+        }
+        sort_children(&mut out);
+        Ok(out)
+    }
+
     fn real_dir(&mut self, rel: &Path) -> Result<String, String> {
         let abs = rjoin(&self.root, rel);
         let p = self
@@ -803,6 +968,43 @@ impl Fs for FtpFs {
         Ok(out)
     }
 
+    fn list_children(
+        &mut self,
+        rel: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<(PathBuf, bool, Meta)>, String> {
+        if cancelled(cancel) {
+            return Err(CANCELLED.into());
+        }
+        let abs = rjoin(&self.root, rel);
+        let lines = self
+            .ftp
+            .list(Some(abs.as_str()))
+            .map_err(|e| format!("{abs}: {e}"))?;
+        let mut out = Vec::new();
+        for line in lines {
+            if cancelled(cancel) {
+                return Err(CANCELLED.into());
+            }
+            let Ok(f) = FtpEntry::try_from(line.as_str()) else { continue };
+            let name = f.name().to_string();
+            if name == "." || name == ".." || name == ".git" {
+                continue;
+            }
+            out.push((
+                rel.join(&name),
+                f.is_directory(),
+                Meta {
+                    size: f.size() as u64,
+                    modified: Some(f.modified()),
+                    mode: None,
+                },
+            ));
+        }
+        sort_children(&mut out);
+        Ok(out)
+    }
+
     fn real_dir(&mut self, rel: &Path) -> Result<String, String> {
         // FTP no ofrece realpath portable: la carpeta de inicio es `PWD`; si la
         // raíz configurada es relativa, se une a esa carpeta de inicio.
@@ -926,6 +1128,38 @@ mod tests {
         fs::create_dir_all(dir.join("Alfa/hija")).unwrap();
         let rows = f.list_dir(Path::new("Alfa"), &cancel).unwrap();
         assert_eq!(rows, vec![("hija".to_string(), true)]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn listado_diferido_solo_carga_un_nivel() {
+        let dir = tmpdir("lazy");
+        fs::create_dir_all(dir.join("padre/hija")).unwrap();
+        fs::write(dir.join("padre/hija/fondo.txt"), b"x").unwrap();
+        fs::write(dir.join("raiz.txt"), b"hola").unwrap();
+        let mut f = LocalFs { root: dir.clone() };
+
+        let cancel = AtomicBool::new(false);
+        let raiz = f.list_children(Path::new(""), &cancel).unwrap();
+        // La raíz solo devuelve el primer nivel, no el contenido de «padre».
+        let nombres: Vec<_> = raiz
+            .iter()
+            .map(|(p, _, _)| p.to_string_lossy().to_string())
+            .collect();
+        assert_eq!(nombres, vec!["padre", "raiz.txt"]);
+        assert!(raiz.iter().all(|(p, _, _)| p != Path::new("padre/hija/fondo.txt")));
+
+        // Al desplegar «padre» se cargan sus hijos inmediatos con metadatos.
+        let hijos = f.list_children(Path::new("padre"), &cancel).unwrap();
+        assert_eq!(hijos.len(), 1);
+        assert_eq!(hijos[0].0, PathBuf::from("padre/hija"));
+        assert!(hijos[0].1, "hija debe ser carpeta");
+
+        let archivo = f.list_children(Path::new("padre/hija"), &cancel).unwrap();
+        assert_eq!(archivo.len(), 1);
+        assert_eq!(archivo[0].0, PathBuf::from("padre/hija/fondo.txt"));
+        assert_eq!(archivo[0].2.size, 1);
 
         let _ = fs::remove_dir_all(&dir);
     }

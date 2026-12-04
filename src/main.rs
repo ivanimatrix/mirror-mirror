@@ -1319,6 +1319,8 @@ struct App {
     meta_check: bool,
     /// Carpetas contraídas en la tabla de comparación.
     collapsed: HashSet<PathBuf>,
+    /// Al terminar la próxima comparación, plegar todas las carpetas.
+    collapse_next: bool,
     /// Sitios remotos guardados y sus ventanas.
     sites: Vec<Profile>,
     site_editor: Option<SiteEditor>,
@@ -1409,6 +1411,7 @@ impl App {
             diff_wrap: false,
             meta_check: true,
             collapsed: HashSet::new(),
+            collapse_next: true,
             sites: profiles::load_sites(),
             site_editor: None,
             site_manager: false,
@@ -1481,6 +1484,7 @@ impl App {
                 return;
             }
         };
+        self.collapse_next = true;
         self.run_scan(sl, sr, ctx);
     }
 
@@ -1490,6 +1494,7 @@ impl App {
             return;
         }
         if let (Some(l), Some(r)) = (self.spec_l.clone(), self.spec_r.clone()) {
+            self.collapse_next = false;
             self.run_scan(l, r, ctx);
         }
     }
@@ -1507,6 +1512,7 @@ impl App {
         if self.spec_l.as_ref() == Some(&l) && self.spec_r.as_ref() == Some(&r) {
             return false; // ya se comparó exactamente esto
         }
+        self.collapse_next = true;
         self.run_scan(l, r, ctx);
         true
     }
@@ -1589,6 +1595,16 @@ impl App {
                     self.content_cache = None;
                     self.git_l = res.git_l;
                     self.git_r = res.git_r;
+                    // Vista inicial plegada: solo se muestran las raíces.
+                    if self.collapse_next {
+                        self.collapsed = self
+                            .entries
+                            .iter()
+                            .filter(|e| e.is_dir)
+                            .map(|e| e.rel.clone())
+                            .collect();
+                        self.collapse_next = false;
+                    }
                     self.fill_trees_from_entries();
                     self.tree_mode = false;
                 }
@@ -1638,7 +1654,6 @@ impl App {
                     self.last_clicked = None;
                     self.tree_selected.clear();
                     self.tree_anchor = None;
-                    self.collapsed.clear();
                     if self.tree_mode || self.entries.is_empty() {
                         // Borrado desde el modo árbol: se vuelven a listar los lados.
                         self.list_side(true, ctx);
@@ -3096,6 +3111,7 @@ impl App {
         if let Some(x) = br {
             sr = x;
         }
+        self.collapse_next = true;
         self.run_scan(sl, sr, ctx);
         if !notes.is_empty() {
             self.carry_msg = format!("{}. ", notes.join(". "));
@@ -3134,6 +3150,7 @@ impl App {
             },
         };
         let (sl, sr) = if left { (new, r) } else { (l, new) };
+        self.collapse_next = true;
         self.run_scan(sl, sr, ctx);
     }
 
@@ -4597,6 +4614,35 @@ mod tests {
             excl
         ));
         assert!(!match_exclusions(PathBuf::from("src/main.rs").as_path(), excl));
+    }
+
+    #[test]
+    fn la_comparacion_abre_con_las_carpetas_plegadas() {
+        use super::egui;
+        use std::sync::mpsc::channel;
+        let m = || Some(Meta::default());
+        let entries = vec![
+            entry("a", true, m(), m(), Status::Same),
+            entry("a/x.txt", false, m(), m(), Status::Same),
+            entry("b", true, m(), m(), Status::Same),
+        ];
+        let mut app = super::App::new();
+        app.collapse_next = true;
+        let (tx, rx) = channel();
+        app.rx = Some(rx);
+        app.scanning = true;
+        tx.send(Ok(super::ScanResult {
+            entries,
+            git_l: None,
+            git_r: None,
+        }))
+        .unwrap();
+        let ctx = egui::Context::default();
+        app.poll(&ctx);
+        // Las carpetas de la tabla quedan plegadas; los archivos no se pliegan.
+        assert!(app.collapsed.contains(&PathBuf::from("a")));
+        assert!(app.collapsed.contains(&PathBuf::from("b")));
+        assert!(!app.collapsed.contains(&PathBuf::from("a/x.txt")));
     }
 
     #[test]

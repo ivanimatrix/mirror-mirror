@@ -85,6 +85,22 @@ pub fn hidden_by_gitignore(
     (hl.is_some() || hr.is_some()) && hl.unwrap_or(true) && hr.unwrap_or(true)
 }
 
+/// Inserta las filas hijas justo debajo de su carpeta y actualiza el estado lazy.
+fn insert_children(tree: &mut SideTree, dir: &Path, rows: Vec<TreeRow>) {
+    tree.loaded.insert(dir.to_path_buf());
+    let Some(pos) = tree.rows.iter().position(|r| r.rel == dir) else {
+        return;
+    };
+    if tree.expand_all {
+        for r in &rows {
+            if r.is_dir {
+                tree.expanded.insert(r.rel.clone());
+            }
+        }
+    }
+    tree.rows.splice(pos + 1..pos + 1, rows);
+}
+
 #[derive(Clone)]
 pub struct TreeRow {
     pub rel: PathBuf,
@@ -103,6 +119,12 @@ pub struct SideTree {
     pub label: String,
     /// Carpetas desplegadas (como en un explorador de archivos). Por defecto todas contraídas.
     pub expanded: HashSet<PathBuf>,
+    /// Carpetas cuyo contenido inmediato ya se cargó (incluye la raíz vacía).
+    pub loaded: HashSet<PathBuf>,
+    /// Carpetas cuyo contenido se está pidiendo en segundo plano.
+    pub loading_dirs: HashSet<PathBuf>,
+    /// «Expandir todo»: las carpetas que se carguen se desplegarán solas.
+    pub expand_all: bool,
     /// Matcher para .gitignore (si el lado es un repo git local).
     pub gitignore: Option<Gitignore>,
     /// Si true, oculta archivos/carpetas que coincidan con .gitignore.
@@ -114,6 +136,8 @@ pub struct TreeMsg {
     pub left: bool,
     /// Se descarta si ya hay un listado más reciente de ese lado.
     pub gen: u64,
+    /// Carpeta listada; vacía para la raíz.
+    pub dir: PathBuf,
     pub res: Result<(Vec<TreeRow>, Option<Gitignore>), String>,
 }
 
@@ -139,6 +163,11 @@ impl App {
         tree.loading = true;
         tree.error = None;
         tree.label = spec.describe();
+        tree.rows.clear();
+        tree.expanded.clear();
+        tree.loaded.clear();
+        tree.loading_dirs.clear();
+        tree.expand_all = false;
         self.tree_mode = true;
         self.tree_selected.clear();
         self.tree_anchor = None;
@@ -150,18 +179,17 @@ impl App {
             let run = || -> Result<(Vec<TreeRow>, Option<Gitignore>), String> {
                 let cancel = Arc::new(AtomicBool::new(false));
                 let mut fs = remote::connect(&spec)?;
-                let listing = fs.list(&cancel)?;
-                
+                // Solo el primer nivel: el resto se carga al desplegar cada carpeta.
+                let listing = fs.list_children(Path::new(""), &cancel)?;
                 // Si es un sistema de archivos local, intenta cargar .gitignore
                 let gitignore = if let Some(local_path) = fs.local_path(Path::new("")) {
                     load_gitignore(&local_path)
                 } else {
                     None
                 };
-                
                 let rows = listing
                     .into_iter()
-                    .map(|(rel, (is_dir, meta))| TreeRow {
+                    .map(|(rel, is_dir, meta)| TreeRow {
                         depth: rel.components().count().saturating_sub(1),
                         rel,
                         is_dir,
@@ -169,49 +197,78 @@ impl App {
                         modified: meta.modified,
                     })
                     .collect();
-                
                 Ok((rows, gitignore))
             };
-            let _ = tx.send(TreeMsg { left, gen, res: run() });
+            let _ = tx.send(TreeMsg {
+                left,
+                gen,
+                dir: PathBuf::new(),
+                res: run(),
+            });
             ctx.request_repaint();
         });
     }
 
-    /// Recibe los listados que terminaron.
+    /// Recibe los listados que terminaron (raíz o una carpeta desplegada).
     pub fn poll_trees(&mut self) {
         while let Ok(msg) = self.tree_rx.try_recv() {
-            let (current, tree) = if msg.left {
-                (self.tree_gen_l, &mut self.tree_l)
+            let current = if msg.left {
+                self.tree_gen_l
             } else {
-                (self.tree_gen_r, &mut self.tree_r)
+                self.tree_gen_r
             };
             if msg.gen != current {
                 continue;
             }
-            tree.loading = false;
+            let tree = if msg.left { &mut self.tree_l } else { &mut self.tree_r };
+            tree.loading_dirs.remove(&msg.dir);
+            let is_root = msg.dir.as_os_str().is_empty();
+            if is_root {
+                tree.loading = false;
+            }
             match msg.res {
                 Ok((rows, gitignore)) => {
-                    self.msg = format!("{} elementos listados", rows.len());
-                    tree.rows = rows;
-                    tree.gitignore = gitignore;
-                    tree.error = None;
+                    if is_root {
+                        self.msg = format!("{} elementos en la raíz", rows.len());
+                        tree.rows = rows;
+                        tree.expanded.clear();
+                        tree.loaded.clear();
+                        tree.loaded.insert(PathBuf::new());
+                        tree.loading_dirs.clear();
+                        tree.expand_all = false;
+                        tree.gitignore = gitignore;
+                        tree.error = None;
+                    } else {
+                        insert_children(tree, &msg.dir, rows);
+                    }
                 }
                 Err(e) => {
-                    tree.rows.clear();
-                    tree.gitignore = None;
-                    tree.error = Some(e);
+                    if is_root {
+                        tree.rows.clear();
+                        tree.expanded.clear();
+                        tree.loaded.clear();
+                        tree.loading_dirs.clear();
+                        tree.gitignore = None;
+                        tree.error = Some(e);
+                    } else {
+                        // Evita reintentar en bucle una carpeta que no se pudo listar.
+                        tree.loaded.insert(msg.dir.clone());
+                        self.msg = e;
+                    }
                 }
             }
             self.tree_mode = true;
         }
     }
 
-    /// Tras una comparación, el listado de cada lado se deduce de sus resultados.
+    /// Tras una comparación, el primer nivel de cada lado se deduce de sus
+    /// resultados. Los niveles siguientes se cargan al desplegar (árbol diferido).
     pub fn fill_trees_from_entries(&mut self) {
         for left in [true, false] {
             let rows: Vec<TreeRow> = self
                 .entries
                 .iter()
+                .filter(|e| e.depth == 0)
                 .filter_map(|e| {
                     let m = if left { &e.left } else { &e.right };
                     m.as_ref().map(|m| TreeRow {
@@ -238,6 +295,72 @@ impl App {
             tree.gitignore = gitignore;
             tree.loading = false;
             tree.error = None;
+            tree.expanded.clear();
+            tree.loaded.clear();
+            tree.loaded.insert(PathBuf::new());
+            tree.loading_dirs.clear();
+            tree.expand_all = false;
+        }
+    }
+
+    /// Pide en segundo plano el contenido de las carpetas desplegadas que aún
+    /// no se han cargado. Así el árbol crece solo cuando el usuario lo pide.
+    fn ensure_tree_loaded(&mut self, left: bool, ctx: &egui::Context) {
+        let tree = if left { &mut self.tree_l } else { &mut self.tree_r };
+        if tree.loading {
+            return;
+        }
+        let mut want: Vec<PathBuf> = if tree.expand_all {
+            tree.rows
+                .iter()
+                .filter(|r| r.is_dir)
+                .map(|r| r.rel.clone())
+                .collect()
+        } else {
+            tree.expanded.iter().cloned().collect()
+        };
+        want.retain(|d| !tree.loaded.contains(d) && !tree.loading_dirs.contains(d));
+        // No abrir demasiadas peticiones a la vez (sobre todo en servidores remotos).
+        let libres = 4usize.saturating_sub(tree.loading_dirs.len());
+        want.truncate(libres);
+        if want.is_empty() {
+            return;
+        }
+        let spec = if left { self.spec_l.clone() } else { self.spec_r.clone() };
+        let Some(spec) = spec else {
+            return;
+        };
+        let gen = if left { self.tree_gen_l } else { self.tree_gen_r };
+        for dir in want {
+            tree.loading_dirs.insert(dir.clone());
+            let tx = self.tree_tx.clone();
+            let ctx = ctx.clone();
+            let spec = spec.clone();
+            std::thread::spawn(move || {
+                let res = (|| -> Result<(Vec<TreeRow>, Option<Gitignore>), String> {
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    let mut fs = remote::connect(&spec)?;
+                    let children = fs.list_children(&dir, &cancel)?;
+                    let rows = children
+                        .into_iter()
+                        .map(|(rel, is_dir, meta)| TreeRow {
+                            depth: rel.components().count().saturating_sub(1),
+                            rel,
+                            is_dir,
+                            size: meta.size,
+                            modified: meta.modified,
+                        })
+                        .collect();
+                    Ok((rows, None))
+                })();
+                let _ = tx.send(TreeMsg {
+                    left,
+                    gen,
+                    dir,
+                    res,
+                });
+                ctx.request_repaint();
+            });
         }
     }
 
@@ -475,6 +598,10 @@ impl App {
         // Restauramos las filas originales
         self.tree_l.rows = orig_l;
         self.tree_r.rows = orig_r;
+        // Carga diferida: pide el contenido de las carpetas recién desplegadas.
+        let ctx = ui.ctx().clone();
+        self.ensure_tree_loaded(true, &ctx);
+        self.ensure_tree_loaded(false, &ctx);
         // Abre el diálogo de borrado por lotes para la selección del árbol.
         if let Some(side) = want_delete {
             let mut rows: Vec<(PathBuf, bool, bool, bool)> = Vec::new();
@@ -549,9 +676,11 @@ fn tree_side(
         }
     });
     if expand_all {
-        t.expanded = t.rows.iter().filter(|r| r.is_dir).map(|r| r.rel.clone()).collect();
+        t.expand_all = true;
+        t.expanded.extend(t.rows.iter().filter(|r| r.is_dir).map(|r| r.rel.clone()));
     }
     if collapse_all {
+        t.expand_all = false;
         t.expanded.clear();
     }
 
@@ -769,6 +898,9 @@ fn tree_side(
     if let Some(rel) = toggle {
         if !t.expanded.remove(&rel) {
             t.expanded.insert(rel);
+        } else {
+            // Al contraer manualmente se abandona «Expandir todo».
+            t.expand_all = false;
         }
     }
     if let Some((i, act)) = menu_manage {
