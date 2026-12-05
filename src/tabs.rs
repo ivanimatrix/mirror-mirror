@@ -778,6 +778,7 @@ impl App {
                             ("Ctrl+Mayús+D", "Diferencias del lado izquierdo: oculta lo que solo existe a la derecha"),
                             ("Ctrl+Alt+D", "Diferencias del lado derecho: oculta lo que solo existe a la izquierda"),
                             ("Ctrl+Mayús+S", "Sincronización: simular y aplicar cambios"),
+                            ("Ctrl+F", "Buscar carpetas o archivos en ambos paneles"),
                             ("Clic / Ctrl+clic / Mayús+clic", "Seleccionar / añadir / seleccionar un rango"),
                             ("Doble clic", "Abrir un archivo en su propia pestaña"),
                             ("Clic derecho", "Menú de acciones del lado pulsado"),

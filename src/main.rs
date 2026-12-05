@@ -27,7 +27,7 @@ use scan::{Entry, Meta, Status};
 use tabs::{ExtChange, FileRef, FileTab, PathPrompt, PendingSave, TabConfirm};
 use sites::SiteEditor;
 use treeview::{SideTree, TreeMsg};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -439,6 +439,38 @@ pub(crate) enum DiffSide {
     Both,
     Left,
     Right,
+}
+
+/// Una coincidencia del buscador de carpetas/archivos.
+#[derive(Clone)]
+struct SearchMatch {
+    rel: PathBuf,
+    is_dir: bool,
+    left: bool,
+    right: bool,
+    /// Índice en `App::entries` cuando se busca en la tabla de comparación.
+    entry: Option<usize>,
+}
+
+/// Estado del diálogo de búsqueda en la vista de carpetas.
+struct SearchPrompt {
+    query: String,
+    last_query: String,
+    matches: Vec<SearchMatch>,
+    sel: usize,
+    focus: bool,
+}
+
+impl SearchPrompt {
+    fn new() -> Self {
+        Self {
+            query: String::new(),
+            last_query: String::new(),
+            matches: Vec::new(),
+            sel: 0,
+            focus: true,
+        }
+    }
 }
 
 /// Modo de sincronización.
@@ -1258,6 +1290,7 @@ struct DbgRects {
     toolbar_delete: Option<Rect>,
     dialog_delete: Option<Rect>,
     context_delete: Option<Rect>,
+    search_button: Option<Rect>,
 }
 
 struct App {
@@ -1305,6 +1338,10 @@ struct App {
     properties: Option<PropertiesDialog>,
     /// Diálogo de sincronización (dry-run + confirmación).
     sync_prompt: Option<SyncPrompt>,
+    /// Buscador de carpetas y archivos en la vista de comparación.
+    search_prompt: Option<SearchPrompt>,
+    /// Fila de la tabla a la que hay que desplazarse tras una búsqueda.
+    scroll_to_entry: Option<usize>,
     op_rx: Option<Receiver<Result<OpOutcome, String>>>,
     journal: Vec<SaveRecord>,
     pending_save: Option<PendingSave>,
@@ -1406,6 +1443,8 @@ impl App {
             remote_browse: None,
             properties: None,
             sync_prompt: None,
+            search_prompt: None,
+            scroll_to_entry: None,
             op_rx: None,
             journal: Vec::new(),
             pending_save: None,
@@ -3430,12 +3469,253 @@ impl App {
         self.fill_trees_from_entries();
     }
 
+    /// Busca carpetas y archivos por nombre o ruta en ambos lados.
+    fn search_matches(&self, query: &str) -> Vec<SearchMatch> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let mut found: BTreeMap<PathBuf, SearchMatch> = BTreeMap::new();
+        if !self.entries.is_empty() {
+            for (i, e) in self.entries.iter().enumerate() {
+                let name = e
+                    .rel
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                let full = e.rel.to_string_lossy().to_lowercase();
+                if name.contains(&q) || full.contains(&q) {
+                    found.insert(
+                        e.rel.clone(),
+                        SearchMatch {
+                            rel: e.rel.clone(),
+                            is_dir: e.is_dir,
+                            left: e.left.is_some(),
+                            right: e.right.is_some(),
+                            entry: Some(i),
+                        },
+                    );
+                }
+            }
+        } else {
+            // Modo árbol: las filas ya cargadas de cada panel.
+            for (left, rows) in [(true, &self.tree_l.rows), (false, &self.tree_r.rows)] {
+                for r in rows {
+                    let name = r
+                        .rel
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_lowercase())
+                        .unwrap_or_default();
+                    let full = r.rel.to_string_lossy().to_lowercase();
+                    if name.contains(&q) || full.contains(&q) {
+                        let m = found.entry(r.rel.clone()).or_insert(SearchMatch {
+                            rel: r.rel.clone(),
+                            is_dir: r.is_dir,
+                            left: false,
+                            right: false,
+                            entry: None,
+                        });
+                        if left {
+                            m.left = true;
+                        } else {
+                            m.right = true;
+                        }
+                    }
+                }
+            }
+        }
+        let rank = |name: &str| {
+            if name == q {
+                0
+            } else if name.starts_with(&q) {
+                1
+            } else {
+                2
+            }
+        };
+        let mut out: Vec<SearchMatch> = found.into_values().collect();
+        out.sort_by(|a, b| {
+            let an = a
+                .rel
+                .file_name()
+                .map(|n| n.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            let bn = b
+                .rel
+                .file_name()
+                .map(|n| n.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            rank(&an).cmp(&rank(&bn)).then(an.cmp(&bn)).then(a.rel.cmp(&b.rel))
+        });
+        out.truncate(100);
+        out
+    }
+
+    /// Diálogo modal con coincidencias incrementales.
+    fn search_window(&mut self, ctx: &egui::Context) {
+        let Some(mut p) = self.search_prompt.take() else {
+            return;
+        };
+        let query_changed = p.query != p.last_query;
+        if query_changed {
+            p.matches = self.search_matches(&p.query);
+            p.sel = 0;
+            p.last_query = p.query.clone();
+        }
+        let mut close = false;
+        let mut accept: Option<SearchMatch> = None;
+        let mut scroll_selected = query_changed;
+        let focus = p.focus;
+        p.focus = false;
+
+        egui::Window::new("Buscar carpetas y archivos")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(540.0);
+                ui.horizontal(|ui| {
+                    ui.label("Buscar:");
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut p.query)
+                            .desired_width(400.0)
+                            .hint_text("Nombre o ruta…"),
+                    );
+                    if focus {
+                        resp.request_focus();
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("{} coincidencias", p.matches.len()))
+                        .weak()
+                        .size(11.5),
+                );
+
+                let (up, down, enter, esc) = ui.input(|i| {
+                    (
+                        i.key_pressed(egui::Key::ArrowUp),
+                        i.key_pressed(egui::Key::ArrowDown),
+                        i.key_pressed(egui::Key::Enter),
+                        i.key_pressed(egui::Key::Escape),
+                    )
+                });
+                if up {
+                    p.sel = p.sel.saturating_sub(1);
+                    scroll_selected = true;
+                }
+                if down && !p.matches.is_empty() {
+                    p.sel = (p.sel + 1).min(p.matches.len() - 1);
+                    scroll_selected = true;
+                }
+                if enter && !p.matches.is_empty() {
+                    accept = Some(p.matches[p.sel].clone());
+                }
+                if esc {
+                    close = true;
+                }
+
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    for (i, m) in p.matches.iter().enumerate() {
+                        let sides = match (m.left, m.right) {
+                            (true, true) => "ambos lados",
+                            (true, false) => "izquierda",
+                            (false, true) => "derecha",
+                            _ => "",
+                        };
+                        let label = format!(
+                            "{}  ·  {}",
+                            m.rel.display(),
+                            if sides.is_empty() {
+                                if m.is_dir { "carpeta" } else { "archivo" }
+                            } else {
+                                sides
+                            }
+                        );
+                        let resp = ui.selectable_label(i == p.sel, label);
+                        if scroll_selected && i == p.sel {
+                            resp.scroll_to_me(Some(egui::Align::Center));
+                            scroll_selected = false;
+                        }
+                        if resp.clicked() {
+                            p.sel = i;
+                            accept = Some(m.clone());
+                        }
+                    }
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!p.matches.is_empty(), egui::Button::new("Ir al elemento"))
+                        .clicked()
+                    {
+                        accept = Some(p.matches[p.sel].clone());
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        close = true;
+                    }
+                    ui.label(RichText::new("↑↓ navegar · Enter abrir · Esc cerrar").weak().size(11.0));
+                });
+            });
+
+        if close || accept.is_some() {
+            self.search_prompt = None;
+        } else {
+            self.search_prompt = Some(p);
+        }
+        if let Some(m) = accept {
+            self.focus_on_match(&m);
+        }
+    }
+
+    /// Cierra el buscador y centra los paneles en el elemento elegido.
+    fn focus_on_match(&mut self, m: &SearchMatch) {
+        if let Some(idx) = m.entry {
+            if let Some(e) = self.entries.get(idx) {
+                // Quita el plegado de los ancestros y relaja filtros si hacía falta.
+                let rel = e.rel.clone();
+                self.collapsed.retain(|p| !rel.starts_with(p));
+                if !side_matches(e, self.diff_side) {
+                    self.diff_side = DiffSide::Both;
+                }
+                if self.only_diff && !e.has_diff {
+                    self.only_diff = false;
+                }
+                self.tree_l.hide_gitignored = false;
+                self.tree_r.hide_gitignored = false;
+            }
+            self.selected.clear();
+            self.selected.insert(idx);
+            self.last_clicked = Some(idx);
+            self.scroll_to_entry = Some(idx);
+            self.tree_mode = false;
+        } else {
+            self.tree_selected.clear();
+            self.tree_selected.insert(m.rel.clone());
+            for (left, tree) in [(true, &mut self.tree_l), (false, &mut self.tree_r)] {
+                if (left && m.left) || (!left && m.right) {
+                    let mut parent = m.rel.parent();
+                    while let Some(p) = parent {
+                        if p.as_os_str().is_empty() {
+                            break;
+                        }
+                        tree.expanded.insert(p.to_path_buf());
+                        parent = p.parent();
+                    }
+                    tree.scroll_to = Some(m.rel.clone());
+                }
+            }
+        }
+        self.msg = format!("Encontrado: {}", m.rel.display());
+    }
+
     fn folders_view(&mut self, ui: &mut Ui) {
         #[cfg(test)]
         {
             self.dbg.rows.clear();
             self.dbg.toolbar_delete = None;
             self.dbg.context_delete = None;
+            self.dbg.search_button = None;
         }
         if self.entries.is_empty() || self.tree_mode {
             self.tree_panes(ui);
@@ -3499,11 +3779,11 @@ impl App {
         ui.add_space(2.0);
 
         let busy = self.busy();
-        let (mut want_copy, mut sel_diffs, mut sel_all, mut clear_sel, mut want_undo) =
-            (None::<bool>, None::<DiffSide>, false, false, false);
+        let (mut want_copy, mut sel_diffs, mut sel_all, mut clear_sel, mut want_undo, mut want_search) =
+            (None::<bool>, None::<DiffSide>, false, false, false, false);
         // Atajos de la vista de carpetas (la pestaña de archivos usa Ctrl+S para guardar).
         let no_text_focus = !ui.ctx().wants_keyboard_input();
-        if no_text_focus && !busy {
+        if no_text_focus && !busy && self.search_prompt.is_none() {
             let key_side = ui.input(|i| {
                 if !i.modifiers.command || !i.key_pressed(egui::Key::D) {
                     return None;
@@ -3521,6 +3801,9 @@ impl App {
             }
             if ui.input(|i| i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::S)) {
                 self.open_sync();
+            }
+            if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
+                want_search = true;
             }
         }
         let mut want_delete: Option<Option<bool>> = None;
@@ -3623,6 +3906,16 @@ impl App {
             if ui.button("Limpiar").clicked() {
                 clear_sel = true;
             }
+            let search_btn = ui
+                .button("Buscar…")
+                .on_hover_text("Busca carpetas y archivos en ambos paneles (Ctrl+F)");
+            #[cfg(test)]
+            {
+                self.dbg.search_button = Some(search_btn.rect);
+            }
+            if search_btn.clicked() {
+                want_search = true;
+            }
             ui.separator();
             // Ocultar lo que indique el .gitignore de cada lado (solo si existe).
             if self.tree_l.gitignore.is_some() {
@@ -3652,6 +3945,9 @@ impl App {
                 want_undo = true;
             }
         });
+        if want_search {
+            self.search_prompt = Some(SearchPrompt::new());
+        }
         // Tecla Supr: borrar la selección (si no se está escribiendo en un campo).
         if !busy
             && !self.selected.is_empty()
@@ -3784,12 +4080,25 @@ impl App {
         let acc = accent(dark);
         let font = FontId::proportional(13.5);
 
+        let scroll_offset = self.scroll_to_entry.as_ref().and_then(|idx| {
+            visible
+                .iter()
+                .position(|&v| v == *idx)
+                .map(|row| (row as f32 * ROW_H - ui.available_height() / 2.0).max(0.0))
+        });
+        if scroll_offset.is_some() {
+            self.scroll_to_entry = None;
+        }
+
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            egui::ScrollArea::vertical()
+            let mut area = egui::ScrollArea::vertical()
                 .id_salt("tabla_carpetas")
-                .auto_shrink([false, false])
-                .show_rows(ui, ROW_H, visible.len(), |ui, range| {
+                .auto_shrink([false, false]);
+            if let Some(off) = scroll_offset {
+                area = area.vertical_scroll_offset(off);
+            }
+            area.show_rows(ui, ROW_H, visible.len(), |ui, range| {
                     let row_w = ui.available_width();
                     let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
                     let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
@@ -4567,6 +4876,7 @@ impl eframe::App for App {
         self.remote_browse_window(ctx);
         self.properties_window(ctx);
         self.sync_window(ctx);
+        self.search_window(ctx);
         self.poll_sync_dryrun();
         self.tab_windows(ctx);
         self.site_windows(ctx);
@@ -4778,6 +5088,63 @@ mod tests {
         assert!(app.collapsed.contains(&PathBuf::from("a")));
         assert!(app.collapsed.contains(&PathBuf::from("b")));
         assert!(!app.collapsed.contains(&PathBuf::from("a/x.txt")));
+    }
+
+    #[test]
+    fn boton_buscar_abre_el_modal() {
+        use super::egui;
+        use egui::Modifiers;
+        let m = || Some(Meta::default());
+        let mut app = super::App::new();
+        app.entries = vec![entry("a.txt", false, m(), m(), Status::Same)];
+        let ctx = egui::Context::default();
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+        let rect = app.dbg.search_button.expect("no se dibujó el botón Buscar");
+        ui_click(&mut app, &ctx, rect.center(), false, false, false);
+        assert!(app.search_prompt.is_some(), "el botón Buscar no abrió el modal");
+    }
+
+    #[test]
+    fn buscador_de_carpetas_y_archivos() {
+        use crate::treeview::TreeRow;
+        let m = || Some(Meta::default());
+        let entries = vec![
+            entry("src/main.rs", false, m(), m(), Status::Same),
+            entry("src/lib.rs", false, m(), None, Status::LeftOnly),
+            entry("docs/readme.md", false, None, m(), Status::RightOnly),
+        ];
+        let mut app = super::App::new();
+        app.entries = entries;
+
+        let hits = app.search_matches("main");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].rel, PathBuf::from("src/main.rs"));
+        assert!(hits[0].left && hits[0].right);
+
+        // La búsqueda no distingue mayúsculas y marca el lado de cada fila.
+        let hits = app.search_matches("LIB");
+        assert_eq!(hits[0].rel, PathBuf::from("src/lib.rs"));
+        assert!(hits[0].left && !hits[0].right);
+
+        app.focus_on_match(&hits[0]);
+        assert_eq!(app.scroll_to_entry, Some(1));
+        assert!(app.selected.contains(&1));
+
+        // Sin tabla de comparación se busca en las filas del árbol.
+        app.entries.clear();
+        app.tree_l.rows.push(TreeRow {
+            rel: PathBuf::from("docs/readme.md"),
+            is_dir: false,
+            size: 1,
+            modified: None,
+            depth: 1,
+        });
+        let hits = app.search_matches("readme");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].entry.is_none());
+        app.focus_on_match(&hits[0]);
+        assert!(app.tree_l.scroll_to.is_some());
+        assert!(app.tree_l.expanded.contains(&PathBuf::from("docs")));
     }
 
     #[test]

@@ -132,6 +132,8 @@ pub struct SideTree {
     pub gitignore: Option<Gitignore>,
     /// Si true, oculta archivos/carpetas que coincidan con .gitignore.
     pub hide_gitignored: bool,
+    /// Elemento al que debe desplazarse el panel tras una búsqueda.
+    pub scroll_to: Option<PathBuf>,
 }
 
 /// Resultado de un listado en segundo plano.
@@ -403,6 +405,13 @@ impl App {
         if back_to_table {
             self.tree_mode = false;
             return;
+        }
+
+        if !ui.ctx().wants_keyboard_input()
+            && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F))
+            && self.search_prompt.is_none()
+        {
+            self.search_prompt = Some(crate::SearchPrompt::new());
         }
 
         // Barra de acciones para el modo árbol: crear y borrar.
@@ -723,16 +732,29 @@ fn tree_side(
 
     let mut toggle: Option<PathBuf> = None;
     let mut menu_manage: Option<(usize, ManageAct)> = None;
+    let scroll_offset = t.scroll_to.as_ref().and_then(|rel| {
+        visible
+            .iter()
+            .position(|&i| t.rows[i].rel == *rel)
+            .map(|row| (row as f32 * TREE_ROW_H - ui.available_height() / 2.0).max(0.0))
+    });
+    if scroll_offset.is_some() {
+        // Solo se consuma cuando la fila ya está cargada y visible.
+        t.scroll_to = None;
+    }
     ui.push_id(id, |ui| {
         let fg = ui.visuals().text_color();
         let dim = ui.visuals().weak_text_color();
         let font = FontId::proportional(13.5);
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            egui::ScrollArea::vertical()
+            let mut area = egui::ScrollArea::vertical()
                 .id_salt(id)
-                .auto_shrink([false, false])
-                .show_rows(ui, TREE_ROW_H, visible.len(), |ui, range| {
+                .auto_shrink([false, false]);
+            if let Some(off) = scroll_offset {
+                area = area.vertical_scroll_offset(off);
+            }
+            area.show_rows(ui, TREE_ROW_H, visible.len(), |ui, range| {
                     for &i in &visible[range] {
                         let r = &t.rows[i];
                         let (rect, resp) =
