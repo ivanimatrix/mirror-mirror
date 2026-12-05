@@ -5,7 +5,7 @@
 
 use crate::profiles::{self, Profile};
 use crate::remote::Auth;
-use crate::{auth_name, describe_profile, App, SourceCfg, SrcKind, ORANGE};
+use crate::{auth_name, describe_profile, warn_color, App, SourceCfg, SrcKind};
 use eframe::egui::{self, Align, Align2, Layout, RichText, Ui};
 
 /// Formulario para agregar o editar un sitio.
@@ -418,11 +418,11 @@ impl App {
                         ui.label(
                             RichText::new("FTP no cifra la conexión (la contraseña viaja en claro). Usa SFTP si el servidor lo permite.")
                                 .size(11.0)
-                                .color(ORANGE),
+                                .color(warn_color(ui.visuals().dark_mode)),
                         );
                     }
                     if let Some(e) = &ed.error {
-                        ui.label(RichText::new(e).color(ORANGE));
+                        ui.label(RichText::new(e).color(warn_color(ui.visuals().dark_mode)));
                     }
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {

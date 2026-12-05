@@ -34,8 +34,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
-const ROW_H: f32 = 24.0;
-const ORANGE: Color32 = Color32::from_rgb(224, 170, 72);
+const ROW_H: f32 = 27.0;
 
 fn main() -> eframe::Result<()> {
     let icon = load_icon();
@@ -51,6 +50,7 @@ fn main() -> eframe::Result<()> {
         "Mirror Mirror",
         options,
         Box::new(|cc| {
+            install_fonts(&cc.egui_ctx);
             apply_style(&cc.egui_ctx, true);
             Ok(Box::new(App::new()))
         }),
@@ -92,18 +92,35 @@ fn format_bytes(bytes: u64) -> String {
 
 fn accent(dark: bool) -> Color32 {
     if dark {
-        Color32::from_rgb(96, 140, 214)
+        Color32::from_rgb(122, 152, 196)
     } else {
-        Color32::from_rgb(52, 100, 176)
+        Color32::from_rgb(47, 101, 160)
     }
+}
+
+/// Fuente negrita real para metadatos y jerarquía (egui no trae bold).
+fn install_fonts(ctx: &egui::Context) {
+    let mut defs = egui::FontDefinitions::default();
+    defs.font_data.insert(
+        "ui-bold".to_owned(),
+        egui::FontData::from_static(include_bytes!("../assets/ui-bold.ttf")),
+    );
+    defs.families.insert(
+        egui::FontFamily::Name("ui-bold".into()),
+        vec!["ui-bold".to_owned(), "Ubuntu-Light".to_owned()],
+    );
+    ctx.set_fonts(defs);
 }
 
 fn apply_style(ctx: &egui::Context, dark: bool) {
     ctx.set_visuals(if dark { Visuals::dark() } else { Visuals::light() });
     ctx.style_mut(|s| {
-        s.spacing.item_spacing = vec2(8.0, 6.0);
-        s.spacing.button_padding = vec2(12.0, 5.0);
-        let r = Rounding::same(6.0);
+        s.spacing.item_spacing = vec2(8.0, 4.0);
+        s.spacing.button_padding = vec2(10.0, 4.0);
+        // Estilo plano de la propuesta minimalista: sin esquinas redondeadas.
+        let r = Rounding::same(0.0);
+        s.visuals.window_rounding = r;
+        s.visuals.menu_rounding = r;
         s.visuals.widgets.noninteractive.rounding = r;
         s.visuals.widgets.inactive.rounding = r;
         s.visuals.widgets.hovered.rounding = r;
@@ -111,9 +128,39 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
         s.visuals.widgets.open.rounding = r;
         s.visuals.selection.bg_fill = accent(dark);
         s.visuals.panel_fill = if dark {
-            Color32::from_rgb(25, 27, 32)
+            Color32::from_rgb(24, 26, 31)
         } else {
-            Color32::from_rgb(245, 246, 249)
+            Color32::from_rgb(247, 248, 250)
+        };
+        s.visuals.extreme_bg_color = if dark {
+            Color32::from_rgb(18, 20, 24)
+        } else {
+            Color32::from_rgb(255, 255, 255)
+        };
+        // Cabeceras y superficies planas, un punto por encima del fondo.
+        s.visuals.widgets.noninteractive.bg_fill = if dark {
+            Color32::from_rgb(32, 35, 41)
+        } else {
+            Color32::from_rgb(236, 238, 242)
+        };
+        s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(
+            1.0_f32,
+            if dark { Color32::from_rgb(45, 49, 57) } else { Color32::from_rgb(214, 218, 224) },
+        );
+        s.visuals.widgets.inactive.bg_fill = if dark {
+            Color32::from_rgb(38, 42, 49)
+        } else {
+            Color32::from_rgb(228, 231, 236)
+        };
+        s.visuals.widgets.hovered.bg_fill = if dark {
+            Color32::from_rgb(48, 53, 62)
+        } else {
+            Color32::from_rgb(218, 222, 228)
+        };
+        s.visuals.widgets.active.bg_fill = if dark {
+            Color32::from_rgb(56, 62, 72)
+        } else {
+            Color32::from_rgb(206, 211, 219)
         };
     });
 }
@@ -122,17 +169,26 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
 pub(crate) fn status_color(s: Status, dark: bool) -> Color32 {
     let (r, g, b, ad, al) = match s {
         // Contenido distinto: ámbar cálido.
-        Status::Different => (206, 156, 78, 30, 24),
+        Status::Different => (206, 156, 78, 34, 46),
         // Igual contenido, distintos metadatos: violeta empolvado.
-        Status::MetaOnly => (150, 128, 198, 28, 22),
+        Status::MetaOnly => (150, 128, 198, 32, 40),
         // Mismo texto, distintos saltos de línea: verde azulado.
-        Status::EolOnly => (78, 162, 156, 26, 20),
+        Status::EolOnly => (78, 162, 156, 30, 40),
         // Solo a un lado: azul y verde desaturados.
-        Status::LeftOnly => (92, 132, 202, 28, 22),
-        Status::RightOnly => (82, 156, 118, 26, 20),
+        Status::LeftOnly => (92, 132, 202, 32, 42),
+        Status::RightOnly => (82, 156, 118, 30, 40),
         Status::Same => return Color32::TRANSPARENT,
     };
     Color32::from_rgba_unmultiplied(r, g, b, if dark { ad } else { al })
+}
+
+/// Ámbar de avisos legible en ambos temas (contraste >= 4.5:1).
+pub(crate) fn warn_color(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(224, 170, 72)
+    } else {
+        Color32::from_rgb(146, 88, 10)
+    }
 }
 
 /// Color legible de texto/icono para cada estado en el tema actual.
@@ -147,11 +203,11 @@ pub(crate) fn status_text(s: Status, dark: bool) -> Color32 {
         // Violeta empolvado.
         Status::MetaOnly => pick((184, 164, 232), (108, 86, 162)),
         // Verde azulado.
-        Status::EolOnly => pick((116, 200, 194), (36, 128, 124)),
+        Status::EolOnly => pick((116, 200, 194), (28, 106, 102)),
         // Azul desaturado.
         Status::LeftOnly => pick((136, 168, 232), (56, 102, 172)),
         // Verde desaturado.
-        Status::RightOnly => pick((126, 196, 158), (42, 126, 88)),
+        Status::RightOnly => pick((126, 196, 158), (34, 108, 74)),
         Status::Same => pick((168, 122, 34), (128, 88, 16)),
     }
 }
@@ -1389,6 +1445,12 @@ struct App {
     tree_gen_l: u64,
     tree_gen_r: u64,
     tree_mode: bool,
+    /// Filtro local de las filas ya listadas en el árbol.
+    tree_filter: String,
+    /// True si el árbol muestra un listado manual (no el resultado de comparar).
+    tree_from_listing: bool,
+    /// Mostrar en el árbol solo las filas con diferencias.
+    tree_only_diff: bool,
     tree_tx: Sender<TreeMsg>,
     tree_rx: Receiver<TreeMsg>,
     msg: String,
@@ -1478,6 +1540,9 @@ impl App {
             tree_gen_l: 0,
             tree_gen_r: 0,
             tree_mode: false,
+            tree_filter: String::new(),
+            tree_from_listing: false,
+            tree_only_diff: false,
             tree_tx,
             tree_rx,
             msg: "Listo".into(),
@@ -1886,7 +1951,7 @@ impl App {
                 if p.replaced > 0 {
                     ui.label(
                         RichText::new("Atención: los archivos reemplazados se sobrescriben y no se pueden recuperar.")
-                            .color(ORANGE)
+                            .color(warn_color(ui.visuals().dark_mode))
                             .size(12.5),
                     );
                 }
@@ -2061,7 +2126,7 @@ impl App {
                         } else {
                             "Esta acción no se puede deshacer."
                         };
-                        ui.label(RichText::new(warning).color(ORANGE).size(12.5));
+                        ui.label(RichText::new(warning).color(warn_color(ui.visuals().dark_mode)).size(12.5));
                     }
                     _ => {
                         let parent = if p.act == ManageAct::Rename {
@@ -2085,7 +2150,7 @@ impl App {
                 }
                 if let Some(e) = &p.error {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(e).color(ORANGE).size(12.5));
+                    ui.label(RichText::new(e).color(warn_color(ui.visuals().dark_mode)).size(12.5));
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -2184,16 +2249,16 @@ impl App {
                 } else {
                     "Esta acción no se puede deshacer."
                 };
-                ui.label(RichText::new(warning).color(ORANGE).size(12.5));
+                ui.label(RichText::new(warning).color(warn_color(ui.visuals().dark_mode)).size(12.5));
                 if !p.left && !p.right {
                     ui.label(
                         RichText::new("No hay ningún lado escribible con elementos seleccionados.")
-                            .color(ORANGE)
+                            .color(warn_color(ui.visuals().dark_mode))
                             .size(12.5),
                     );
                 }
                 if let Some(e) = &p.error {
-                    ui.label(RichText::new(e).color(ORANGE).size(12.5));
+                    ui.label(RichText::new(e).color(warn_color(ui.visuals().dark_mode)).size(12.5));
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -2457,7 +2522,7 @@ impl App {
                     });
                 }
                 if let Some(e) = &b.error {
-                    ui.label(RichText::new(e).color(ORANGE));
+                    ui.label(RichText::new(e).color(warn_color(ui.visuals().dark_mode)));
                 }
                 ui.separator();
 
@@ -2723,7 +2788,7 @@ impl App {
                     SyncMode::Bidirectional => can_l && can_r,
                 };
                 if !mode_ok {
-                    ui.label(RichText::new("El destino no es escribible (rama de git en solo lectura)").color(ORANGE));
+                    ui.label(RichText::new("El destino no es escribible (rama de git en solo lectura)").color(warn_color(ui.visuals().dark_mode)));
                 }
 
                 ui.separator();
@@ -2739,7 +2804,7 @@ impl App {
 
                 let any_action = p.options.copy_new || p.options.update_modified || p.options.delete_orphans;
                 if !any_action {
-                    ui.label(RichText::new("Selecciona al menos una opción (copiar, actualizar o eliminar).").color(ORANGE).size(12.0));
+                    ui.label(RichText::new("Selecciona al menos una opción (copiar, actualizar o eliminar).").color(warn_color(ui.visuals().dark_mode)).size(12.0));
                 }
 
                 ui.separator();
@@ -2762,7 +2827,7 @@ impl App {
                     });
                     ui.add_enabled(false, egui::Button::new("Simular (Dry Run)"));
                 } else if let Some(e) = &p.error {
-                    ui.label(RichText::new(e).color(ORANGE));
+                    ui.label(RichText::new(e).color(warn_color(ui.visuals().dark_mode)));
                     if ui.add_enabled(mode_ok && any_action, egui::Button::new("Simular (Dry Run)")).clicked() {
                         run_dry = true;
                     }
@@ -2859,10 +2924,10 @@ impl App {
 
                 // Advertencias
                 if stats.delete > 0 {
-                    ui.label(RichText::new("Aviso: se eliminarán archivos en el destino. Esta acción no se puede deshacer.").color(ORANGE).size(12.5));
+                    ui.label(RichText::new("Aviso: se eliminarán archivos en el destino. Esta acción no se puede deshacer.").color(warn_color(ui.visuals().dark_mode)).size(12.5));
                 }
                 if stats.conflict > 0 {
-                    ui.label(RichText::new("Aviso: hay conflictos (archivos modificados en ambos lados). Se omitirán en modo bidireccional.").color(ORANGE).size(12.5));
+                    ui.label(RichText::new("Aviso: hay conflictos (archivos modificados en ambos lados). Se omitirán en modo bidireccional.").color(warn_color(ui.visuals().dark_mode)).size(12.5));
                 }
 
                 ui.separator();
@@ -2889,7 +2954,7 @@ impl App {
                                         SyncAction::Update => ("Actualizar", Color32::from_rgb(70, 130, 200)),
                                         SyncAction::Delete => ("Eliminar", Color32::from_rgb(200, 70, 70)),
                                         SyncAction::Skip => ("Omitir", ui.visuals().weak_text_color()),
-                                        SyncAction::Conflict => ("Conflicto", ORANGE),
+                                        SyncAction::Conflict => ("Conflicto", warn_color(ui.visuals().dark_mode)),
                                     };
                                     ui.label(RichText::new(action_text).color(action_color));
                                     ui.label(RichText::new(item.rel.to_string_lossy()).monospace());
@@ -3241,7 +3306,7 @@ impl App {
                             "Atención: hay {} cambios sin confirmar. El checkout no sobrescribe nada: fallará si hay conflictos.",
                             p.dirty
                         ))
-                        .color(ORANGE)
+                        .color(warn_color(ui.visuals().dark_mode))
                         .size(12.5),
                     );
                 }
@@ -3690,6 +3755,11 @@ impl App {
             self.scroll_to_entry = Some(idx);
             self.tree_mode = false;
         } else {
+            // El árbol debe poder mostrar el resultado aunque hubiera un filtro
+            // local o estuviera oculto por .gitignore.
+            self.tree_filter.clear();
+            self.tree_l.hide_gitignored = false;
+            self.tree_r.hide_gitignored = false;
             self.tree_selected.clear();
             self.tree_selected.insert(m.rel.clone());
             for (left, tree) in [(true, &mut self.tree_l), (false, &mut self.tree_r)] {
@@ -3717,7 +3787,8 @@ impl App {
             self.dbg.context_delete = None;
             self.dbg.search_button = None;
         }
-        if self.entries.is_empty() || self.tree_mode {
+        // Sin comparación todavía: listado inmediato de cada carpeta.
+        if self.entries.is_empty() {
             self.tree_panes(ui);
             return;
         }
@@ -3726,6 +3797,63 @@ impl App {
         let remote_r = self.spec_r.as_ref().filter(|s| s.is_remote()).map(|s| s.describe());
         let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
         let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
+        // Cabeceras por panel: lado, protocolo, ruta, cambios y recuento,
+        // con el .gitignore de cada lado, como en la propuesta minimalista.
+        let info_l = self.tree_pane_info(true);
+        let info_r = self.tree_pane_info(false);
+        let n_l = self.entries.iter().filter(|e| e.left.is_some()).count();
+        let n_r = self.entries.iter().filter(|e| e.right.is_some()).count();
+        ui.columns(2, |c| {
+            for idx in 0..2 {
+                let col = &mut c[idx];
+                let left = idx == 0;
+                let info = if left { &info_l } else { &info_r };
+                let n = if left { n_l } else { n_r };
+                let dk = col.visuals().dark_mode;
+                let tag = match info.protocol {
+                    "LOCAL" => status_text(Status::RightOnly, dk),
+                    "SFTP" => status_text(Status::LeftOnly, dk),
+                    "GIT" => status_text(Status::MetaOnly, dk),
+                    _ => status_text(Status::Different, dk),
+                };
+                Frame::none()
+                    .fill(col.visuals().widgets.noninteractive.bg_fill)
+                    .rounding(0.0)
+                    .inner_margin(Margin::symmetric(8.0, 4.0))
+                    .show(col, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(if left { "IZQ" } else { "DER" })
+                                    .strong()
+                                    .size(9.5)
+                                    .color(ui.visuals().weak_text_color()),
+                            );
+                            ui.label(RichText::new(info.protocol).strong().size(9.0).color(tag));
+                            ui.add(
+                                egui::Label::new(RichText::new(&info.path).size(11.0).weak())
+                                    .truncate(),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let t = if left { &mut self.tree_l } else { &mut self.tree_r };
+                                if t.gitignore.is_some() {
+                                    ui.checkbox(&mut t.hide_gitignored, ".gitignore")
+                                        .on_hover_text("Oculta lo que el .gitignore de este lado ignora");
+                                }
+                                ui.label(RichText::new(format!("{n} elem.")).weak().size(10.5));
+                                if info.dirty > 0 {
+                                    ui.label(
+                                        RichText::new(format!("{} cambios", info.dirty))
+                                            .color(warn_color(ui.visuals().dark_mode))
+                                            .size(10.5),
+                                    );
+                                }
+                            });
+                        });
+                    });
+            }
+        });
+        ui.add_space(2.0);
         if self.git_l.is_some() || self.git_r.is_some() || remote_l.is_some() || remote_r.is_some() {
             let mut clicked: Option<(bool, String)> = None;
             ui.columns(2, |c| {
@@ -3917,16 +4045,6 @@ impl App {
                 want_search = true;
             }
             ui.separator();
-            // Ocultar lo que indique el .gitignore de cada lado (solo si existe).
-            if self.tree_l.gitignore.is_some() {
-                ui.checkbox(&mut self.tree_l.hide_gitignored, "Ocultar .gitignore (izq)")
-                    .on_hover_text("Oculta archivos y carpetas que el .gitignore de la izquierda ignora");
-            }
-            if self.tree_r.gitignore.is_some() {
-                ui.checkbox(&mut self.tree_r.hide_gitignored, "Ocultar .gitignore (der)")
-                    .on_hover_text("Oculta archivos y carpetas que el .gitignore de la derecha ignora");
-            }
-            ui.separator();
             if ui.button("Expandir todo").clicked() {
                 expand_all = true;
             }
@@ -4078,7 +4196,7 @@ impl App {
         let fg = ui.visuals().text_color();
         let dim = ui.visuals().weak_text_color();
         let acc = accent(dark);
-        let font = FontId::proportional(13.5);
+        let font = FontId::proportional(13.0);
 
         let scroll_offset = self.scroll_to_entry.as_ref().and_then(|idx| {
             visible
@@ -4111,18 +4229,19 @@ impl App {
                         #[cfg(test)]
                         self.dbg.rows.push(full_rect);
                         let p = ui.painter().clone();
-                        p.rect_filled(full_rect, 0.0, status_color(e.status, dark));
+                        // Sin tinte de fila: el estado se lee en el nombre y en el glifo central.
                         // Carpeta que contiene diferencias (aunque ella misma exista en ambos lados).
                         let folder_diff = e.is_dir && e.has_diff && e.status == Status::Same;
-                        if folder_diff {
-                            p.rect_filled(full_rect, 0.0, status_color(Status::Different, dark));
-                        }
                         if ui.rect_contains_pointer(full_rect) {
-                            p.rect_filled(full_rect, 0.0, Color32::from_rgba_unmultiplied(128, 128, 128, 22));
+                            p.rect_filled(full_rect, 0.0, Color32::from_rgba_unmultiplied(128, 128, 128, if dark { 22 } else { 30 }));
                         }
                         if self.selected.contains(&i) {
-                            p.rect_filled(full_rect, 0.0, Color32::from_rgba_unmultiplied(96, 140, 214, if dark { 52 } else { 40 }));
-                            p.rect_stroke(full_rect, 0.0, Stroke::new(1.0_f32, acc));
+                            p.rect_filled(full_rect, 0.0, Color32::from_rgba_unmultiplied(96, 140, 214, if dark { 52 } else { 56 }));
+                            p.rect_filled(
+                                Rect::from_min_size(full_rect.min, vec2(2.0, ROW_H)),
+                                0.0,
+                                acc,
+                            );
                         }
 
                         let mid = 40.0;
@@ -4134,33 +4253,40 @@ impl App {
                         } else if e.status == Status::Same {
                             dim
                         } else {
-                            fg
+                            status_text(e.status, dark)
                         };
                         let name = e.rel.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
 
-                        if let Some(m) = &e.left {
-                            let dirty = self.git_l.as_ref().is_some_and(|g| g.dirty.contains(&e.rel));
-                            paint_side(&p, lr, &name, e.depth, e.is_dir, !self.collapsed.contains(&e.rel), m, dirty, e.is_dir && e.has_diff, text_col, dim, &font);
-                        }
-                        if let Some(m) = &e.right {
-                            let dirty = self.git_r.as_ref().is_some_and(|g| g.dirty.contains(&e.rel));
-                            paint_side(&p, rr, &name, e.depth, e.is_dir, !self.collapsed.contains(&e.rel), m, dirty, e.is_dir && e.has_diff, text_col, dim, &font);
+                        let open_dir = !self.collapsed.contains(&e.rel);
+                        for (side, meta, git) in [
+                            (lr, e.left.as_ref(), self.git_l.as_ref()),
+                            (rr, e.right.as_ref(), self.git_r.as_ref()),
+                        ] {
+                            let Some(m) = meta else { continue };
+                            let dirty = git.is_some_and(|g| g.dirty.contains(&e.rel));
+                            paint_side(&p, side, &name, e.depth, e.is_dir, open_dir, m, dirty, e.is_dir && e.has_diff, fg, dim, &font, text_col);
+                            if e.is_dir {
+                                let x = side.left() + 7.0 + e.depth as f32 * 16.0;
+                                let y = side.center().y;
+                                let st = Stroke::new(1.4_f32, if e.has_diff { status_text(Status::Different, dark) } else { dim });
+                                if open_dir {
+                                    p.line_segment([pos2(x - 3.5, y - 1.5), pos2(x, y + 2.0)], st);
+                                    p.line_segment([pos2(x, y + 2.0), pos2(x + 3.5, y - 1.5)], st);
+                                } else {
+                                    p.line_segment([pos2(x - 1.5, y - 3.5), pos2(x + 2.0, y)], st);
+                                    p.line_segment([pos2(x + 2.0, y), pos2(x - 1.5, y + 3.5)], st);
+                                }
+                            }
                         }
                         let glyph = status_glyph(e.status, folder_diff);
-                        let icon_col = if folder_diff {
-                            status_text(Status::Different, dark)
-                        } else if e.status == Status::Same {
-                            dim
-                        } else {
-                            status_text(e.status, dark)
-                        };
-                        paint_icon(&p, Rect::from_center_size(full_rect.center(), vec2(12.0, 12.0)), glyph, icon_col);
+                        // El glifo central usa exactamente el mismo color que el nombre.
+                        paint_icon(&p, Rect::from_center_size(full_rect.center(), vec2(12.0, 12.0)), glyph, text_col);
 
                         // ¿El clic fue sobre el triángulo de una carpeta?
                         let on_tri = |side: Rect| -> bool {
-                            let c = pos2(side.left() + 16.0 + e.depth as f32 * 16.0 + 4.0, full_rect.center().y);
+                            let c = pos2(side.left() + 13.0 + e.depth as f32 * 16.0, full_rect.center().y);
                             ui.input(|inp| inp.pointer.interact_pos())
-                                .is_some_and(|pp| Rect::from_center_size(c, vec2(18.0, ROW_H)).contains(pp))
+                                .is_some_and(|pp| Rect::from_center_size(c, vec2(26.0, ROW_H)).contains(pp))
                         };
 
                         // Interacciones separadas por lado; id único por fila y lado.
@@ -4593,7 +4719,7 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
         ui.label(
             RichText::new("FTP no cifra la conexión (la contraseña viaja en claro). Usa SFTP si el servidor lo permite.")
                 .size(11.0)
-                .color(ORANGE),
+                .color(warn_color(ui.visuals().dark_mode)),
         );
     }
     SideEvent { list, browse, site }
@@ -4636,9 +4762,10 @@ fn branch_of(cfg: &SourceCfg, spec: &Option<Spec>) -> Option<String> {
 fn chip(ui: &mut Ui, text: &str, fill: Color32, fg: Color32) -> egui::Response {
     Frame::none()
         .fill(fill)
-        .rounding(10.0)
-        .inner_margin(Margin::symmetric(9.0, 3.0))
-        .show(ui, |ui| ui.label(RichText::new(text).color(fg).size(12.5)))
+        .stroke(Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color))
+        .rounding(0.0)
+        .inner_margin(Margin::symmetric(8.0, 2.0))
+        .show(ui, |ui| ui.label(RichText::new(text).color(fg).size(11.5)))
         .response
 }
 
@@ -4734,7 +4861,7 @@ fn git_card(ui: &mut Ui, id: &str, info: &Option<GitInfo>, remote: Option<&str>)
                 }
                 let n = g.dirty.len();
                 if n > 0 {
-                    ui.label(RichText::new(format!("{n} cambios sin confirmar")).color(ORANGE));
+                    ui.label(RichText::new(format!("{n} cambios sin confirmar")).color(warn_color(ui.visuals().dark_mode)));
                 } else {
                     ui.label(RichText::new("Sin cambios pendientes").weak());
                 }
@@ -4798,10 +4925,13 @@ fn paint_side(
     fg: Color32,
     dim: Color32,
     font: &FontId,
+    name_col: Color32,
 ) {
     let cy = rect.center().y;
+    // En tema claro los ámbar vivos se lavan: se usan tonos más profundos.
+    let light = fg.r() < 128;
     if dirty {
-        p.circle_filled(pos2(rect.left() + 7.0, cy), 3.0, ORANGE);
+        p.circle_filled(pos2(rect.left() + 7.0, cy), 3.0, warn_color(!light));
     }
     let clip = Rect::from_min_max(rect.min, pos2(rect.right() - 200.0, rect.bottom()));
     let x0 = rect.left() + 16.0 + depth as f32 * 16.0;
@@ -4811,7 +4941,13 @@ fn paint_side(
         // Carpeta abierta/cerrada según su estado de expansión. Si contiene
         // diferencias, se tiñe de un naranja más intenso para distinguirla de
         // una carpeta realmente igual.
-        let folder_col = if contains_diff {
+        let folder_col = if light {
+            if contains_diff {
+                Color32::from_rgb(186, 96, 40)
+            } else {
+                Color32::from_rgb(168, 122, 34)
+            }
+        } else if contains_diff {
             Color32::from_rgb(226, 126, 62)
         } else {
             Color32::from_rgb(222, 174, 68)
@@ -4826,12 +4962,16 @@ fn paint_side(
         Align2::LEFT_CENTER,
         name.to_string(),
         font.clone(),
-        fg,
+        name_col,
     );
+    // Metadatos sin negrita, pero con contraste suficiente sobre el tinte de la
+    // fila: un punto por debajo del texto principal y muy por encima del gris
+    // apagado anterior.
+    let meta_col = fg.lerp_to_gamma(dim, 0.35);
     if !is_dir {
-        p.text(pos2(rect.right() - 120.0, cy), Align2::RIGHT_CENTER, human(meta.size), font.clone(), dim);
+        p.text(pos2(rect.right() - 120.0, cy), Align2::RIGHT_CENTER, human(meta.size), font.clone(), meta_col);
     }
-    p.text(pos2(rect.right() - 8.0, cy), Align2::RIGHT_CENTER, fmt_time(meta.modified), font.clone(), dim);
+    p.text(pos2(rect.right() - 8.0, cy), Align2::RIGHT_CENTER, fmt_time(meta.modified), font.clone(), meta_col);
 }
 
 impl eframe::App for App {
@@ -5613,7 +5753,8 @@ mod tests {
         mods: super::egui::Modifiers,
         dialog: bool,
     ) {
-        let input = super::egui::RawInput {
+        super::install_fonts(ctx);
+    let input = super::egui::RawInput {
             screen_rect: Some(super::egui::Rect::from_min_size(
                 super::egui::pos2(0.0, 0.0),
                 super::egui::vec2(1200.0, 900.0),
@@ -5956,5 +6097,119 @@ mod tests {
         assert!(!r.join("a.txt").exists());
         assert!(!r.join("sub").exists());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ui_filtro_local_del_arbol() {
+        use super::egui;
+        use crate::treeview::{SideTree, TreeRow};
+        use egui::Modifiers;
+
+        let rows = vec![
+            TreeRow {
+                rel: PathBuf::from("a.txt"),
+                is_dir: false,
+                size: 1,
+                modified: None,
+                depth: 0,
+            },
+            TreeRow {
+                rel: PathBuf::from("sub"),
+                is_dir: true,
+                size: 0,
+                modified: None,
+                depth: 0,
+            },
+            TreeRow {
+                rel: PathBuf::from("sub/b.txt"),
+                is_dir: false,
+                size: 1,
+                modified: None,
+                depth: 1,
+            },
+        ];
+
+        let mut app = super::App::new();
+        app.tree_mode = true;
+        app.tree_l = SideTree {
+            rows: rows.clone(),
+            label: "izquierda".into(),
+            ..Default::default()
+        };
+        app.tree_r = SideTree {
+            rows,
+            label: "derecha".into(),
+            ..Default::default()
+        };
+
+        let ctx = egui::Context::default();
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+        assert_eq!(
+            app.dbg.rows.len(),
+            4,
+            "sin filtro se ven a.txt y la carpeta sub (plegada) por lado"
+        );
+
+        app.tree_filter = "a.txt".into();
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+        assert_eq!(
+            app.dbg.rows.len(),
+            2,
+            "el filtro local debe ocultar las filas que no coinciden en cada lado"
+        );
+
+        // Al filtrar por una carpeta se muestran también sus descendientes,
+        // aunque estuviera plegada.
+        app.tree_filter = "sub".into();
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+        assert_eq!(app.dbg.rows.len(), 4, "el filtro abre los ancestros de las coincidencias");
+
+        app.tree_filter.clear();
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+        assert_eq!(app.dbg.rows.len(), 4, "al limpiar el filtro vuelve el plegado real");
+    }
+
+    #[test]
+    fn ui_enlace_entre_paneles_del_arbol() {
+        use super::egui;
+        use crate::treeview::{SideTree, TreeRow};
+        use egui::Modifiers;
+
+        let rows = vec![
+            TreeRow {
+                rel: PathBuf::from("a.txt"),
+                is_dir: false,
+                size: 1,
+                modified: None,
+                depth: 0,
+            },
+            TreeRow {
+                rel: PathBuf::from("b.txt"),
+                is_dir: false,
+                size: 1,
+                modified: None,
+                depth: 0,
+            },
+        ];
+        let mut app = super::App::new();
+        app.tree_mode = true;
+        app.tree_l = SideTree { rows: rows.clone(), label: "izquierda".into(), ..Default::default() };
+        app.tree_r = SideTree { rows, label: "derecha".into(), ..Default::default() };
+
+        let ctx = egui::Context::default();
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+        assert_eq!(app.dbg.rows.len(), 4);
+        assert!(app.tree_r.scroll_to.is_none());
+
+        // Clic simple en la primera fila de la izquierda: el panel derecho
+        // debe desplazarse hasta la misma ruta.
+        let rect = app.dbg.rows[0];
+        ui_click(&mut app, &ctx, rect.center(), false, false, false);
+        assert_eq!(
+            app.tree_r.scroll_to,
+            Some(PathBuf::from("a.txt")),
+            "el clic en un lado debe enlazar y desplazar el contraparte"
+        );
+        assert!(app.tree_selected.contains(&PathBuf::from("a.txt")));
     }
 }

@@ -11,7 +11,7 @@ use crate::icons::{icon_button, icon_only, Icon};
 use crate::profiles::Profile;
 use crate::remote::{self, Spec};
 use crate::scan;
-use crate::{fmt_time, human, App, OpKind, OpOutcome, SaveRecord, COPY_MAX, ORANGE};
+use crate::{fmt_time, human, warn_color, App, OpKind, OpOutcome, SaveRecord, COPY_MAX};
 use eframe::egui::{self, vec2, pos2, Align, Align2, FontId, Layout, RichText, Ui, Rect, Color32, Sense, TextStyle, WidgetInfo, WidgetType};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -948,7 +948,7 @@ impl App {
                                 RichText::new(
                                     "Al recargar se perderán los cambios sin guardar de ese lado.",
                                 )
-                                .color(ORANGE),
+                                .color(warn_color(ui.visuals().dark_mode)),
                             );
                         }
                         ui.add_space(6.0);
@@ -1266,7 +1266,7 @@ impl App {
                 ui.label(RichText::new(format!("+{}", d.added)).color(egui::Color32::from_rgb(70, 190, 120)));
                 ui.label(RichText::new(format!("-{}", d.removed)).color(egui::Color32::from_rgb(240, 90, 90)));
                 if dirty {
-                    ui.label(RichText::new("Cambios sin guardar").color(ORANGE));
+                    ui.label(RichText::new("Cambios sin guardar").color(warn_color(ui.visuals().dark_mode)));
                 }
                 ui.separator();
                 if icon_button(ui, Icon::Undo, "Deshacer", d.can_undo())
@@ -1400,7 +1400,7 @@ impl App {
             });
             let diffs = d.meta_diffs();
             if d.note.is_none() && !diffs.is_empty() {
-                ui.label(RichText::new(format!("Difieren: {}", diffs.join(", "))).color(ORANGE).size(12.5));
+                ui.label(RichText::new(format!("Difieren: {}", diffs.join(", "))).color(warn_color(ui.visuals().dark_mode)).size(12.5));
             }
             ui.separator();
 
@@ -1437,13 +1437,13 @@ impl App {
                     } else {
                         format!("El texto es igual, pero difieren: {}.", diffs.join(", "))
                     };
-                    let color = if diffs.is_empty() { ui.visuals().weak_text_color() } else { ORANGE };
+                    let color = if diffs.is_empty() { ui.visuals().weak_text_color() } else { warn_color(ui.visuals().dark_mode) };
                     ui.label(RichText::new(text).color(color));
                 }
                 if !d.editable {
                     ui.label(
                         RichText::new("Vista de solo lectura: un archivo no es UTF-8. Puedes copiarlo completo.")
-                            .color(ORANGE)
+                            .color(warn_color(ui.visuals().dark_mode))
                             .size(12.0),
                     );
                 } else {
@@ -1811,7 +1811,7 @@ fn goto_bar(ui: &mut Ui, d: &mut DiffView, left: bool) {
         d.search_mut(left).goto_err = result.err();
     }
     if let Some(e) = d.search(left).goto_err.clone() {
-        ui.label(RichText::new(e).color(ORANGE).size(12.0));
+        ui.label(RichText::new(e).color(warn_color(ui.visuals().dark_mode)).size(12.0));
     }
     if close {
         let s = d.search_mut(left);
@@ -1828,7 +1828,7 @@ fn pane_header(ui: &mut Ui, label: &str, f: &FileRef, syntax: Option<&str>, site
         ui.add(egui::Label::new(RichText::new(f.name()).strong()).truncate())
             .on_hover_text(f.key());
         if !f.exists {
-            ui.label(RichText::new("(no existe: se creará al guardar)").color(ORANGE).size(12.0));
+            ui.label(RichText::new("(no existe: se creará al guardar)").color(warn_color(ui.visuals().dark_mode)).size(12.0));
         }
         if let Some(s) = syntax {
             ui.label(RichText::new(s).weak().size(12.0));
@@ -1928,7 +1928,7 @@ fn side_meta(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &mut SideOut
                         egui::Grid::new(id).num_columns(2).spacing([20.0, 3.0]).striped(true).show(ui, |ui| {
                             for (k, name) in META_LABELS.iter().enumerate() {
                                 let differs = other.as_ref().is_some_and(|o| o[k] != vals[k]) && k != 6;
-                                let color = if differs { ORANGE } else { normal };
+                                let color = if differs { warn_color(ui.visuals().dark_mode) } else { normal };
                                 ui.label(*name);
                                 ui.label(RichText::new(&vals[k]).color(color));
                                 ui.end_row();
