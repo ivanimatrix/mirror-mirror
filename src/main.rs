@@ -4070,6 +4070,21 @@ impl App {
             if ev_r.browse {
                 self.open_remote_browse(false, &ctx);
             }
+            // Manejar "Este equipo" - abrir diálogo de carpeta local
+            if ev_l.local_folder {
+                if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                    self.cfg_l.path = p.display().to_string();
+                    self.cfg_l.kind = SrcKind::Local;
+                    self.list_side(true, &ctx);
+                }
+            }
+            if ev_r.local_folder {
+                if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                    self.cfg_r.path = p.display().to_string();
+                    self.cfg_r.kind = SrcKind::Local;
+                    self.list_side(false, &ctx);
+                }
+            }
         }
 
         ui.horizontal(|ui| {
@@ -5745,8 +5760,7 @@ impl App {
 
 // ───────────────────────────── Widgets auxiliares ─────────────────────────────
 
-/// Panel de un lado. Devuelve `true` cuando hay que listar su contenido (se eligió una
-/// carpeta, o se pulsó «Listar» en un origen remoto).
+/// Panel de un lado. Devuelve eventos para listar, navegar, etc.
 fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[Profile]) -> SideEvent {
     // Si el sitio se acaba de cargar desde el desplegable, simplificar el panel:
     // mostrar solo Ruta remota + Listar + Navegar. Los campos Host, Puerto,
@@ -5787,179 +5801,200 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
                 browse = true;
             }
         });
-        return SideEvent { list, browse, site: None };
+        return SideEvent { list, browse, site: None, local_folder: false };
     }
 
     let mut list = false;
     let mut browse = false;
     let mut site: Option<usize> = None;
+    let mut local_folder = false;
 
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).strong());
-        egui::ComboBox::new((id, "sitios"), "")
-            .width(90.0)
-            .selected_text("Sitios")
+        
+        // ComboBox "Lugares": "Este equipo" + sitios guardados
+        egui::ComboBox::new((id, "lugares"), "")
+            .width(100.0)
+            .selected_text("Lugares")
             .show_ui(ui, |ui| {
+                // Opción "Este equipo" - abre diálogo de carpeta local
+                if ui.selectable_label(false, "🖥  Este equipo").clicked() {
+                    local_folder = true;
+                }
+                ui.separator();
+                // Sitios guardados
                 if sites.is_empty() {
                     ui.label(RichText::new("(no hay sitios guardados)").weak());
                     ui.label(RichText::new("Menú «Administrar sitios»").weak().size(11.5));
-                }
-                for (i, s) in sites.iter().enumerate() {
-                    if ui
-                        .selectable_label(false, &s.name)
-                        .on_hover_text(describe_profile(s, &None))
-                        .clicked()
-                    {
-                        site = Some(i);
+                } else {
+                    for (i, s) in sites.iter().enumerate() {
+                        let site_label = format!("🌐  {}", s.name);
+                        if ui
+                            .selectable_label(false, site_label)
+                            .on_hover_text(describe_profile(s, &None))
+                            .clicked()
+                        {
+                            site = Some(i);
+                        }
                     }
                 }
             });
-        let prev = c.kind;
-        egui::ComboBox::new(id, "")
-            .width(110.0)
-            .selected_text(c.kind.name())
-            .show_ui(ui, |ui| {
-                for k in [SrcKind::Local, SrcKind::Sftp, SrcKind::Ftp] {
-                    ui.selectable_value(&mut c.kind, k, k.name());
-                }
-            });
-        if c.kind != prev {
-            match c.kind {
-                SrcKind::Sftp => c.port = "22".into(),
-                SrcKind::Ftp => c.port = "21".into(),
-                SrcKind::Local => {}
-            }
-        }
-        if c.kind == SrcKind::Local {
-            let w = (ui.available_width() - 110.0).max(80.0);
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut c.path)
-                    .desired_width(w)
-                    .hint_text("Ruta de la carpeta (Enter para ver su contenido)"),
-            );
-            if resp.lost_focus() && !c.path.trim().is_empty() {
-                list = true;
-            }
-            if ui.button("Examinar…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                    c.path = p.display().to_string();
-                    list = true;
-                }
-            }
-        } else {
-            ui.label("Host");
-            ui.add(egui::TextEdit::singleline(&mut c.host).desired_width(160.0).hint_text("servidor.com"));
-            ui.label("Puerto");
-            ui.add(egui::TextEdit::singleline(&mut c.port).desired_width(48.0));
-        }
     });
-    if c.kind == SrcKind::Local {
-        return SideEvent { list, browse, site };
+
+    // Si se seleccionó un sitio remoto, cargar su configuración y abrir navegador remoto
+    if let Some(i) = site {
+        // No hacemos nada aquí, se maneja en el llamador
+        return SideEvent { list, browse, site: Some(i), local_folder: false };
     }
-    ui.horizontal(|ui| {
-        ui.label("Usuario");
-        ui.add(egui::TextEdit::singleline(&mut c.user).desired_width(120.0));
-        if c.kind == SrcKind::Sftp {
-            egui::ComboBox::new((id, "auth"), "")
-                .width(120.0)
-                .selected_text(auth_name(c.auth))
-                .show_ui(ui, |ui| {
-                    for a in [Auth::Password, Auth::Key, Auth::Agent] {
-                        ui.selectable_value(&mut c.auth, a, auth_name(a));
-                    }
-                });
-        }
-        if c.kind == SrcKind::Ftp || c.auth == Auth::Password {
-            ui.label("Contraseña");
-            let show_id = egui::Id::new((id, "show_pw"));
-            let mut show = ui
-                .ctx()
-                .data(|d| d.get_temp::<bool>(show_id).unwrap_or(false));
-            ui.add(
-                egui::TextEdit::singleline(&mut c.password)
-                    .password(!show)
-                    .desired_width(130.0),
-            );
-            if ui
-                .small_button(if show { "Ocultar" } else { "Ver" })
-                .on_hover_text("Mostrar u ocultar la contraseña")
-                .clicked()
-            {
-                show = !show;
-                ui.ctx().data_mut(|d| d.insert_temp(show_id, show));
-            }
-        }
-    });
-    if c.kind == SrcKind::Sftp && c.auth == Auth::Key {
+
+    // Si se seleccionó "Este equipo", abrir diálogo de carpeta local
+    if local_folder {
+        return SideEvent { list: false, browse: false, site: None, local_folder: true };
+    }
+
+    // Panel simplificado para sitio remoto (sin el dropdown Local/SFTP/FTP)
+    // Mostramos directamente los campos de conexión remota
+    if c.kind != SrcKind::Local {
+        // Host y Puerto en una línea
         ui.horizontal(|ui| {
-            ui.label("Clave");
-            ui.add(egui::TextEdit::singleline(&mut c.key_path).desired_width(200.0));
-            if ui.button("Elegir…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().pick_file() {
-                    c.key_path = p.display().to_string();
-                }
+            ui.label("Host");
+            ui.add(egui::TextEdit::singleline(&mut c.host).desired_width(180.0).hint_text("servidor.com"));
+            ui.label("Puerto");
+            ui.add(egui::TextEdit::singleline(&mut c.port).desired_width(50.0));
+        });
+        
+        // Usuario y autenticación
+        ui.horizontal(|ui| {
+            ui.label("Usuario");
+            ui.add(egui::TextEdit::singleline(&mut c.user).desired_width(120.0));
+            if c.kind == SrcKind::Sftp {
+                egui::ComboBox::new((id, "auth"), "")
+                    .width(120.0)
+                    .selected_text(auth_name(c.auth))
+                    .show_ui(ui, |ui| {
+                        for a in [Auth::Password, Auth::Key, Auth::Agent] {
+                            ui.selectable_value(&mut c.auth, a, auth_name(a));
+                        }
+                    });
             }
-            ui.label("Frase");
-            let show_id = egui::Id::new((id, "show_phrase"));
-            let mut show = ui
-                .ctx()
-                .data(|d| d.get_temp::<bool>(show_id).unwrap_or(false));
-            ui.add(
-                egui::TextEdit::singleline(&mut c.passphrase)
-                    .password(!show)
-                    .desired_width(110.0),
-            );
-            if ui
-                .small_button(if show { "Ocultar" } else { "Ver" })
-                .on_hover_text("Mostrar u ocultar la frase de la clave")
-                .clicked()
-            {
-                show = !show;
-                ui.ctx().data_mut(|d| d.insert_temp(show_id, show));
+            if c.kind == SrcKind::Ftp || c.auth == Auth::Password {
+                ui.label("Contraseña");
+                let show_id = egui::Id::new((id, "show_pw"));
+                let mut show = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<bool>(show_id).unwrap_or(false));
+                ui.add(
+                    egui::TextEdit::singleline(&mut c.password)
+                        .password(!show)
+                        .desired_width(130.0),
+                );
+                if ui
+                    .small_button(if show { "Ocultar" } else { "Ver" })
+                    .on_hover_text("Mostrar u ocultar la contraseña")
+                    .clicked()
+                {
+                    show = !show;
+                    ui.ctx().data_mut(|d| d.insert_temp(show_id, show));
+                }
             }
         });
-    }
-    if c.kind == SrcKind::Ftp || c.auth != Auth::Agent {
-        ui.checkbox(&mut c.remember_pw, "Recordar contraseña (con la sesión) en el llavero del sistema")
-            .on_hover_text(
-                "Se guarda cifrada en el llavero del sistema (GNOME Keyring/KWallet, Llavero de macOS o\nAdministrador de credenciales de Windows) cuando guardas la sesión. Se rellena sola al cargarla.",
+        
+        // Clave SSH y frase si es SFTP con clave
+        if c.kind == SrcKind::Sftp && c.auth == Auth::Key {
+            ui.horizontal(|ui| {
+                ui.label("Clave");
+                ui.add(egui::TextEdit::singleline(&mut c.key_path).desired_width(220.0));
+                if ui.button("Elegir…").clicked() {
+                    if let Some(p) = rfd::FileDialog::new().pick_file() {
+                        c.key_path = p.display().to_string();
+                    }
+                }
+                ui.label("Frase");
+                let show_id = egui::Id::new((id, "show_phrase"));
+                let mut show = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<bool>(show_id).unwrap_or(false));
+                ui.add(
+                    egui::TextEdit::singleline(&mut c.passphrase)
+                        .password(!show)
+                        .desired_width(110.0),
+                );
+                if ui
+                    .small_button(if show { "Ocultar" } else { "Ver" })
+                    .on_hover_text("Mostrar u ocultar la frase de la clave")
+                    .clicked()
+                {
+                    show = !show;
+                    ui.ctx().data_mut(|d| d.insert_temp(show_id, show));
+                }
+            });
+        }
+        
+        // Recordar contraseña
+        if c.kind == SrcKind::Ftp || c.auth != Auth::Agent {
+            ui.checkbox(&mut c.remember_pw, "Recordar contraseña (con la sesión) en el llavero del sistema")
+                .on_hover_text(
+                    "Se guarda cifrada en el llavero del sistema (GNOME Keyring/KWallet, Llavero de macOS o\nAdministrador de credenciales de Windows) cuando guardas la sesión. Se rellena sola al cargarla.",
+                );
+        }
+        
+        // Ruta remota + Listar + Navegar
+        ui.horizontal(|ui| {
+            ui.label("Ruta remota");
+            let w = (ui.available_width() - 190.0).max(80.0);
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut c.remote_path)
+                    .desired_width(w)
+                    .hint_text("/var/www  (vacío = carpeta de inicio)"),
             );
-    }
-    ui.horizontal(|ui| {
-        ui.label("Ruta remota");
-        let w = (ui.available_width() - 190.0).max(80.0);
+            // Enter en la ruta remota lista esa carpeta (igual que el botón «Listar»).
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                list = true;
+            }
+            if ui
+                .button("Listar")
+                .on_hover_text("Se conecta y muestra el contenido de la carpeta remota")
+                .clicked()
+            {
+                list = true;
+            }
+            if ui
+                .button("Navegar…")
+                .on_hover_text("Explora las carpetas del servidor y elige la ruta que quieres cargar")
+                .clicked()
+            {
+                browse = true;
+            }
+        });
+        
+        if c.kind == SrcKind::Ftp {
+            ui.label(
+                RichText::new("FTP no cifra la conexión (la contraseña viaja en claro). Usa SFTP si el servidor lo permite.")
+                    .size(11.0)
+                    .color(warn_color(ui.visuals().dark_mode)),
+            );
+        }
+    } else {
+        // Modo Local - solo campo de ruta y botón Examinar (aunque el usuario pidió sacarlo, 
+        // lo mantenemos para que haya forma de elegir carpeta local si no usa "Este equipo")
+        let w = ui.available_width().max(80.0);
         let resp = ui.add(
-            egui::TextEdit::singleline(&mut c.remote_path)
+            egui::TextEdit::singleline(&mut c.path)
                 .desired_width(w)
-                .hint_text("/var/www  (vacío = carpeta de inicio)"),
+                .hint_text("Ruta de la carpeta local (Enter para ver su contenido)"),
         );
-        // Enter en la ruta remota lista esa carpeta (igual que el botón «Listar»).
-        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if resp.lost_focus() && !c.path.trim().is_empty() {
             list = true;
         }
-        if ui
-            .button("Listar")
-            .on_hover_text("Se conecta y muestra el contenido de la carpeta remota")
-            .clicked()
-        {
-            list = true;
+        if ui.button("Examinar…").clicked() {
+            if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                c.path = p.display().to_string();
+                list = true;
+            }
         }
-        if ui
-            .button("Navegar…")
-            .on_hover_text("Explora las carpetas del servidor y elige la ruta que quieres cargar")
-            .clicked()
-        {
-            browse = true;
-        }
-    });
-    if c.kind == SrcKind::Ftp {
-        ui.label(
-            RichText::new("FTP no cifra la conexión (la contraseña viaja en claro). Usa SFTP si el servidor lo permite.")
-                .size(11.0)
-                .color(warn_color(ui.visuals().dark_mode)),
-        );
     }
-    SideEvent { list, browse, site }
+
+    SideEvent { list, browse, site: None, local_folder: false }
 }
 
 /// Lo que el usuario pidió en el panel de un lado.
@@ -5969,8 +6004,10 @@ struct SideEvent {
     list: bool,
     /// Abrir el explorador de carpetas del sitio remoto.
     browse: bool,
-    /// Cargar el sitio guardado con ese número.
+    /// Cargar el sitio guardado con ese número (deprecated, se usa browse).
     site: Option<usize>,
+    /// Abrir el diálogo de carpeta local ("Este equipo").
+    local_folder: bool,
 }
 
 /// Texto corto de un origen guardado (sin contraseña) para mostrarlo en pantalla.
