@@ -9,7 +9,7 @@ mod icons;
 mod profiles;
 mod remote;
 mod scan;
-mod sites;
+pub mod sites;
 mod tabs;
 mod treeview;
 
@@ -26,7 +26,7 @@ use profiles::{Profile, Session};
 use remote::{Auth, ConnInfo, Fs, Spec, CANCELLED};
 use scan::{Entry, Meta, Status};
 use tabs::{ExtChange, FileRef, FileTab, PathPrompt, PendingSave, TabConfirm};
-use sites::SiteEditor;
+use sites::{SiteEditor, SessionEditor};
 use treeview::{SideTree, TreeMsg};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -619,6 +619,17 @@ struct BranchPrompt {
     /// La rama pulsada es la que está activa en la carpeta de trabajo.
     is_head: bool,
     dirty: usize,
+}
+
+/// Diálogo para guardar una sesión (nuevo nombre o "guardar como").
+#[derive(Clone)]
+struct SessionSavePrompt {
+    /// Nombre propuesto para la sesión.
+    name: String,
+    /// Si es true, es "Guardar sesión como…"; si false, es "Guardar sesión" para nueva sesión.
+    save_as: bool,
+    /// Error de validación (nombre vacío, duplicado, etc.).
+    error: Option<String>,
 }
 
 struct ScanResult {
@@ -1593,6 +1604,7 @@ struct App {
     /// Última fila pulsada en el árbol `(lado, ruta)`, para rangos con Mayús.
     tree_anchor: Option<(bool, PathBuf)>,
     branch_prompt: Option<BranchPrompt>,
+    session_save_prompt: Option<SessionSavePrompt>,
     copy_prompt: Option<CopyPlan>,
     manage_prompt: Option<ManagePrompt>,
     /// Diálogo de borrado por lotes de la selección.
@@ -1637,6 +1649,13 @@ struct App {
     sites: Vec<Profile>,
     site_editor: Option<SiteEditor>,
     site_manager: bool,
+    /// Sesiones de comparación guardadas y su administrador.
+    session_manager: bool,
+    session_search: String,
+    session_selected: Option<usize>,
+    session_editor: Option<SessionEditor>,
+    /// Confirmación de borrado de sesión (índice pendiente).
+    session_delete_confirm: Option<usize>,
     /// Pestañas de archivos abiertas; la pestaña 0 (comparación de carpetas) siempre existe.
     tabs: Vec<FileTab>,
     active: usize,
@@ -1719,6 +1738,7 @@ impl App {
             tree_selected: HashSet::new(),
             tree_anchor: None,
             branch_prompt: None,
+            session_save_prompt: None,
             copy_prompt: None,
             manage_prompt: None,
             delete_prompt: None,
@@ -1748,6 +1768,11 @@ impl App {
             sites: profiles::load_sites(),
             site_editor: None,
             site_manager: false,
+            session_manager: false,
+            session_search: String::new(),
+            session_selected: None,
+            session_editor: None,
+            session_delete_confirm: None,
             tabs: Vec::new(),
             active: 0,
             next_tab_id: 0,
@@ -3893,6 +3918,92 @@ impl App {
         }
     }
 
+    // ───────────── Ventana de guardar sesión ─────────────
+
+    fn session_save_window(&mut self, ctx: &egui::Context) {
+        let Some(prompt) = self.session_save_prompt.clone() else {
+            return;
+        };
+        let dark = ctx.style().visuals.dark_mode;
+        let warn = warn_color(dark);
+        let accent = ctx.style().visuals.selection.bg_fill;
+
+        let mut save = false;
+        let mut close = false;
+        let title = if prompt.save_as {
+            "Guardar sesión como…"
+        } else {
+            "Guardar sesión"
+        };
+
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .fade_in(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                ui.set_min_width(380.0);
+                ui.vertical(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Nombre de la sesión").strong().size(12.5));
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.session_save_prompt.as_mut().unwrap().name)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Mi proyecto"),
+                    );
+                    if let Some(e) = &self.session_save_prompt.as_ref().unwrap().error {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(e).color(warn).size(11.0));
+                    }
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let cancel_btn = ui.button("Cancelar");
+                            if cancel_btn.clicked() {
+                                close = true;
+                            }
+                            let save_btn = ui.add(
+                                egui::Button::new(RichText::new("Guardar").strong().color(Color32::WHITE))
+                                    .fill(accent),
+                            );
+                            if save_btn.clicked() {
+                                save = true;
+                            }
+                        });
+                    });
+                });
+            });
+
+        if close {
+            self.session_save_prompt = None;
+        }
+        if save {
+            let name = self.session_save_prompt.as_ref().unwrap().name.trim().to_string();
+            if name.is_empty() {
+                self.session_save_prompt.as_mut().unwrap().error = Some("Escribe un nombre para la sesión".into());
+                return;
+            }
+            // Validar nombre duplicado si es "Guardar como" o sesión nueva
+            if self.session_save_prompt.as_ref().unwrap().save_as
+                || !self.sessions.iter().any(|s| s.name == name)
+            {
+                if self.sessions.iter().any(|s| s.name == name) {
+                    self.session_save_prompt.as_mut().unwrap().error = Some("Ya existe una sesión con ese nombre".into());
+                    return;
+                }
+            }
+            if !Self::is_filled(&self.cfg_l) || !Self::is_filled(&self.cfg_r) {
+                self.session_save_prompt.as_mut().unwrap().error = Some("Completa los dos lados antes de guardar la sesión".into());
+                return;
+            }
+            self.session_name = name.clone();
+            self.session_save_prompt = None;
+            self.save_session();
+        }
+    }
+
     // ───────────── Barra superior ─────────────
 
     fn top_bar(&mut self, ui: &mut Ui) {
@@ -3907,67 +4018,23 @@ impl App {
 
         // Pestañas: la comparación de carpetas es la pestaña base.
         self.tab_bar(ui);
+
+        // Mostrar nombre de sesión cargada (visible en ambas vistas)
+        if !self.session_name.is_empty() {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let accent = ui.ctx().style().visuals.selection.bg_fill;
+                ui.label(RichText::new("💾").size(14.0).color(accent));
+                ui.label(RichText::new(&self.session_name).strong().size(12.0));
+            });
+        }
+
         ui.add_space(2.0);
         if self.active != 0 {
             return;
         }
 
-        let (mut sess_load, mut sess_save, mut sess_del) = (None::<usize>, false, false);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Sesión").strong());
-            let shown = if self.session_name.is_empty() {
-                "Sesiones guardadas".to_string()
-            } else {
-                self.session_name.clone()
-            };
-            egui::ComboBox::new("sesiones", "")
-                .width(200.0)
-                .selected_text(shown)
-                .show_ui(ui, |ui| {
-                    if self.sessions.is_empty() {
-                        ui.label(RichText::new("(no hay sesiones guardadas)").weak());
-                    }
-                    for (i, s) in self.sessions.iter().enumerate() {
-                        let tip = format!(
-                            "{}\ncontra\n{}\nGuardada: {}",
-                            describe_profile(&s.left, &s.left_branch),
-                            describe_profile(&s.right, &s.right_branch),
-                            s.saved_at
-                        );
-                        if ui.selectable_label(false, &s.name).on_hover_text(tip).clicked() {
-                            sess_load = Some(i);
-                        }
-                    }
-                });
-            ui.add(
-                egui::TextEdit::singleline(&mut self.session_name)
-                    .desired_width(170.0)
-                    .hint_text("Nombre de la sesión"),
-            );
-            if ui
-                .button("Guardar sesión")
-                .on_hover_text(
-                    "Guarda las dos carpetas (locales o remotas), la rama abierta en cada lado y las opciones.\nAl cargarla se restauran y se compara de inmediato.",
-                )
-                .clicked()
-            {
-                sess_save = true;
-            }
-            let name = self.session_name.trim().to_string();
-            if self.sessions.iter().any(|s| s.name == name) && ui.button("Borrar sesión").clicked() {
-                sess_del = true;
-            }
-        });
-        if let Some(i) = sess_load {
-            let ctx = ui.ctx().clone();
-            self.load_session(i, &ctx);
-        }
-        if sess_save {
-            self.save_session();
-        }
-        if sess_del {
-            self.delete_session();
-        }
+
 
         let (mut ev_l, mut ev_r) = (SideEvent::default(), SideEvent::default());
         {
@@ -5871,7 +5938,7 @@ fn describe_profile(p: &Profile, branch: &Option<String>) -> String {
 }
 
 /// Rama que este lado tiene abierta en solo lectura (si corresponde a la carpeta del formulario).
-fn branch_of(cfg: &SourceCfg, spec: &Option<Spec>) -> Option<String> {
+pub fn branch_of(cfg: &SourceCfg, spec: &Option<Spec>) -> Option<String> {
     match spec {
         Some(Spec::Git { dir, branch }) if cfg.kind == SrcKind::Local && PathBuf::from(cfg.path.trim()) == *dir => {
             Some(branch.clone())
@@ -6131,6 +6198,7 @@ impl eframe::App for App {
             }
         });
         self.branch_window(ctx);
+        self.session_save_window(ctx);
         self.copy_window(ctx);
         self.manage_window(ctx);
         self.delete_window(ctx);
@@ -6143,6 +6211,7 @@ impl eframe::App for App {
         self.tab_windows(ctx);
         self.help_window(ctx);
         self.site_windows(ctx);
+        self.session_windows(ctx);
     }
 }
 
