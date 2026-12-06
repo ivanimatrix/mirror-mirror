@@ -3,6 +3,7 @@
 mod analysis;
 mod diffview;
 mod gitinfo;
+mod help;
 mod highlight;
 mod icons;
 mod profiles;
@@ -1458,6 +1459,10 @@ struct App {
     autostart: bool,
     show_shortcuts: bool,
     show_about: bool,
+    /// Ventana unificada de ayuda (atajos y acerca de).
+    show_help: bool,
+    /// Pestaña activa de la ayuda: 0 = atajos, 1 = acerca de.
+    help_tab: usize,
 }
 
 impl App {
@@ -1550,6 +1555,8 @@ impl App {
             autostart,
             show_shortcuts: false,
             show_about: false,
+            show_help: false,
+            help_tab: 0,
         }
     }
 
@@ -5019,6 +5026,7 @@ impl eframe::App for App {
         self.search_window(ctx);
         self.poll_sync_dryrun();
         self.tab_windows(ctx);
+        self.help_window(ctx);
         self.site_windows(ctx);
     }
 }
@@ -6211,5 +6219,36 @@ mod tests {
             "el clic en un lado debe enlazar y desplazar el contraparte"
         );
         assert!(app.tree_selected.contains(&PathBuf::from("a.txt")));
+    }
+
+    #[test]
+    fn ui_ventana_de_ayuda() {
+        use super::egui;
+        let mut app = super::App::new();
+        app.show_help = true;
+        let ctx = egui::Context::default();
+        super::install_fonts(&ctx);
+        let base = || super::egui::RawInput {
+            screen_rect: Some(super::egui::Rect::from_min_size(
+                super::egui::pos2(0.0, 0.0),
+                super::egui::vec2(1200.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        // Primer frame: la ventana se dibuja y permanece abierta.
+        let _ = ctx.run(base(), |ctx| app.help_window(ctx));
+        assert!(app.show_help, "sin Escape ni Cerrar la ayuda sigue abierta");
+
+        // Segundo frame con Escape: se cierra.
+        let mut input = base();
+        input.events.push(super::egui::Event::Key {
+            key: super::egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: super::egui::Modifiers::default(),
+        });
+        let _ = ctx.run(input, |ctx| app.help_window(ctx));
+        assert!(!app.show_help, "Escape cierra la ventana de ayuda");
     }
 }

@@ -88,16 +88,9 @@ impl App {
                     }
                 }
             });
-            ui.menu_button("Ayuda", |ui| {
-                if ui.button("Atajos de teclado").clicked() {
-                    self.show_shortcuts = true;
-                    ui.close_menu();
-                }
-                if ui.button("Acerca de Mirror Mirror").clicked() {
-                    self.show_about = true;
-                    ui.close_menu();
-                }
-            });
+            if ui.button("Ayuda").clicked() {
+                self.show_help = true;
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let label = if self.dark { "Tema claro" } else { "Tema oscuro" };
                 if ui.button(label).clicked() {
