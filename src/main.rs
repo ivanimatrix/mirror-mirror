@@ -472,6 +472,9 @@ struct SourceCfg {
     remote_path: String,
     /// Guardar la contraseña en el llavero del sistema junto con la sesión.
     remember_pw: bool,
+    /// Se pone en true cuando se carga un sitio desde el desplegable; el panel
+    /// se simplifica para mostrar solo Ruta remota + Listar + Navegar.
+    site_just_loaded: bool,
 }
 
 impl SourceCfg {
@@ -488,6 +491,7 @@ impl SourceCfg {
             passphrase: String::new(),
             remote_path: String::new(),
             remember_pw: false,
+            site_just_loaded: false,
         }
     }
 
@@ -5741,6 +5745,50 @@ impl App {
 /// Panel de un lado. Devuelve `true` cuando hay que listar su contenido (se eligió una
 /// carpeta, o se pulsó «Listar» en un origen remoto).
 fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[Profile]) -> SideEvent {
+    // Si el sitio se acaba de cargar desde el desplegable, simplificar el panel:
+    // mostrar solo Ruta remota + Listar + Navegar. Los campos Host, Puerto,
+    // Usuario, Contraseña, etc. se ocultan (se gestionan en el administrador de sitios).
+    if c.site_just_loaded {
+        let mut list = false;
+        let mut browse = false;
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label("Ruta remota");
+            let w = (ui.available_width() - 190.0).max(80.0);
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut c.remote_path)
+                    .desired_width(w)
+                    .hint_text("/var/www  (vacío = carpeta de inicio)"),
+            );
+            // Enter en la ruta remota lista esa carpeta (igual que el botón «Listar»).
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                list = true;
+            }
+            if ui
+                .button("Listar")
+                .on_hover_text("Se conecta y muestra el contenido de la carpeta remota")
+                .clicked()
+            {
+                list = true;
+            }
+            if ui
+                .button("Navegar…")
+                .on_hover_text("Explora las carpetas del servidor y elige la ruta que quieres cargar")
+                .clicked()
+            {
+                browse = true;
+            }
+        });
+        if ui
+            .button("Editar configuración de sitio")
+            .on_hover_text("Muestra todos los campos de configuración del sitio")
+            .clicked()
+        {
+            c.site_just_loaded = false;
+        }
+        return SideEvent { list, browse, site: None };
+    }
+
     let mut list = false;
     let mut browse = false;
     let mut site: Option<usize> = None;
