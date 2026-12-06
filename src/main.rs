@@ -475,6 +475,8 @@ struct SourceCfg {
     /// Se pone en true cuando se carga un sitio desde el desplegable; el panel
     /// se simplifica para mostrar solo Ruta remota + Listar + Navegar.
     site_just_loaded: bool,
+    /// Nombre del sitio cargado (para mostrarlo en la etiqueta).
+    site_name: String,
 }
 
 impl SourceCfg {
@@ -492,6 +494,7 @@ impl SourceCfg {
             remote_path: String::new(),
             remember_pw: false,
             site_just_loaded: false,
+            site_name: String::new(),
         }
     }
 
@@ -5752,6 +5755,11 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
         let mut list = false;
         let mut browse = false;
         ui.add_space(4.0);
+        // Mostrar nombre del sitio cargado como etiqueta
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Sitio cargado:").weak());
+            ui.label(RichText::new(&c.site_name).strong());
+        });
         ui.horizontal(|ui| {
             ui.label("Ruta remota");
             let w = (ui.available_width() - 190.0).max(80.0);
@@ -5779,13 +5787,6 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
                 browse = true;
             }
         });
-        if ui
-            .button("Editar configuración de sitio")
-            .on_hover_text("Muestra todos los campos de configuración del sitio")
-            .clicked()
-        {
-            c.site_just_loaded = false;
-        }
         return SideEvent { list, browse, site: None };
     }
 

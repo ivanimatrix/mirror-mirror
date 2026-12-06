@@ -216,6 +216,7 @@ impl App {
         let cfg = if left { &mut self.cfg_l } else { &mut self.cfg_r };
         let note = cfg.apply_profile(&p);
         cfg.site_just_loaded = true; // simplifica el panel al cargar sitio
+        cfg.site_name = site.name.clone(); // guarda el nombre para mostrarlo
         let needs_pw = cfg.secret().is_some_and(|s| s.is_empty());
         let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
         if let Some(s) = self.sites.get_mut(idx) {
