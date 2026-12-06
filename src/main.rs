@@ -4070,44 +4070,62 @@ impl App {
             if ev_r.browse {
                 self.open_remote_browse(false, &ctx);
             }
-            // Manejar "Este equipo" - abrir diálogo de carpeta local
+            // Manejar "Este equipo" - abrir diálogo de carpeta local.
+            // Al elegir carpeta, si ambos lados son válidos, se compara solo.
             if ev_l.local_folder {
                 if let Some(p) = rfd::FileDialog::new().pick_folder() {
                     self.cfg_l.path = p.display().to_string();
                     self.cfg_l.kind = SrcKind::Local;
-                    self.list_side(true, &ctx);
+                    self.cfg_l.site_just_loaded = false;
+                    self.cfg_l.site_name.clear();
+                    if !self.maybe_autocompare(&ctx) {
+                        self.list_side(true, &ctx);
+                    }
                 }
             }
             if ev_r.local_folder {
                 if let Some(p) = rfd::FileDialog::new().pick_folder() {
                     self.cfg_r.path = p.display().to_string();
                     self.cfg_r.kind = SrcKind::Local;
-                    self.list_side(false, &ctx);
+                    self.cfg_r.site_just_loaded = false;
+                    self.cfg_r.site_name.clear();
+                    if !self.maybe_autocompare(&ctx) {
+                        self.list_side(false, &ctx);
+                    }
                 }
             }
         }
 
         ui.horizontal(|ui| {
             let busy = self.busy();
+            // Un único «Comparar», activo solo cuando ambos lados tienen una
+            // carpeta/origen válido.
+            let both_loaded = self.cfg_l.to_spec().is_ok() && self.cfg_r.to_spec().is_ok();
+            let can_compare = !busy && both_loaded;
             let btn = egui::Button::new(RichText::new("Comparar").strong().color(Color32::WHITE))
                 .fill(accent(self.dark));
-            if ui.add_enabled(!busy, btn).clicked() {
+            if ui.add_enabled(can_compare, btn).clicked() {
                 start = true;
             }
-            let can_refresh = !busy && self.spec_l.is_some() && self.spec_r.is_some();
-            if ui
-                .add_enabled(can_refresh, egui::Button::new("Refrescar"))
-                .on_hover_text("Repite la comparación con las carpetas ya cargadas (F5)")
-                .clicked()
-            {
-                refresh = true;
-            }
-            if ui
-                .add_enabled(can_refresh && !busy, egui::Button::new("Sincronizar…"))
-                .on_hover_text("Simula (dry-run) y aplica cambios entre los dos lados (Ctrl+Mayús+S)")
-                .clicked()
-            {
-                sync = true;
+            // Las acciones que operan sobre el resultado solo tienen sentido
+            // cuando ya se generó una comparación.
+            let has_comparison = !self.entries.is_empty();
+            if has_comparison {
+                let can_refresh = !busy && self.spec_l.is_some() && self.spec_r.is_some();
+                if ui
+                    .add_enabled(can_refresh, egui::Button::new("Refrescar"))
+                    .on_hover_text("Repite la comparación con las carpetas ya cargadas (F5)")
+                    .clicked()
+                {
+                    refresh = true;
+                }
+                if ui
+                    .add_enabled(can_refresh && !busy, egui::Button::new("Sincronizar…"))
+                    .on_hover_text("Simula (dry-run) y aplica cambios entre los dos lados (Ctrl+Mayús+S)")
+                    .clicked()
+                {
+                    sync = true;
+                }
             }
             if busy {
                 let stop = egui::Button::new(RichText::new("Cancelar").color(Color32::WHITE))
@@ -4127,26 +4145,33 @@ impl App {
             {
                 pick_files = true;
             }
-            ui.checkbox(&mut self.only_diff, "Solo diferencias");
-            ui.add_enabled(
-                self.only_diff,
-                egui::Checkbox::new(&mut self.content_only, "Solo contenido"),
-            )
-            .on_hover_text(
-                "Con «Solo diferencias», oculta además los archivos que solo cambian en\n\
-                 saltos de línea o en metadatos: deja únicamente diferencias de contenido.",
-            );
-            if !self.only_diff {
-                self.content_only = false;
-            }
-            ui.checkbox(&mut self.meta_check, "Detectar diferencias de metadatos").on_hover_text(
-                "Marca con otro color y otro icono los archivos que tienen el mismo contenido pero distinta\nfecha o permisos, y los que solo difieren en saltos de línea. Aplica a la siguiente comparación.",
-            );
-            ui.checkbox(&mut self.deep, "Verificar contenido remoto")
+            if has_comparison {
+                ui.checkbox(&mut self.only_diff, "Solo diferencias");
+                ui.add_enabled(
+                    self.only_diff,
+                    egui::Checkbox::new(&mut self.content_only, "Solo contenido"),
+                )
                 .on_hover_text(
-                    "Con servidores remotos se compara por tamaño. Activa esto para descargar \
-                     los archivos de igual tamaño y comparar su contenido (más lento).",
+                    "Con «Solo diferencias», oculta además los archivos que solo cambian en\n\
+                     saltos de línea o en metadatos: deja únicamente diferencias de contenido.",
                 );
+                if !self.only_diff {
+                    self.content_only = false;
+                }
+            }
+            // Opciones que configuran la comparación: se muestran cuando ambos
+            // lados están cargados (para poder ajustarlas antes de comparar) o
+            // cuando ya hay una comparación generada.
+            if both_loaded || has_comparison {
+                ui.checkbox(&mut self.meta_check, "Detectar diferencias de metadatos").on_hover_text(
+                    "Marca con otro color y otro icono los archivos que tienen el mismo contenido pero distinta\nfecha o permisos, y los que solo difieren en saltos de línea. Aplica a la siguiente comparación.",
+                );
+                ui.checkbox(&mut self.deep, "Verificar contenido remoto")
+                    .on_hover_text(
+                        "Con servidores remotos se compara por tamaño. Activa esto para descargar \
+                         los archivos de igual tamaño y comparar su contenido (más lento).",
+                    );
+            }
         });
 
         if pick_files {
@@ -4965,8 +4990,9 @@ impl App {
             self.dbg.context_delete = None;
             self.dbg.search_button = None;
         }
-        // Sin comparación todavía: listado inmediato de cada carpeta.
-        if self.entries.is_empty() {
+        // Sin comparación todavía, o el usuario acaba de elegir/listar una
+        // carpeta (modo árbol): se muestra el listado de cada lado.
+        if self.entries.is_empty() || self.tree_mode {
             self.tree_panes(ui);
             return;
         }
@@ -5762,12 +5788,59 @@ impl App {
 
 /// Panel de un lado. Devuelve eventos para listar, navegar, etc.
 fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[Profile]) -> SideEvent {
-    // Si el sitio se acaba de cargar desde el desplegable, simplificar el panel:
-    // mostrar solo Ruta remota + Listar + Navegar. Los campos Host, Puerto,
-    // Usuario, Contraseña, etc. se ocultan (se gestionan en el administrador de sitios).
+    let mut list = false;
+    let mut browse = false;
+    let mut site: Option<usize> = None;
+    let mut local_folder = false;
+
+    // ── ComboBox "Lugares": SIEMPRE visible ───────────────────────────────
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).strong());
+
+        egui::ComboBox::new((id, "lugares"), "")
+            .width(100.0)
+            .selected_text("Lugares")
+            .show_ui(ui, |ui| {
+                // Opción "Este equipo" - abre diálogo de carpeta local
+                if ui.selectable_label(false, "🖥  Este equipo").clicked() {
+                    local_folder = true;
+                }
+                ui.separator();
+                // Sitios guardados
+                if sites.is_empty() {
+                    ui.label(RichText::new("(no hay sitios guardados)").weak());
+                    ui.label(RichText::new("Menú «Administrar sitios»").weak().size(11.5));
+                } else {
+                    for (i, s) in sites.iter().enumerate() {
+                        let site_label = format!("🌐  {}", s.name);
+                        if ui
+                            .selectable_label(false, site_label)
+                            .on_hover_text(describe_profile(s, &None))
+                            .clicked()
+                        {
+                            site = Some(i);
+                        }
+                    }
+                }
+            });
+    });
+
+    // ── Procesar eventos del ComboBox ─────────────────────────────────────
+    // Si se seleccionó un sitio o "Este equipo", devolver el evento inmediatamente
+    // SIN mostrar el panel simplificado (evita que el panel quede en estado inconsistente)
+    if let Some(i) = site {
+        return SideEvent { list, browse, site: Some(i), local_folder };
+    }
+
+    // Si se seleccionó "Este equipo", abrir diálogo de carpeta local
+    if local_folder {
+        return SideEvent { list: false, browse: false, site: None, local_folder: true };
+    }
+
+    // ── Panel simplificado cuando site_just_loaded es true ─────────────────
+    // Muestra solo: "Sitio cargado: <nombre>", ruta remota, y botones Listar/Navegar
+    // Solo se muestra si no hay intentos de cambio de sitio pendientes
     if c.site_just_loaded {
-        let mut list = false;
-        let mut browse = false;
         ui.add_space(4.0);
         // Mostrar nombre del sitio cargado como etiqueta
         ui.horizontal(|ui| {
@@ -5801,59 +5874,12 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
                 browse = true;
             }
         });
-        return SideEvent { list, browse, site: None, local_folder: false };
+        // Preservar local_folder del ComboBox (para "Este equipo")
+        return SideEvent { list, browse, site: None, local_folder };
     }
 
-    let mut list = false;
-    let mut browse = false;
-    let mut site: Option<usize> = None;
-    let mut local_folder = false;
-
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(label).strong());
-        
-        // ComboBox "Lugares": "Este equipo" + sitios guardados
-        egui::ComboBox::new((id, "lugares"), "")
-            .width(100.0)
-            .selected_text("Lugares")
-            .show_ui(ui, |ui| {
-                // Opción "Este equipo" - abre diálogo de carpeta local
-                if ui.selectable_label(false, "🖥  Este equipo").clicked() {
-                    local_folder = true;
-                }
-                ui.separator();
-                // Sitios guardados
-                if sites.is_empty() {
-                    ui.label(RichText::new("(no hay sitios guardados)").weak());
-                    ui.label(RichText::new("Menú «Administrar sitios»").weak().size(11.5));
-                } else {
-                    for (i, s) in sites.iter().enumerate() {
-                        let site_label = format!("🌐  {}", s.name);
-                        if ui
-                            .selectable_label(false, site_label)
-                            .on_hover_text(describe_profile(s, &None))
-                            .clicked()
-                        {
-                            site = Some(i);
-                        }
-                    }
-                }
-            });
-    });
-
-    // Si se seleccionó un sitio remoto, cargar su configuración y abrir navegador remoto
-    if let Some(i) = site {
-        // No hacemos nada aquí, se maneja en el llamador
-        return SideEvent { list, browse, site: Some(i), local_folder: false };
-    }
-
-    // Si se seleccionó "Este equipo", abrir diálogo de carpeta local
-    if local_folder {
-        return SideEvent { list: false, browse: false, site: None, local_folder: true };
-    }
-
-    // Panel simplificado para sitio remoto (sin el dropdown Local/SFTP/FTP)
-    // Mostramos directamente los campos de conexión remota
+    // ── Panel para sitio remoto (SFTP/FTP) ────────────────────────────────
+    // Mostramos directamente los campos de conexión (sin dropdown Local/SFTP/FTP)
     if c.kind != SrcKind::Local {
         // Host y Puerto en una línea
         ui.horizontal(|ui| {
@@ -5862,7 +5888,7 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
             ui.label("Puerto");
             ui.add(egui::TextEdit::singleline(&mut c.port).desired_width(50.0));
         });
-        
+
         // Usuario y autenticación
         ui.horizontal(|ui| {
             ui.label("Usuario");
@@ -5898,7 +5924,7 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
                 }
             }
         });
-        
+
         // Clave SSH y frase si es SFTP con clave
         if c.kind == SrcKind::Sftp && c.auth == Auth::Key {
             ui.horizontal(|ui| {
@@ -5929,7 +5955,7 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
                 }
             });
         }
-        
+
         // Recordar contraseña
         if c.kind == SrcKind::Ftp || c.auth != Auth::Agent {
             ui.checkbox(&mut c.remember_pw, "Recordar contraseña (con la sesión) en el llavero del sistema")
@@ -5937,7 +5963,7 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
                     "Se guarda cifrada en el llavero del sistema (GNOME Keyring/KWallet, Llavero de macOS o\nAdministrador de credenciales de Windows) cuando guardas la sesión. Se rellena sola al cargarla.",
                 );
         }
-        
+
         // Ruta remota + Listar + Navegar
         ui.horizontal(|ui| {
             ui.label("Ruta remota");
@@ -5966,7 +5992,7 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
                 browse = true;
             }
         });
-        
+
         if c.kind == SrcKind::Ftp {
             ui.label(
                 RichText::new("FTP no cifra la conexión (la contraseña viaja en claro). Usa SFTP si el servidor lo permite.")
@@ -5975,23 +6001,30 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
             );
         }
     } else {
-        // Modo Local - solo campo de ruta y botón Examinar (aunque el usuario pidió sacarlo, 
-        // lo mantenemos para que haya forma de elegir carpeta local si no usa "Este equipo")
-        let w = ui.available_width().max(80.0);
-        let resp = ui.add(
-            egui::TextEdit::singleline(&mut c.path)
-                .desired_width(w)
-                .hint_text("Ruta de la carpeta local (Enter para ver su contenido)"),
-        );
-        if resp.lost_focus() && !c.path.trim().is_empty() {
-            list = true;
+        // ── Modo Local: campo de ruta con botón Examinar a la derecha ──
+        // Asegurarnos de que site_just_loaded esté desactivado en modo Local
+        if c.site_just_loaded {
+            c.site_just_loaded = false;
+            c.site_name.clear();
         }
-        if ui.button("Examinar…").clicked() {
-            if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                c.path = p.display().to_string();
+        ui.horizontal(|ui| {
+            // Campo de ruta: ocupa el espacio disponible (egui lo expande naturalmente)
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut c.path)
+                    .hint_text("Ruta de la carpeta local (Enter para ver su contenido)"),
+            );
+            if resp.lost_focus() && !c.path.trim().is_empty() {
                 list = true;
             }
-        }
+            // Botón Examinar: egui lo coloca inmediatamente después del campo de texto,
+            // quedando alineado a la derecha sin solaparse
+            if ui.button("Examinar…").clicked() {
+                if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                    c.path = p.display().to_string();
+                    list = true;
+                }
+            }
+        });
     }
 
     SideEvent { list, browse, site: None, local_folder: false }
@@ -7445,6 +7478,47 @@ mod tests {
         app.tree_filter.clear();
         ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
         assert_eq!(app.dbg.rows.len(), 4, "al limpiar el filtro vuelve el plegado real");
+    }
+
+    #[test]
+    fn ui_modo_arbol_se_muestra_tras_una_comparacion_previa() {
+        use super::egui;
+        use crate::treeview::{SideTree, TreeRow};
+        use egui::Modifiers;
+
+        let mut app = super::App::new();
+        // Hay una comparación anterior cargada (p. ej. de un sitio remoto).
+        app.entries = vec![Entry {
+            rel: PathBuf::from("anterior.txt"),
+            is_dir: false,
+            depth: 0,
+            left: Some(Meta::default()),
+            right: Some(Meta::default()),
+            status: Status::Same,
+            has_diff: false,
+        }];
+        // El usuario acaba de elegir "Este equipo" y se listó otra carpeta.
+        app.tree_mode = true;
+        let rows = vec![TreeRow {
+            rel: PathBuf::from("nuevo.txt"),
+            is_dir: false,
+            size: 1,
+            modified: None,
+            depth: 0,
+        }];
+        app.tree_l = SideTree { rows: rows.clone(), label: "izquierda".into(), ..Default::default() };
+        app.tree_r = SideTree { rows, label: "derecha".into(), ..Default::default() };
+
+        let ctx = egui::Context::default();
+        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+
+        // Debe mostrarse el árbol recién listado (una fila por lado), no la
+        // única fila de la comparación anterior.
+        assert_eq!(
+            app.dbg.rows.len(),
+            2,
+            "el modo árbol debe mostrarse aunque exista una comparación previa"
+        );
     }
 
     #[test]

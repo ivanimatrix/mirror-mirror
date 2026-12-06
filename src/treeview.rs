@@ -180,6 +180,11 @@ impl App {
         } else {
             (&self.spec_r, &self.cfg_r, &self.tree_r, &self.git_r)
         };
+        // En modo árbol el panel refleja la carpeta del formulario (recién
+        // listada), no los orígenes de la comparación anterior, que aún se
+        // puede consultar con «Ver la comparación anterior».
+        let listed = if self.tree_mode { cfg.to_spec().ok() } else { None };
+        let spec = listed.as_ref().or(spec.as_ref());
         let (protocol, mut path, mut branch) = match spec {
             Some(remote::Spec::Local(p)) => ("LOCAL", p.display().to_string(), None),
             Some(remote::Spec::Git { dir, branch }) => {
@@ -497,27 +502,43 @@ impl App {
         }
 
         // Barra de acciones del árbol: filtro, .gitignore, expandir/contraer y comparar.
-        let writable_l = self
-            .spec_l
-            .as_ref()
-            .map(|s| s.writable())
-            .or_else(|| self.cfg_l.to_spec().ok().map(|s| s.writable()))
-            .unwrap_or(false);
-        let writable_r = self
-            .spec_r
-            .as_ref()
-            .map(|s| s.writable())
-            .or_else(|| self.cfg_r.to_spec().ok().map(|s| s.writable()))
-            .unwrap_or(false);
+        // En modo árbol se prioriza la carpeta del formulario (lo que se está
+        // listando), con la de la comparación como respaldo.
+        let writable_l = if self.tree_mode {
+            self.cfg_l
+                .to_spec()
+                .ok()
+                .map(|s| s.writable())
+                .or_else(|| self.spec_l.as_ref().map(|s| s.writable()))
+                .unwrap_or(false)
+        } else {
+            self.spec_l
+                .as_ref()
+                .map(|s| s.writable())
+                .or_else(|| self.cfg_l.to_spec().ok().map(|s| s.writable()))
+                .unwrap_or(false)
+        };
+        let writable_r = if self.tree_mode {
+            self.cfg_r
+                .to_spec()
+                .ok()
+                .map(|s| s.writable())
+                .or_else(|| self.spec_r.as_ref().map(|s| s.writable()))
+                .unwrap_or(false)
+        } else {
+            self.spec_r
+                .as_ref()
+                .map(|s| s.writable())
+                .or_else(|| self.cfg_r.to_spec().ok().map(|s| s.writable()))
+                .unwrap_or(false)
+        };
         let mut want_delete: Option<Option<bool>> = None;
         let mut clear_sel = false;
         let mut sel_all = false;
         let mut expand_all = false;
         let mut collapse_all = false;
-        let mut start_compare = false;
 
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Árbol").strong().size(15.0));
             ui.label(
                 RichText::new("selecciona una carpeta a cada lado y compara cuando quieras")
                     .weak()
@@ -537,20 +558,15 @@ impl App {
             {
                 self.tree_filter.clear();
             }
-            ui.add_enabled(
-                !self.entries.is_empty(),
-                egui::Checkbox::new(&mut self.tree_only_diff, "Solo diferencias"),
-            )
-            .on_hover_text("Oculta las filas idénticas: deja solo lo que cambia entre lados");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let busy = self.busy();
-                let compare = egui::Button::new(
-                    RichText::new("Comparar").strong().color(egui::Color32::WHITE),
+            // Opción de comparación: solo cuando ya hay una comparación generada.
+            if !self.entries.is_empty() {
+                ui.add_enabled(
+                    !self.entries.is_empty(),
+                    egui::Checkbox::new(&mut self.tree_only_diff, "Solo diferencias"),
                 )
-                .fill(ui.visuals().selection.bg_fill);
-                if ui.add_enabled(!busy, compare).clicked() {
-                    start_compare = true;
-                }
+                .on_hover_text("Oculta las filas idénticas: deja solo lo que cambia entre lados");
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let has_rows = !self.tree_l.rows.is_empty() || !self.tree_r.rows.is_empty();
                 if ui
                     .add_enabled(has_rows, egui::Button::new("Contraer"))
@@ -581,9 +597,6 @@ impl App {
                 t.expand_all = false;
                 t.expanded.clear();
             }
-        }
-        if start_compare && !self.busy() {
-            self.start_from_form(ui.ctx());
         }
 
         // Segunda fila: creación y selección. Se mantienen todas las acciones

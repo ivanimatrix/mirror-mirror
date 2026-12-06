@@ -448,7 +448,32 @@ pub fn compare(
     for e in &mut out {
         e.has_diff = e.status != Status::Same || dirty.contains(&e.rel);
     }
+    sort_entries_like_explorer(&mut out);
     Ok(out)
+}
+
+/// Ordena las entradas como un explorador de archivos: en cada nivel las
+/// carpetas van antes que los archivos y, dentro de cada grupo, por nombre sin
+/// distinguir mayúsculas. Así un archivo oculto (p. ej. «.gitignore») no
+/// adelanta a las carpetas y los hijos siguen inmediatamente a su carpeta
+/// (orden de árbol que espera la tabla de comparación).
+fn sort_entries_like_explorer(out: &mut [Entry]) {
+    let dirs: HashSet<PathBuf> = out
+        .iter()
+        .filter(|e| e.is_dir)
+        .map(|e| e.rel.clone())
+        .collect();
+    out.sort_by_cached_key(|e| {
+        e.rel
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let prefix: PathBuf = e.rel.iter().take(i + 1).collect();
+                let is_dir = dirs.contains(&prefix);
+                (if is_dir { 0u8 } else { 1u8 }, c.to_string_lossy().to_lowercase())
+            })
+            .collect::<Vec<(u8, String)>>()
+    });
 }
 
 /// Convierte bytes en texto para el visor de diferencias.
@@ -535,5 +560,35 @@ mod tests {
         let mut otro = base.clone();
         otro.push('x');
         assert_eq!(classify(base.as_bytes(), otro.as_bytes(), false), Status::Different);
+    }
+
+    #[test]
+    fn ordena_carpetas_antes_que_archivos_en_la_comparacion() {
+        use super::{sort_entries_like_explorer, Entry};
+
+        let mk = |rel: &str, is_dir: bool| Entry {
+            rel: PathBuf::from(rel),
+            is_dir,
+            depth: PathBuf::from(rel).components().count().saturating_sub(1),
+            left: None,
+            right: None,
+            status: Status::Same,
+            has_diff: false,
+        };
+        // Orden de entrada lexicográfico: los ocultos quedarían primero.
+        let mut v = vec![
+            mk(".env", false),
+            mk("a.txt", false),
+            mk("src/main.rs", false),
+            mk("src", true),
+            mk(".git", true),
+        ];
+        sort_entries_like_explorer(&mut v);
+        let order: Vec<String> = v.iter().map(|e| e.rel.to_string_lossy().to_string()).collect();
+        assert_eq!(
+            order,
+            vec![".git", "src", "src/main.rs", ".env", "a.txt"],
+            "carpetas primero en cada nivel; los ocultos no adelantan a las carpetas"
+        );
     }
 }
