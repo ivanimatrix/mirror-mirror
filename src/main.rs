@@ -316,6 +316,7 @@ fn auth_name(a: Auth) -> &'static str {
 }
 
 /// Datos que el usuario escribe para un lado. Las credenciales solo viven en memoria.
+#[derive(Clone)]
 struct SourceCfg {
     kind: SrcKind,
     path: String,
@@ -398,6 +399,7 @@ impl SourceCfg {
             key_path: self.key_path.clone(),
             remote_path: self.remote_path.clone(),
             remember_pw: self.remember_pw,
+            last_used: None,
         }
     }
 
@@ -1495,6 +1497,14 @@ struct App {
     show_help: bool,
     /// Pestaña activa de la ayuda: 0 = atajos, 1 = acerca de.
     help_tab: usize,
+    /// Filtro de la lista de sitios.
+    site_search: String,
+    /// Sitio seleccionado en el administrador.
+    site_selected: Option<usize>,
+    /// Prueba de conexión en curso y su resultado.
+    site_testing: bool,
+    site_test: Option<Result<String, String>>,
+    site_test_rx: Option<Receiver<Result<String, String>>>,
 }
 
 impl App {
@@ -1589,6 +1599,11 @@ impl App {
             show_about: false,
             show_help: false,
             help_tab: 0,
+            site_search: String::new(),
+            site_selected: None,
+            site_testing: false,
+            site_test: None,
+            site_test_rx: None,
         }
     }
 
@@ -5039,7 +5054,23 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
         }
         if c.kind == SrcKind::Ftp || c.auth == Auth::Password {
             ui.label("Contraseña");
-            ui.add(egui::TextEdit::singleline(&mut c.password).password(true).desired_width(130.0));
+            let show_id = egui::Id::new((id, "show_pw"));
+            let mut show = ui
+                .ctx()
+                .data(|d| d.get_temp::<bool>(show_id).unwrap_or(false));
+            ui.add(
+                egui::TextEdit::singleline(&mut c.password)
+                    .password(!show)
+                    .desired_width(130.0),
+            );
+            if ui
+                .small_button(if show { "Ocultar" } else { "Ver" })
+                .on_hover_text("Mostrar u ocultar la contraseña")
+                .clicked()
+            {
+                show = !show;
+                ui.ctx().data_mut(|d| d.insert_temp(show_id, show));
+            }
         }
     });
     if c.kind == SrcKind::Sftp && c.auth == Auth::Key {
@@ -5052,7 +5083,23 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
                 }
             }
             ui.label("Frase");
-            ui.add(egui::TextEdit::singleline(&mut c.passphrase).password(true).desired_width(110.0));
+            let show_id = egui::Id::new((id, "show_phrase"));
+            let mut show = ui
+                .ctx()
+                .data(|d| d.get_temp::<bool>(show_id).unwrap_or(false));
+            ui.add(
+                egui::TextEdit::singleline(&mut c.passphrase)
+                    .password(!show)
+                    .desired_width(110.0),
+            );
+            if ui
+                .small_button(if show { "Ocultar" } else { "Ver" })
+                .on_hover_text("Mostrar u ocultar la frase de la clave")
+                .clicked()
+            {
+                show = !show;
+                ui.ctx().data_mut(|d| d.insert_temp(show_id, show));
+            }
         });
     }
     if c.kind == SrcKind::Ftp || c.auth != Auth::Agent {
@@ -5391,6 +5438,7 @@ impl eframe::App for App {
         self.sync_window(ctx);
         self.search_window(ctx);
         self.poll_sync_dryrun();
+        self.poll_site_test();
         self.tab_windows(ctx);
         self.help_window(ctx);
         self.site_windows(ctx);
@@ -6616,5 +6664,35 @@ mod tests {
         });
         let _ = ctx.run(input, |ctx| app.help_window(ctx));
         assert!(!app.show_help, "Escape cierra la ventana de ayuda");
+    }
+
+    #[test]
+    fn ui_administrar_sitios() {
+        use super::egui;
+        use crate::profiles::Profile;
+        let mut app = super::App::new();
+        app.sites = vec![Profile {
+            name: "producción".into(),
+            kind: "sftp".into(),
+            host: "servidor.com".into(),
+            port: "22".into(),
+            user: "ivan".into(),
+            auth: "password".into(),
+            remote_path: "/srv/proyecto".into(),
+            last_used: Some("2026-12-05 12:42".into()),
+            ..Default::default()
+        }];
+        app.site_manager = true;
+        let ctx = egui::Context::default();
+        super::install_fonts(&ctx);
+        let input = super::egui::RawInput {
+            screen_rect: Some(super::egui::Rect::from_min_size(
+                super::egui::pos2(0.0, 0.0),
+                super::egui::vec2(1280.0, 840.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.site_windows(ctx));
+        assert!(app.site_manager, "la ventana sigue abierta sin Escape");
     }
 }

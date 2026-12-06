@@ -5,8 +5,10 @@
 
 use crate::profiles::{self, Profile};
 use crate::remote::Auth;
-use crate::{auth_name, describe_profile, warn_color, App, SourceCfg, SrcKind};
-use eframe::egui::{self, Align, Align2, Layout, RichText, Ui};
+use crate::{warn_color, App, SourceCfg, SrcKind};
+use eframe::egui::{
+    self, vec2, Align, Align2, Color32, Frame, Layout, Margin, RichText, Stroke, Ui,
+};
 
 /// Formulario para agregar o editar un sitio.
 pub struct SiteEditor {
@@ -15,6 +17,10 @@ pub struct SiteEditor {
     pub name: String,
     pub cfg: SourceCfg,
     pub error: Option<String>,
+    /// Mostrar la contraseña en claro.
+    pub show_password: bool,
+    /// Mostrar la frase de la clave en claro.
+    pub show_passphrase: bool,
 }
 
 enum MenuAct {
@@ -124,7 +130,10 @@ impl App {
             }
             Some(MenuAct::PickFiles) => self.pick_two_files(&ctx),
             Some(MenuAct::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Some(MenuAct::AddSite) => self.open_site_editor(None),
+            Some(MenuAct::AddSite) => {
+                self.site_manager = true;
+                self.open_site_editor(None);
+            }
             Some(MenuAct::Manage) => self.site_manager = true,
             Some(MenuAct::Load(i, left)) => self.apply_site(left, i, &ctx),
             None => {}
@@ -143,6 +152,11 @@ impl App {
         let cfg = if left { &mut self.cfg_l } else { &mut self.cfg_r };
         let note = cfg.apply_profile(&p);
         let needs_pw = cfg.secret().is_some_and(|s| s.is_empty());
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+        if let Some(s) = self.sites.get_mut(idx) {
+            s.last_used = Some(now);
+            let _ = profiles::save_sites(&self.sites);
+        }
         self.active = 0;
         if let Some(n) = note {
             self.msg = n;
@@ -169,7 +183,14 @@ impl App {
             let _ = cfg.apply_profile(&p); // también rellena la contraseña guardada
             name = s.name.clone();
         }
-        self.site_editor = Some(SiteEditor { index, name, cfg, error: None });
+        self.site_editor = Some(SiteEditor {
+            index,
+            name,
+            cfg,
+            error: None,
+            show_password: false,
+            show_passphrase: false,
+        });
     }
 
     fn save_site_editor(&mut self) {
@@ -198,6 +219,10 @@ impl App {
         let old_name = ed.index.and_then(|i| self.sites.get(i)).map(|s| s.name.clone());
         let mut warnings: Vec<String> = Vec::new();
         let mut p: Profile = ed.cfg.to_profile(&name);
+        p.last_used = ed
+            .index
+            .and_then(|i| self.sites.get(i))
+            .and_then(|s| s.last_used.clone());
         let mut remember = ed.cfg.remember_pw && ed.cfg.secret().is_some();
         if remember {
             match ed.cfg.secret() {
@@ -264,174 +289,772 @@ impl App {
 
     // ───────────── Ventanas ─────────────
 
-    pub fn site_windows(&mut self, ctx: &egui::Context) {
-        // Administrador de sitios
-        if self.site_manager {
-            let mut open = true;
-            let mut act: Option<ManagerAct> = None;
-            egui::Window::new("Administrar sitios")
-                .open(&mut open)
-                .collapsible(false)
-                .default_width(560.0)
-                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    if self.sites.is_empty() {
-                        ui.label(RichText::new("Todavía no hay sitios. Pulsa «Agregar sitio…» para guardar uno.").weak());
-                    }
-                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                        for (i, s) in self.sites.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new(&s.name).strong());
-                                    ui.label(RichText::new(describe_profile(s, &None)).weak().size(11.5));
-                                });
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.button("Borrar").clicked() {
-                                        act = Some(ManagerAct::Delete(i));
-                                    }
-                                    if ui.button("Editar").clicked() {
-                                        act = Some(ManagerAct::Edit(i));
-                                    }
-                                    if ui.button("Derecha").on_hover_text("Cargar en el lado derecho").clicked() {
-                                        act = Some(ManagerAct::Load(i, false));
-                                    }
-                                    if ui.button("Izquierda").on_hover_text("Cargar en el lado izquierdo").clicked() {
-                                        act = Some(ManagerAct::Load(i, true));
-                                    }
-                                });
-                            });
-                            ui.separator();
-                        }
-                    });
-                    if ui.button("Agregar sitio…").clicked() {
-                        act = Some(ManagerAct::Add);
-                    }
-                });
-            if !open {
-                self.site_manager = false;
+    /// Sonda el resultado de la prueba de conexión en segundo plano.
+    pub fn poll_site_test(&mut self) {
+        let Some(rx) = self.site_test_rx.take() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(res) => {
+                self.site_testing = false;
+                self.site_test = Some(res);
             }
-            match act {
-                Some(ManagerAct::Add) => self.open_site_editor(None),
-                Some(ManagerAct::Edit(i)) => self.open_site_editor(Some(i)),
-                Some(ManagerAct::Delete(i)) => self.delete_site(i),
-                Some(ManagerAct::Load(i, left)) => {
-                    self.site_manager = false;
-                    self.apply_site(left, i, ctx);
-                }
-                None => {}
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.site_test_rx = Some(rx);
             }
-        }
-
-        // Formulario de un sitio
-        if let Some(ed) = self.site_editor.as_mut() {
-            let title = if ed.index.is_some() { "Editar sitio" } else { "Agregar sitio" };
-            let (mut save, mut cancel) = (false, false);
-            egui::Window::new(title)
-                .collapsible(false)
-                .resizable(false)
-                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    egui::Grid::new("site_grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                        ui.label("Nombre");
-                        ui.add(egui::TextEdit::singleline(&mut ed.name).desired_width(280.0).hint_text("Mi servidor"));
-                        ui.end_row();
-
-                        ui.label("Protocolo");
-                        let prev = ed.cfg.kind;
-                        egui::ComboBox::new("site_kind", "")
-                            .width(150.0)
-                            .selected_text(ed.cfg.kind.name())
-                            .show_ui(ui, |ui| {
-                                for k in [SrcKind::Sftp, SrcKind::Ftp] {
-                                    ui.selectable_value(&mut ed.cfg.kind, k, k.name());
-                                }
-                            });
-                        if ed.cfg.kind != prev {
-                            ed.cfg.port = if ed.cfg.kind == SrcKind::Ftp { "21".into() } else { "22".into() };
-                        }
-                        ui.end_row();
-
-                        ui.label("Host");
-                        ui.add(egui::TextEdit::singleline(&mut ed.cfg.host).desired_width(280.0).hint_text("servidor.com"));
-                        ui.end_row();
-
-                        ui.label("Puerto");
-                        ui.add(egui::TextEdit::singleline(&mut ed.cfg.port).desired_width(70.0));
-                        ui.end_row();
-
-                        ui.label("Usuario");
-                        ui.add(egui::TextEdit::singleline(&mut ed.cfg.user).desired_width(200.0));
-                        ui.end_row();
-
-                        if ed.cfg.kind == SrcKind::Sftp {
-                            ui.label("Autenticación");
-                            egui::ComboBox::new("site_auth", "")
-                                .width(150.0)
-                                .selected_text(auth_name(ed.cfg.auth))
-                                .show_ui(ui, |ui| {
-                                    for a in [Auth::Password, Auth::Key, Auth::Agent] {
-                                        ui.selectable_value(&mut ed.cfg.auth, a, auth_name(a));
-                                    }
-                                });
-                            ui.end_row();
-                        }
-                        if ed.cfg.kind == SrcKind::Ftp || ed.cfg.auth == Auth::Password {
-                            ui.label("Contraseña");
-                            ui.add(egui::TextEdit::singleline(&mut ed.cfg.password).password(true).desired_width(200.0));
-                            ui.end_row();
-                        }
-                        if ed.cfg.kind == SrcKind::Sftp && ed.cfg.auth == Auth::Key {
-                            ui.label("Clave privada");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::TextEdit::singleline(&mut ed.cfg.key_path).desired_width(200.0));
-                                if ui.button("Elegir…").clicked() {
-                                    if let Some(p) = rfd::FileDialog::new().pick_file() {
-                                        ed.cfg.key_path = p.display().to_string();
-                                    }
-                                }
-                            });
-                            ui.end_row();
-                            ui.label("Frase de la clave");
-                            ui.add(egui::TextEdit::singleline(&mut ed.cfg.passphrase).password(true).desired_width(200.0));
-                            ui.end_row();
-                        }
-                        ui.label("Carpeta remota");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut ed.cfg.remote_path)
-                                .desired_width(280.0)
-                                .hint_text("/var/www  (vacío = carpeta de inicio)"),
-                        );
-                        ui.end_row();
-                    });
-                    if ed.cfg.kind == SrcKind::Ftp || ed.cfg.auth != Auth::Agent {
-                        ui.checkbox(&mut ed.cfg.remember_pw, "Guardar la contraseña en el llavero del sistema")
-                            .on_hover_text("Se guarda cifrada en el llavero del sistema, nunca en el archivo de sitios.");
-                    }
-                    if ed.cfg.kind == SrcKind::Ftp {
-                        ui.label(
-                            RichText::new("FTP no cifra la conexión (la contraseña viaja en claro). Usa SFTP si el servidor lo permite.")
-                                .size(11.0)
-                                .color(warn_color(ui.visuals().dark_mode)),
-                        );
-                    }
-                    if let Some(e) = &ed.error {
-                        ui.label(RichText::new(e).color(warn_color(ui.visuals().dark_mode)));
-                    }
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Guardar").clicked() {
-                            save = true;
-                        }
-                        if ui.button("Cancelar").clicked() {
-                            cancel = true;
-                        }
-                    });
-                });
-            if cancel {
-                self.site_editor = None;
-            } else if save {
-                self.save_site_editor();
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.site_testing = false;
+                self.site_test = Some(Err("la prueba de conexión se interrumpió".into()));
             }
         }
     }
+
+    pub fn site_windows(&mut self, ctx: &egui::Context) {
+        if !self.site_manager {
+            return;
+        }
+        let dark = ctx.style().visuals.dark_mode;
+        let card_bg = if dark {
+            Color32::from_rgb(32, 35, 41)
+        } else {
+            Color32::from_rgb(236, 238, 242)
+        };
+        let border = ctx.style().visuals.widgets.noninteractive.bg_stroke.color;
+        let accent = ctx.style().visuals.selection.bg_fill;
+
+        // Tamaño similar a la ventana de Sincronización.
+        let screen = ctx.screen_rect().size();
+        let w = (screen.x * 0.50).clamp(620.0, 820.0);
+        let h = (screen.y * 0.80).clamp(540.0, screen.y * 0.88);
+
+        let mut open = true;
+        let mut act: Option<ManagerAct> = None;
+        let mut test_cfg: Option<SourceCfg> = None;
+        let mut save = false;
+        let mut cancel = false;
+
+        egui::Window::new("Administrar sitios")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .fade_in(false)
+            .default_size([w, h])
+            .min_width(600.0)
+            .min_height(500.0)
+            .max_width((screen.x * 0.62).max(640.0))
+            .max_height(screen.y * 0.92)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_min_size(vec2((w - 26.0).max(560.0), (h - 56.0).max(440.0)));
+                ui.style_mut().animation_time = 0.0;
+
+                // Cabecera.
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Administrar sitios").strong().size(16.0));
+                    ui.label(
+                        RichText::new(format!(
+                            "{} sitios guardados · las contraseñas van al llavero del sistema",
+                            self.sites.len()
+                        ))
+                        .weak()
+                        .size(10.5),
+                    );
+                });
+                ui.separator();
+
+                let body_h = (ui.available_height() - 8.0).max(360.0);
+                let bgap = 16.0;
+                let lw = ((ui.available_width() - bgap) * 0.38).max(240.0);
+                let rw = (ui.available_width() - bgap - lw).max(300.0);
+
+                ui.horizontal_top(|ui| {
+                    // ── Columna izquierda: buscador y lista ──
+                    ui.allocate_ui_with_layout(vec2(lw, body_h), Layout::top_down(Align::LEFT), |ui| {
+                        ui.set_min_height(body_h);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.site_search)
+                                .hint_text("Buscar sitio…")
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("SITIOS")
+                                    .strong()
+                                    .size(9.5)
+                                    .color(ui.visuals().weak_text_color()),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(RichText::new("ordenados por nombre").weak().size(9.5));
+                            });
+                        });
+
+                        let list_h = (ui.available_height() - 128.0).max(120.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("sites_list")
+                            .auto_shrink([false, false])
+                            .max_height(list_h)
+                            .show(ui, |ui| {
+                                let q = self.site_search.trim().to_lowercase();
+                                let mut idxs: Vec<usize> = self
+                                    .sites
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, s)| {
+                                        q.is_empty()
+                                            || s.name.to_lowercase().contains(&q)
+                                            || s.host.to_lowercase().contains(&q)
+                                            || s.user.to_lowercase().contains(&q)
+                                            || s.remote_path.to_lowercase().contains(&q)
+                                    })
+                                    .map(|(i, _)| i)
+                                    .collect();
+                                idxs.sort_by_key(|&i| self.sites[i].name.to_lowercase());
+                                if idxs.is_empty() {
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        RichText::new(if self.sites.is_empty() {
+                                            "Todavía no hay sitios. Pulsa «Agregar sitio…»."
+                                        } else {
+                                            "Ningún sitio coincide con la búsqueda."
+                                        })
+                                        .weak()
+                                        .size(11.0),
+                                    );
+                                }
+                                for i in idxs {
+                                    let selected = self.site_selected == Some(i);
+                                    let (name, kind, host, port, remote, last_used) = {
+                                        let s = &self.sites[i];
+                                        (
+                                            s.name.clone(),
+                                            s.kind.clone(),
+                                            s.host.clone(),
+                                            s.port.clone(),
+                                            s.remote_path.clone(),
+                                            s.last_used.clone(),
+                                        )
+                                    };
+                                    let proto_col = proto_color(&kind, dark);
+                                    let fill = if selected {
+                                        accent.gamma_multiply(0.22)
+                                    } else {
+                                        card_bg
+                                    };
+                                    let stroke = if selected {
+                                        Stroke::new(1.5_f32, accent)
+                                    } else {
+                                        Stroke::new(1.0_f32, border)
+                                    };
+                                    let resp = Frame::none()
+                                        .fill(fill)
+                                        .stroke(stroke)
+                                        .rounding(0.0)
+                                        .inner_margin(Margin::symmetric(8.0, 6.0))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.horizontal(|ui| {
+                                                ui.painter().circle_filled(
+                                                    ui.cursor().left_center() + vec2(4.0, 0.0),
+                                                    3.0,
+                                                    proto_col,
+                                                );
+                                                ui.add_space(10.0);
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(&name).strong().size(12.0),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                                ui.with_layout(
+                                                    Layout::right_to_left(Align::Center),
+                                                    |ui| {
+                                                        Frame::none()
+                                                            .stroke(Stroke::new(1.0_f32, proto_col))
+                                                            .rounding(0.0)
+                                                            .inner_margin(Margin::symmetric(5.0, 1.0))
+                                                            .show(ui, |ui| {
+                                                                ui.label(
+                                                                    RichText::new(proto_name(&kind))
+                                                                        .strong()
+                                                                        .size(8.5)
+                                                                        .color(proto_col),
+                                                                );
+                                                            });
+                                                    },
+                                                );
+                                            });
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{}:{}",
+                                                    if host.is_empty() { "—" } else { &host },
+                                                    port
+                                                ))
+                                                .monospace()
+                                                .size(10.0)
+                                                .weak(),
+                                            );
+                                            ui.horizontal(|ui| {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(if remote.is_empty() {
+                                                            "/".to_string()
+                                                        } else {
+                                                            remote.clone()
+                                                        })
+                                                        .size(10.0)
+                                                        .weak(),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                                ui.with_layout(
+                                                    Layout::right_to_left(Align::Center),
+                                                    |ui| {
+                                                        ui.label(
+                                                            RichText::new(site_used_label(
+                                                                &last_used,
+                                                            ))
+                                                            .weak()
+                                                            .size(9.0),
+                                                        );
+                                                    },
+                                                );
+                                            });
+                                        })
+                                        .response;
+                                    if resp.interact(egui::Sense::click()).clicked() {
+                                        act = Some(ManagerAct::Edit(i));
+                                    }
+                                    ui.add_space(4.0);
+                                }
+                            });
+
+                        ui.separator();
+                        let sel = self.site_selected.filter(|i| *i < self.sites.len());
+                        ui.label(
+                            RichText::new(match sel {
+                                Some(i) => format!("Sitio seleccionado: {}", self.sites[i].name),
+                                None => "Ningún sitio seleccionado".to_string(),
+                            })
+                            .weak()
+                            .size(10.5),
+                        );
+                        ui.add_space(4.0);
+                        let bw = ((ui.available_width() - 8.0) / 2.0).max(90.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(sel.is_some(), egui::Button::new("Cargar en izquierda").min_size(vec2(bw, 26.0)))
+                                .clicked()
+                            {
+                                if let Some(i) = sel {
+                                    act = Some(ManagerAct::Load(i, true));
+                                }
+                            }
+                            if ui
+                                .add_enabled(sel.is_some(), egui::Button::new("Cargar en derecha").min_size(vec2(bw, 26.0)))
+                                .clicked()
+                            {
+                                if let Some(i) = sel {
+                                    act = Some(ManagerAct::Load(i, false));
+                                }
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(sel.is_some(), egui::Button::new("Editar sitio…").min_size(vec2(bw, 26.0)))
+                                .clicked()
+                            {
+                                if let Some(i) = sel {
+                                    act = Some(ManagerAct::Edit(i));
+                                }
+                            }
+                            let del = egui::Button::new("Borrar sitio…").min_size(vec2(bw, 26.0));
+                            let del = if sel.is_some() {
+                                del.fill(if dark {
+                                    Color32::from_rgb(92, 46, 46)
+                                } else {
+                                    Color32::from_rgb(246, 224, 224)
+                                })
+                            } else {
+                                del
+                            };
+                            if ui.add_enabled(sel.is_some(), del).clicked() {
+                                if let Some(i) = sel {
+                                    act = Some(ManagerAct::Delete(i));
+                                }
+                            }
+                        });
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("+ Agregar sitio…")
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(accent)
+                                .min_size(vec2(ui.available_width(), 28.0)),
+                            )
+                            .clicked()
+                        {
+                            act = Some(ManagerAct::Add);
+                        }
+                    });
+
+                    ui.add_space(bgap);
+
+                    // ── Columna derecha: formulario en línea ──
+                    ui.allocate_ui_with_layout(vec2(rw, body_h), Layout::top_down(Align::LEFT), |ui| {
+                        ui.set_min_height(body_h);
+                        let Some(ed) = self.site_editor.as_mut() else {
+                            ui.add_space(24.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new("Selecciona un sitio de la lista").strong().size(12.5));
+                                ui.label(
+                                    RichText::new("o agrega uno nuevo con «+ Agregar sitio…».")
+                                        .weak()
+                                        .size(11.0),
+                                );
+                            });
+                            return;
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(if ed.index.is_some() {
+                                    "Editar sitio"
+                                } else {
+                                    "Agregar sitio"
+                                })
+                                .strong()
+                                .size(14.0),
+                            );
+                            if !ed.name.trim().is_empty() {
+                                Frame::none()
+                                    .fill(accent)
+                                    .rounding(0.0)
+                                    .inner_margin(Margin::symmetric(6.0, 1.0))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(ed.name.trim())
+                                                .size(9.5)
+                                                .color(Color32::WHITE),
+                                        );
+                                    });
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new("Los cambios se guardan en sites.json")
+                                        .weak()
+                                        .size(9.5),
+                                );
+                            });
+                        });
+                        ui.add_space(4.0);
+
+                        let prev_kind = ed.cfg.kind;
+                        let prev_auth = ed.cfg.auth;
+                        egui::Grid::new("site_form")
+                            .num_columns(2)
+                            .spacing([12.0, 6.0])
+                            .show(ui, |ui| {
+                                // Nombre | Protocolo
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new("Nombre").size(10.5).weak());
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut ed.name)
+                                            .desired_width(230.0)
+                                            .hint_text("Mi servidor"),
+                                    );
+                                });
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new("Protocolo").size(10.5).weak());
+                                    ui.horizontal(|ui| {
+                                        ui.selectable_value(&mut ed.cfg.kind, SrcKind::Sftp, "SFTP");
+                                        ui.selectable_value(&mut ed.cfg.kind, SrcKind::Ftp, "FTP");
+                                    });
+                                });
+                                ui.end_row();
+                                // Host | Puerto
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new("Host").size(10.5).weak());
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut ed.cfg.host)
+                                            .desired_width(230.0)
+                                            .hint_text("servidor.com"),
+                                    );
+                                });
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new("Puerto").size(10.5).weak());
+                                    ui.horizontal(|ui| {
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut ed.cfg.port)
+                                                .desired_width(60.0),
+                                        );
+                                        let (txt, col) = if ed.cfg.kind == SrcKind::Sftp {
+                                            ("Cifrado", Color32::from_rgb(70, 150, 95))
+                                        } else {
+                                            ("Sin cifrar", warn_color(dark))
+                                        };
+                                        ui.label(RichText::new(txt).size(9.5).color(col));
+                                    });
+                                });
+                                ui.end_row();
+                                // Usuario | Carpeta remota
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new("Usuario").size(10.5).weak());
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut ed.cfg.user)
+                                            .desired_width(200.0),
+                                    );
+                                });
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new("Carpeta remota").size(10.5).weak());
+                                    ui.horizontal(|ui| {
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut ed.cfg.remote_path)
+                                                .desired_width(220.0)
+                                                .hint_text("/srv/proyecto"),
+                                        );
+                                        ui.label(RichText::new("vacío = inicio").weak().size(9.0));
+                                    });
+                                });
+                                ui.end_row();
+                                // Autenticación (SFTP) | (vacío)
+                                if ed.cfg.kind == SrcKind::Sftp {
+                                    ui.vertical(|ui| {
+                                        ui.label(RichText::new("Autenticación").size(10.5).weak());
+                                        ui.horizontal(|ui| {
+                                            ui.selectable_value(&mut ed.cfg.auth, Auth::Password, "Contraseña");
+                                            ui.selectable_value(&mut ed.cfg.auth, Auth::Key, "Clave privada");
+                                            ui.selectable_value(&mut ed.cfg.auth, Auth::Agent, "Agente SSH");
+                                        });
+                                    });
+                                    ui.label("");
+                                    ui.end_row();
+                                }
+                                if ed.cfg.kind == SrcKind::Sftp && ed.cfg.auth == Auth::Key {
+                                    ui.vertical(|ui| {
+                                        ui.label(RichText::new("Clave privada").size(10.5).weak());
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut ed.cfg.key_path)
+                                                    .desired_width(200.0)
+                                                    .hint_text("~/.ssh/id_ed25519"),
+                                            );
+                                            if ui.button("Elegir…").clicked() {
+                                                if let Some(p) = rfd::FileDialog::new().pick_file() {
+                                                    ed.cfg.key_path = p.display().to_string();
+                                                }
+                                            }
+                                            if !ed.cfg.key_path.trim().is_empty() {
+                                                let (txt, col) = if key_file_exists(&ed.cfg.key_path) {
+                                                    ("existe", Color32::from_rgb(70, 150, 95))
+                                                } else {
+                                                    ("no existe", warn_color(dark))
+                                                };
+                                                ui.label(RichText::new(txt).size(9.5).color(col));
+                                            }
+                                        });
+                                    });
+                                    ui.vertical(|ui| {
+                                        ui.label(RichText::new("Frase de la clave").size(10.5).weak());
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut ed.cfg.passphrase)
+                                                    .password(!ed.show_passphrase)
+                                                    .desired_width(200.0),
+                                            );
+                                            if ui
+                                                .small_button(if ed.show_passphrase {
+                                                    "Ocultar"
+                                                } else {
+                                                    "Ver"
+                                                })
+                                                .on_hover_text("Mostrar u ocultar la frase de la clave")
+                                                .clicked()
+                                            {
+                                                ed.show_passphrase = !ed.show_passphrase;
+                                            }
+                                        });
+                                    });
+                                    ui.end_row();
+                                } else if ed.cfg.kind == SrcKind::Ftp || ed.cfg.auth == Auth::Password {
+                                    ui.vertical(|ui| {
+                                        ui.label(RichText::new("Contraseña").size(10.5).weak());
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut ed.cfg.password)
+                                                    .password(!ed.show_password)
+                                                    .desired_width(200.0),
+                                            );
+                                            if ui
+                                                .small_button(if ed.show_password {
+                                                    "Ocultar"
+                                                } else {
+                                                    "Ver"
+                                                })
+                                                .on_hover_text("Mostrar u ocultar la contraseña")
+                                                .clicked()
+                                            {
+                                                ed.show_password = !ed.show_password;
+                                            }
+                                        });
+                                    });
+                                    ui.label("");
+                                    ui.end_row();
+                                }
+                            });
+                        if ed.cfg.kind != SrcKind::Ftp && ed.cfg.auth == Auth::Agent {
+                            // Sin secreto que guardar.
+                        } else {
+                            ui.checkbox(
+                                &mut ed.cfg.remember_pw,
+                                "Guardar la contraseña en el llavero del sistema",
+                            )
+                            .on_hover_text(
+                                "Se guarda cifrada en el llavero del sistema, nunca en sites.json.",
+                            );
+                        }
+                        // Aviso de seguridad.
+                        Frame::none()
+                            .fill(card_bg)
+                            .stroke(Stroke::new(1.0_f32, border))
+                            .rounding(0.0)
+                            .inner_margin(Margin::symmetric(8.0, 6.0))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.label(
+                                    RichText::new(
+                                        "La contraseña se guarda cifrada en el llavero del sistema, nunca en sites.json. Si eliges clave privada o agente SSH no hace falta escribir la contraseña.",
+                                    )
+                                    .weak()
+                                    .size(10.0),
+                                );
+                            });
+                        if ed.cfg.kind == SrcKind::Ftp {
+                            ui.label(
+                                RichText::new(
+                                    "FTP no cifra la conexión (la contraseña viaja en claro). Usa SFTP si el servidor lo permite.",
+                                )
+                                .size(10.0)
+                                .color(warn_color(dark)),
+                            );
+                        }
+                        if let Some(e) = &ed.error {
+                            ui.label(RichText::new(e).color(warn_color(dark)).size(11.0));
+                        }
+
+                        // Resultado de la prueba de conexión.
+                        if let Some(res) = &self.site_test {
+                            match res {
+                                Ok(desc) => {
+                                    Frame::none()
+                                        .fill(Color32::from_rgba_unmultiplied(70, 150, 95, 40))
+                                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(70, 150, 95)))
+                                        .rounding(0.0)
+                                        .inner_margin(Margin::symmetric(8.0, 5.0))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(format!("Conexión correcta · {desc}"))
+                                                        .size(10.5)
+                                                        .color(Color32::from_rgb(90, 180, 120)),
+                                                );
+                                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                    ui.label(
+                                                        RichText::new("probado hace un momento")
+                                                            .weak()
+                                                            .size(9.0),
+                                                    );
+                                                });
+                                            });
+                                        });
+                                }
+                                Err(e) => {
+                                    ui.label(
+                                        RichText::new(format!("No se pudo conectar: {e}"))
+                                            .color(warn_color(dark))
+                                            .size(10.5),
+                                    );
+                                }
+                            }
+                        }
+
+                        // El pie del formulario se ancla abajo.
+                        let rest = ui.available_height() - 46.0;
+                        if rest > 0.0 {
+                            ui.add_space(rest);
+                        }
+                        ui.horizontal(|ui| {
+                            let testing = self.site_testing;
+                            let test = ui.add_enabled(
+                                !testing,
+                                egui::Button::new(if testing { "Probando…" } else { "Probar conexión" }),
+                            );
+                            if test.clicked() {
+                                test_cfg = Some(ed.cfg.clone());
+                            }
+                            if let Some(last) = ed
+                                .index
+                                .and_then(|i| self.sites.get(i))
+                                .and_then(|s| s.last_used.clone())
+                            {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Última conexión: {}",
+                                        site_used_label(&Some(last))
+                                    ))
+                                    .weak()
+                                    .size(9.5),
+                                );
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Guardar sitio").strong().color(Color32::WHITE),
+                                        )
+                                        .fill(accent)
+                                        .min_size(vec2(120.0, 26.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    save = true;
+                                }
+                                if ui.button("Cancelar").clicked() {
+                                    cancel = true;
+                                }
+                            });
+                        });
+
+                        if ed.cfg.kind != prev_kind {
+                            ed.cfg.port = if ed.cfg.kind == SrcKind::Ftp {
+                                "21".into()
+                            } else {
+                                "22".into()
+                            };
+                            self.site_test = None;
+                        }
+                        if ed.cfg.auth != prev_auth {
+                            self.site_test = None;
+                        }
+                    });
+                });
+            });
+
+        if !open {
+            self.site_manager = false;
+        }
+        match act {
+            Some(ManagerAct::Add) => {
+                self.site_selected = None;
+                self.site_test = None;
+                self.open_site_editor(None);
+            }
+            Some(ManagerAct::Edit(i)) => {
+                self.site_selected = Some(i);
+                self.site_test = None;
+                self.open_site_editor(Some(i));
+            }
+            Some(ManagerAct::Delete(i)) => {
+                self.delete_site(i);
+                self.site_selected = None;
+                self.site_editor = None;
+            }
+            Some(ManagerAct::Load(i, left)) => {
+                self.site_manager = false;
+                self.apply_site(left, i, ctx);
+            }
+            None => {}
+        }
+        if cancel {
+            self.site_editor = None;
+            self.site_selected = None;
+            self.site_test = None;
+        }
+        if save {
+            self.save_site_editor();
+            self.site_selected = None;
+        }
+        if let Some(cfg) = test_cfg {
+            match cfg.to_spec() {
+                Ok(spec) => {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.site_test_rx = Some(rx);
+                    self.site_testing = true;
+                    self.site_test = None;
+                    std::thread::spawn(move || {
+                        let res = crate::remote::connect(&spec).map(|_| spec.describe());
+                        let _ = tx.send(res);
+                    });
+                }
+                Err(e) => {
+                    self.site_testing = false;
+                    self.site_test = Some(Err(e));
+                }
+            }
+        }
+    }
+}
+
+/// Etiqueta humana del último uso de un sitio.
+fn site_used_label(last: &Option<String>) -> String {
+    let Some(raw) = last.as_deref() else {
+        return "Sin usar todavía".to_string();
+    };
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    if raw.starts_with(&today) {
+        let hm = raw.split_whitespace().nth(1).unwrap_or("");
+        format!("Usado hoy, {hm}")
+    } else {
+        let date = raw.split_whitespace().next().unwrap_or(raw);
+        let short: String = date.split('-').rev().take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/");
+        if short.is_empty() {
+            format!("Usado el {date}")
+        } else {
+            format!("Usado el {short}")
+        }
+    }
+}
+
+/// Nombre corto del protocolo guardado.
+fn proto_name(kind: &str) -> &'static str {
+    match kind {
+        "ftp" => "FTP",
+        "sftp" => "SFTP",
+        _ => "LOCAL",
+    }
+}
+
+/// Color sobrio por protocolo.
+fn proto_color(kind: &str, dark: bool) -> Color32 {
+    match kind {
+        "ftp" => {
+            if dark {
+                Color32::from_rgb(206, 160, 90)
+            } else {
+                Color32::from_rgb(146, 96, 26)
+            }
+        }
+        _ => {
+            if dark {
+                Color32::from_rgb(130, 160, 205)
+            } else {
+                Color32::from_rgb(47, 101, 160)
+            }
+        }
+    }
+}
+
+/// ¿Existe el archivo de clave privada? (expande `~/`).
+fn key_file_exists(p: &str) -> bool {
+    let path = if let Some(rest) = p.trim().strip_prefix("~/") {
+        match std::env::var_os("HOME") {
+            Some(h) => std::path::PathBuf::from(h).join(rest),
+            None => std::path::PathBuf::from(p.trim()),
+        }
+    } else {
+        std::path::PathBuf::from(p.trim())
+    };
+    path.is_file()
 }

@@ -32,6 +32,9 @@ pub struct Profile {
     /// La contraseña (o la frase de la clave) está en el llavero del sistema.
     #[serde(default)]
     pub remember_pw: bool,
+    /// Último uso del sitio, como "AAAA-MM-DD HH:MM".
+    #[serde(default)]
+    pub last_used: Option<String>,
 }
 
 /// Carpeta de datos del programa. Conserva el nombre interno «cotejo» (el nombre
