@@ -17,7 +17,8 @@ Comparador de carpetas y archivos, de código abierto y escrito en Rust, inspira
 - **Resaltado de sintaxis** (Rust, Python, JavaScript, C/C++, Java, HTML, CSS, JSON, YAML, Markdown, SQL, shell y muchos más), activado por defecto pero calculado aparte: los archivos se abren al instante y los colores llegan después. La casilla **«Resaltar sintaxis»** lo activa o desactiva para los dos archivos a la vez. Mientras escribes se usa texto plano y el color se aplica en cuanto haces una pausa, para que cada tecla sea inmediata.
 - Al elegir una carpeta, su **estructura se lista al instante**, antes de comparar, como en un explorador: las carpetas se **expanden y contraen**, y las que contienen diferencias se **resaltan con un ámbar sobrio**.
 - **Administrar sitios** (menú superior): guarda servidores SFTP/FTP como en el gestor de sitios de FileZilla y cárgalos en cualquiera de los dos lados con un clic.
-- Menú **Ayuda** con los **atajos de teclado** y la información de la versión del programa.
+- Menú **Ayuda** con **Información General** (atajos de teclado, versión y datos de la aplicación) y **Revisar actualizaciones…**.
+- Comprobación automática de nuevas versiones al abrir el programa, con descarga e instalación desde el propio aviso cuando el sistema lo permite.
 - La lista de carpetas distingue con otro color y otro icono los archivos que **solo difieren en metadatos** (fecha o permisos) o **solo en saltos de línea**.
 - En la vista de archivo: **Buscar** e **Ir a línea** en cada lado (los dos archivos se desplazan juntos), y los controles de cada archivo están en su propio panel.
 - Tema claro y oscuro.
@@ -105,6 +106,19 @@ mirror-mirror carpeta_izq carpeta_der # compara dos carpetas al abrir
 - En el texto, **doble clic** elige la palabra bajo el cursor. **Clic en el margen** (número de línea) o **Ctrl+clic** elige filas completas para pasarlas al otro lado, y **doble clic en el margen** elige el bloque entero. Los botones centrales **→ / ←** pasan el bloque completo.
 - **↑ Anterior / ↓ Siguiente** (o **F4** / **Mayús+F4**, **Alt+↓** / **Alt+↑**) recorren las diferencias de un archivo desplazando la vista; la diferencia actual se enmarca en naranja y el contador indica «Diferencia 3 de 12». Al llegar a la última, vuelve a la primera.
 - **Ver: Todo el código / Solo diferencias** cambia lo que se muestra. En «Solo diferencias» las líneas iguales se agrupan en una barra «⋯ N líneas iguales»; un clic la despliega. La edición funciona igual en ambos modos. Al pasar cambios, las líneas pasadas se marcan en turquesa y siguen visibles.
+
+## Actualizaciones
+
+Al abrir la aplicación se consulta el último release publicado en `github.com/ivanimatrix/mirror-mirror`. Si hay una versión más nueva se muestra un aviso con las novedades y las opciones **Actualizar ahora** o **Más tarde**. También puedes comprobarlo manualmente desde **Ayuda → Revisar actualizaciones…**.
+
+La actualización descarga el archivo correspondiente al sistema y a la instalación:
+
+- **Linux portable**: reemplaza el ejecutable actual.
+- **AppImage**: reemplaza el propio archivo `.AppImage` y permite reiniciar.
+- **macOS**: reemplaza el binario universal de la aplicación.
+- **Windows**: descarga el nuevo `.exe` y usa un pequeño script que espera a que la aplicación se cierre, reemplaza el archivo y la vuelve a abrir.
+
+Si la carpeta de instalación está protegida (por ejemplo `/usr/bin` o `Program Files`), la aplicación no intenta saltarse los permisos: muestra el mensaje y el enlace al release para completar la instalación manualmente. La comprobación automática falla en silencio si no hay conexión; la comprobación manual sí muestra el error.
 
 ## Sesiones
 

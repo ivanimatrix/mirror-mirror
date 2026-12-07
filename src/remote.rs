@@ -884,6 +884,9 @@ fn connect_sftp(c: &ConnInfo) -> Result<SftpFs, String> {
     if !sess.authenticated() {
         return Err("Autenticación fallida".into());
     }
+    // Después del handshake y la autenticación: configurarlo antes corrompe el
+    // intercambio de claves de libssh2.
+    sess.set_keepalive(true, 30);
     let sftp = sess.sftp().map_err(|e| format!("SFTP: {e}"))?;
     Ok(SftpFs {
         _sess: sess,

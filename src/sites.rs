@@ -40,6 +40,8 @@ enum MenuAct {
     Manage,
     ManageDatabases,
     NewDatabaseConnection,
+    ShowGeneralInfo,
+    CheckUpdates,
     Load(usize, bool),
     // Sesiones
     SaveSession,
@@ -146,9 +148,16 @@ impl App {
                     ui.close_menu();
                 }
             });
-            if ui.button("Ayuda").clicked() {
-                self.show_help = true;
-            }
+            ui.menu_button("Ayuda", |ui| {
+                if ui.button("Información General").clicked() {
+                    act = Some(MenuAct::ShowGeneralInfo);
+                    ui.close_menu();
+                }
+                if ui.button("Revisar actualizaciones…").clicked() {
+                    act = Some(MenuAct::CheckUpdates);
+                    ui.close_menu();
+                }
+            });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let label = if self.dark {
                     "Tema claro"
@@ -203,6 +212,8 @@ impl App {
             Some(MenuAct::Manage) => self.site_manager = true,
             Some(MenuAct::ManageDatabases) => self.db_ui.open_manager(),
             Some(MenuAct::NewDatabaseConnection) => self.db_ui.open_new_connection(),
+            Some(MenuAct::ShowGeneralInfo) => self.show_help = true,
+            Some(MenuAct::CheckUpdates) => self.updates.check(&ctx, true),
             Some(MenuAct::Load(i, left)) => {
                 self.db_compare_open = false;
                 self.db_ui.leave();

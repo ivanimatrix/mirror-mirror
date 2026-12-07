@@ -628,8 +628,6 @@ fn establish(
     let mut session = Session::new().map_err(|e| tunnel_error(ssh, format!("SSH: {e}")))?;
     session.set_tcp_stream(tcp);
     session.set_timeout(30_000);
-    // Mantiene vivo el túnel durante comparaciones largas con poco tráfico.
-    session.set_keepalive(true, 30);
     session
         .handshake()
         .map_err(|e| tunnel_error(ssh, format!("handshake SSH: {e}")))?;
@@ -656,6 +654,11 @@ fn establish(
     if !session.authenticated() {
         return Err(tunnel_error(ssh, "autenticación SSH fallida"));
     }
+
+    // Debe configurarse después del handshake: hacerlo antes corrompe el estado
+    // interno de libssh2 y el intercambio de claves falla con
+    // «Unable to exchange encryption keys».
+    session.set_keepalive(true, 30);
 
     // Necesario para que la lectura de un canal no bloquee las escrituras del
     // otro hilo: ambos comparten el mutex interno de la sesión.
@@ -713,9 +716,42 @@ fn verify_host(session: &Session, ssh: &SshTunnelProfile) -> Result<(), DbError>
 }
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
+    #[cfg(windows)]
+    {
+        let raw = std::env::var_os("USERPROFILE")
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()))
+            .or_else(
+                || match (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH")) {
+                    (Some(drive), Some(path)) if !drive.is_empty() && !path.is_empty() => {
+                        let mut full = drive;
+                        full.push(path);
+                        Some(full)
+                    }
+                    _ => None,
+                },
+            );
+        return raw.map(|path| normalize_windows_home(PathBuf::from(path)));
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    }
+}
+
+/// Convierte una ruta de Git Bash (`/c/Users/...`) en una ruta de Windows.
+#[cfg(windows)]
+fn normalize_windows_home(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    let bytes = text.as_bytes();
+    if bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b'/' {
+        let drive = (bytes[1] as char).to_ascii_uppercase();
+        let rest = text[3..].replace('/', "\\");
+        return PathBuf::from(format!("{drive}:\\{rest}"));
+    }
+    path
 }
 
 /// Expande `~` y `~/` al directorio personal, como hacen las herramientas SSH.

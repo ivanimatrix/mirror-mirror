@@ -20,7 +20,10 @@ const TABLE_KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+D", "Solo lo que existe en la derecha"),
     ("Ctrl+Mayús+S", "Simular y aplicar sincronización"),
     ("Ctrl+F", "Buscar en ambos paneles"),
-    ("Clic / Ctrl+clic / Mayús+clic", "Seleccionar / añadir / rango"),
+    (
+        "Clic / Ctrl+clic / Mayús+clic",
+        "Seleccionar / añadir / rango",
+    ),
     ("Doble clic", "Abrir el archivo en otra pestaña"),
     ("Clic derecho", "Acciones del lado pulsado"),
     ("Enter", "Aceptar en los diálogos"),
@@ -49,13 +52,6 @@ const EDITOR_KEYS: &[(&str, &str)] = &[
     ("Escape", "Contraer la selección de texto"),
 ];
 
-/// Atajos de la paleta de comandos opcional.
-const PALETTE_KEYS: &[(&str, &str)] = &[
-    ("Ctrl K", "abrir buscar o ejecutar"),
-    ("↑ ↓ / Enter", "moverse / abrir"),
-    ("Esc", "cerrar"),
-];
-
 impl App {
     /// Ventana de ayuda con pestañas de atajos y de «acerca de».
     pub fn help_window(&mut self, ctx: &egui::Context) {
@@ -70,7 +66,7 @@ impl App {
         let mut open = true;
         let mut closed = false;
         let mut tab = self.help_tab.min(1);
-        egui::Window::new("Ayuda")
+        egui::Window::new("Información General")
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
@@ -98,9 +94,9 @@ fn draw_help(ui: &mut Ui, tab: &mut usize) -> bool {
     let dark = ui.visuals().dark_mode;
     let mut close = false;
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Ayuda").strong().size(18.0));
+        ui.label(RichText::new("Información General").strong().size(18.0));
         ui.label(
-            RichText::new("atajos y acerca de, en una sola ventana")
+            RichText::new("atajos de teclado, versión y datos de la aplicación")
                 .weak()
                 .size(11.5),
         );
@@ -109,7 +105,7 @@ fn draw_help(ui: &mut Ui, tab: &mut usize) -> bool {
     // Pestañas.
     ui.horizontal(|ui| {
         ui.selectable_value(tab, 0, "Atajos de teclado");
-        ui.selectable_value(tab, 1, "Acerca de Mirror Mirror");
+        ui.selectable_value(tab, 1, "Sobre la aplicación");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let count = if *tab == 0 {
                 TABLE_KEYS.len() + EDITOR_KEYS.len()
@@ -129,8 +125,20 @@ fn draw_help(ui: &mut Ui, tab: &mut usize) -> bool {
         .show(ui, |ui| {
             if *tab == 0 {
                 ui.columns(2, |cols| {
-                    keys_section(&mut cols[0], "CARPETAS Y TABLA", TABLE_KEYS, dark, "keys_tabla");
-                    keys_section(&mut cols[1], "ARCHIVOS Y EDITOR", EDITOR_KEYS, dark, "keys_editor");
+                    keys_section(
+                        &mut cols[0],
+                        "CARPETAS Y TABLA",
+                        TABLE_KEYS,
+                        dark,
+                        "keys_tabla",
+                    );
+                    keys_section(
+                        &mut cols[1],
+                        "ARCHIVOS Y EDITOR",
+                        EDITOR_KEYS,
+                        dark,
+                        "keys_editor",
+                    );
                 });
             } else {
                 about_tab(ui, dark);
@@ -142,7 +150,7 @@ fn draw_help(ui: &mut Ui, tab: &mut usize) -> bool {
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(
-                "Los atajos se pueden consultar sin cerrar la comparación: el foco vuelve a la tabla al cerrar.",
+                "Puedes consultar esta información sin cerrar la comparación: el foco vuelve a la tabla al cerrar.",
             )
             .weak()
             .size(10.5),
@@ -156,25 +164,22 @@ fn draw_help(ui: &mut Ui, tab: &mut usize) -> bool {
     close
 }
 
-fn keys_section(
-    ui: &mut Ui,
-    title: &str,
-    keys: &[(&str, &str)],
-    dark: bool,
-    id: &str,
-) {
-    section_header(ui, title, keys.len());
-    ui.add_space(3.0);
-    egui::Grid::new(id)
-        .num_columns(2)
-        .spacing([14.0, 5.0])
-        .show(ui, |ui| {
-            for (k, v) in keys {
-                key_cell(ui, k, dark);
-                ui.label(RichText::new(*v).size(11.5));
-                ui.end_row();
-            }
-        });
+fn keys_section(ui: &mut Ui, title: &str, keys: &[(&str, &str)], dark: bool, id: &str) {
+    let card_bg = if dark { CARD_BG_DARK } else { CARD_BG_LIGHT };
+    frame_card(ui, card_bg, |ui| {
+        section_header(ui, title, keys.len());
+        ui.add_space(4.0);
+        egui::Grid::new(id)
+            .num_columns(2)
+            .spacing([14.0, 5.0])
+            .show(ui, |ui| {
+                for (k, v) in keys {
+                    key_cell(ui, k, dark);
+                    ui.label(RichText::new(*v).size(11.5));
+                    ui.end_row();
+                }
+            });
+    });
 }
 
 fn about_tab(ui: &mut Ui, dark: bool) {
@@ -184,7 +189,8 @@ fn about_tab(ui: &mut Ui, dark: bool) {
     frame_card(ui, card_bg, |ui| {
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(26.0, 26.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, 0.0, ui.visuals().selection.bg_fill);
+            ui.painter()
+                .rect_filled(rect, 0.0, ui.visuals().selection.bg_fill);
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -228,6 +234,14 @@ fn about_tab(ui: &mut Ui, dark: bool) {
                 .weak()
                 .size(10.5),
         );
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Repositorio").weak().size(10.5));
+            ui.hyperlink_to(
+                "github.com/ivanimatrix/mirror-mirror",
+                "https://github.com/ivanimatrix/mirror-mirror",
+            );
+        });
     });
 
     ui.add_space(12.0);
@@ -266,27 +280,6 @@ fn about_tab(ui: &mut Ui, dark: bool) {
                 ui.label(RichText::new(v).size(11.5));
             });
         }
-
-        cols[1].add_space(10.0);
-        cols[1].horizontal(|ui| {
-            section_header(ui, "PALETA · OPCIONAL", 0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new("propuesta").weak().size(10.0));
-            });
-        });
-        cols[1].add_space(3.0);
-        for (k, v) in PALETTE_KEYS {
-            cols[1].horizontal(|ui| {
-                key_cell(ui, k, dark);
-                ui.label(RichText::new(*v).size(11.5));
-            });
-        }
-        cols[1].add_space(2.0);
-        cols[1].label(
-            RichText::new("No sustituye ningún atajo actual.")
-                .weak()
-                .size(10.5),
-        );
     });
 }
 
@@ -297,7 +290,7 @@ fn key_cell(ui: &mut Ui, key: &str, dark: bool) {
         Color32::from_rgb(44, 92, 146)
     };
     ui.add_sized(
-        [150.0, 16.0],
+        [164.0, 16.0],
         egui::Label::new(RichText::new(key).monospace().size(10.5).color(col)).truncate(),
     );
 }

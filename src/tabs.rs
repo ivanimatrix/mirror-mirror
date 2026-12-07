@@ -1329,7 +1329,9 @@ impl App {
             || self.site_manager
             || self.site_editor.is_some()
             || self.show_shortcuts
-            || self.show_about;
+            || self.show_about
+            || self.show_help
+            || self.updates.is_open();
 
         // Último guardado de alguno de estos archivos que se puede deshacer.
         let undo_save_idx = self.journal.iter().rposition(|rec| {

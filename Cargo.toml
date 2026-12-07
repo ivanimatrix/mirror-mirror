@@ -1,6 +1,6 @@
 [package]
 name = "mirror-mirror"
-version = "0.1.0"
+version = "0.9.1"
 edition = "2021"
 description = "Comparador open source de carpetas y archivos con soporte de ramas git"
 license = "MIT"
@@ -36,6 +36,11 @@ blake3 = "1.8"
 thiserror = "2.0"
 bigdecimal = "0.4"
 tokio-util = { version = "0.7", features = ["rt"] }
+# Comprobación y descarga de actualizaciones desde GitHub. Usa el almacén de
+# certificados del sistema (SChannel/Keychain/OpenSSL) para funcionar también
+# detrás de proxies corporativos.
+ureq = { version = "2", default-features = false, features = ["native-tls", "gzip"] }
+native-tls = "0.2"
 
 # Llavero del sistema para las contraseñas de los perfiles
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -61,7 +66,7 @@ strip = true
 [package.metadata.bundle]
 name = "Mirror Mirror"
 identifier = "org.mirror_mirror.MirrorMirror"
-version = "0.1.0"
+version = "0.9.1"
 authors = ["Ivan Imatrix <ivan@example.com>"]
 description = "Comparador de carpetas y archivos (local, SFTP, FTP, Git)"
 license = "MIT"

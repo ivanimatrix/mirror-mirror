@@ -13,6 +13,7 @@ mod scan;
 pub mod sites;
 mod tabs;
 mod treeview;
+mod update;
 
 use chrono;
 use eframe::egui::{
@@ -1791,6 +1792,8 @@ struct App {
     db_ui: mirror_mirror::db::ui::DbUiState,
     /// Pestaña activa de la ayuda: 0 = atajos, 1 = acerca de.
     help_tab: usize,
+    /// Comprobación y descarga de actualizaciones.
+    updates: update::UpdateUi,
     /// Filtro de la lista de sitios.
     site_search: String,
     /// Sitio seleccionado en el administrador.
@@ -1902,6 +1905,7 @@ impl App {
             db_compare_open: false,
             db_ui: mirror_mirror::db::ui::DbUiState::new(),
             help_tab: 0,
+            updates: update::UpdateUi::new(),
             site_search: String::new(),
             site_selected: None,
             site_testing: false,
@@ -6751,6 +6755,7 @@ impl eframe::App for App {
         self.poll_trees();
         self.poll_tabs(ctx);
         self.poll_external_changes(ctx);
+        self.updates.poll();
         if ctx.input(|i| i.key_pressed(egui::Key::F5)) {
             self.refresh(ctx);
         }
@@ -6841,6 +6846,7 @@ impl eframe::App for App {
         self.poll_site_test();
         self.tab_windows(ctx);
         self.help_window(ctx);
+        self.updates.startup_check(ctx);
         self.db_compare_child_windows(ctx);
         self.db_ui.show_manager(ctx);
         if self.db_ui.take_open_request() {
@@ -6848,6 +6854,7 @@ impl eframe::App for App {
         }
         self.site_windows(ctx);
         self.session_windows(ctx);
+        self.updates.show(ctx);
     }
 }
 

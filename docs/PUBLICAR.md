@@ -7,9 +7,13 @@ Esta guía es para quien mantiene el repositorio y publica releases. No es neces
 El workflow de `.github/workflows/release.yml` compila para Linux, macOS (ARM e Intel) y Windows en cada subida a `main` y en cada Pull Request. Al subir una etiqueta que empiece por `v`, además publica un release con los binarios:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+# Antes de etiquetar, actualiza `version` en Cargo.toml (y en
+# package.metadata.bundle.version) a la misma versión del tag, sin la «v».
+git tag v0.9.1
+git push origin v0.9.1
 ```
+
+La aplicación compara la versión compilada (`CARGO_PKG_VERSION`) con el último release de GitHub. Si el tag es más nuevo, los usuarios verán el aviso de actualización.
 
 Notas del workflow:
 
