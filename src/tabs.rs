@@ -12,7 +12,10 @@ use crate::profiles::Profile;
 use crate::remote::{self, Spec};
 use crate::scan;
 use crate::{fmt_time, human, warn_color, App, OpKind, OpOutcome, SaveRecord, COPY_MAX};
-use eframe::egui::{self, vec2, pos2, Align, Align2, FontId, Layout, RichText, Ui, Rect, Color32, Sense, TextStyle, WidgetInfo, WidgetType};
+use eframe::egui::{
+    self, pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, TextStyle, Ui,
+    WidgetInfo, WidgetType,
+};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -42,7 +45,11 @@ impl FileRef {
     pub fn key(&self) -> String {
         match &self.spec {
             Spec::Local(p) => p.join(&self.rel).display().to_string(),
-            other => format!("{}/{}", other.describe().trim_end_matches('/'), self.rel.display()),
+            other => format!(
+                "{}/{}",
+                other.describe().trim_end_matches('/'),
+                self.rel.display()
+            ),
         }
     }
 
@@ -68,7 +75,10 @@ pub fn file_stamp(path: &Path) -> Option<FileStamp> {
     if !md.is_file() {
         return None;
     }
-    Some(FileStamp { size: md.len(), modified: md.modified().ok() })
+    Some(FileStamp {
+        size: md.len(),
+        modified: md.modified().ok(),
+    })
 }
 
 /// Archivo local elegido con el selector de archivos.
@@ -79,7 +89,11 @@ pub fn local_ref(p: &Path) -> FileRef {
         .map(|d| d.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
     let name = p.file_name().map(PathBuf::from).unwrap_or_default();
-    FileRef { spec: Spec::Local(dir), rel: name, exists: true }
+    FileRef {
+        spec: Spec::Local(dir),
+        rel: name,
+        exists: true,
+    }
 }
 
 pub struct FileTab {
@@ -220,15 +234,20 @@ fn load_diff(l: &FileRef, r: &FileRef) -> DiffView {
     let (a, b) = std::thread::scope(|s| {
         let ha = s.spawn(|| load_side(l));
         let hb = s.spawn(|| load_side(r));
-        let a = ha.join().unwrap_or_else(|_| Err("Falló la carga del archivo izquierdo".into()));
-        let b = hb.join().unwrap_or_else(|_| Err("Falló la carga del archivo derecho".into()));
+        let a = ha
+            .join()
+            .unwrap_or_else(|_| Err("Falló la carga del archivo izquierdo".into()));
+        let b = hb
+            .join()
+            .unwrap_or_else(|_| Err("Falló la carga del archivo derecho".into()));
         (a, b)
     });
     match (a, b) {
         (Ok(a), Ok(b)) => {
             let ta = a.as_ref().map_or("", |s| s.text.as_str());
             let tb = b.as_ref().map_or("", |s| s.text.as_str());
-            let editable = a.as_ref().map_or(true, |s| s.utf8) && b.as_ref().map_or(true, |s| s.utf8);
+            let editable =
+                a.as_ref().map_or(true, |s| s.utf8) && b.as_ref().map_or(true, |s| s.utf8);
             let mut d = DiffView::from_texts(ta, tb, a.is_some(), b.is_some(), editable);
             d.info_l = a.as_ref().map(|s| s.info.clone());
             d.info_r = b.as_ref().map(|s| s.info.clone());
@@ -249,7 +268,10 @@ fn spawn_load(l: &FileRef, r: &FileRef, ctx: &egui::Context) -> Receiver<DiffVie
     rx
 }
 
-type HlResult = (Option<highlight::Highlighted>, Option<highlight::Highlighted>);
+type HlResult = (
+    Option<highlight::Highlighted>,
+    Option<highlight::Highlighted>,
+);
 
 /// Calcula el resaltado de sintaxis de los dos archivos en segundo plano.
 /// Así activarlo no bloquea la interfaz.
@@ -303,7 +325,11 @@ impl App {
     /// Abre (o activa, si ya estaba abierta) la comparación de dos archivos.
     pub fn open_tab(&mut self, left: FileRef, right: FileRef, ctx: &egui::Context) {
         let (kl, kr) = (left.key(), right.key());
-        if let Some(i) = self.tabs.iter().position(|t| t.left.key() == kl && t.right.key() == kr) {
+        if let Some(i) = self
+            .tabs
+            .iter()
+            .position(|t| t.left.key() == kl && t.right.key() == kr)
+        {
             self.active = i + 1;
             return;
         }
@@ -334,8 +360,16 @@ impl App {
         let Some(e) = self.entries.get(i) else {
             return;
         };
-        let left = FileRef { spec: sl, rel: e.rel.clone(), exists: e.left.is_some() };
-        let right = FileRef { spec: sr, rel: e.rel.clone(), exists: e.right.is_some() };
+        let left = FileRef {
+            spec: sl,
+            rel: e.rel.clone(),
+            exists: e.left.is_some(),
+        };
+        let right = FileRef {
+            spec: sr,
+            rel: e.rel.clone(),
+            exists: e.right.is_some(),
+        };
         self.open_tab(left, right, ctx);
     }
 
@@ -356,7 +390,9 @@ impl App {
         let ids: Vec<u64> = self
             .tabs
             .iter()
-            .filter(|t| Some(t.id) != except && !t.dirty() && (t.left.key() == k || t.right.key() == k))
+            .filter(|t| {
+                Some(t.id) != except && !t.dirty() && (t.left.key() == k || t.right.key() == k)
+            })
             .map(|t| t.id)
             .collect();
         for id in ids {
@@ -395,7 +431,10 @@ impl App {
                         if let Some(d) = t.diff.as_mut() {
                             d.set_highlight(l, r);
                         }
-                        let stale = t.diff.as_ref().is_some_and(|d| d.edit_version != t.hl_version);
+                        let stale = t
+                            .diff
+                            .as_ref()
+                            .is_some_and(|d| d.edit_version != t.hl_version);
                         t.hl_rx = None;
                         t.hl_done = !stale;
                         repaint = true;
@@ -423,7 +462,11 @@ impl App {
         let Some(i) = self.tab_index(id) else {
             return;
         };
-        let mut f = if left { self.tabs[i].left.clone() } else { self.tabs[i].right.clone() };
+        let mut f = if left {
+            self.tabs[i].left.clone()
+        } else {
+            self.tabs[i].right.clone()
+        };
         if let Some(p) = f.local_path() {
             f.exists = std::fs::metadata(&p).map(|m| m.is_file()).unwrap_or(false);
         }
@@ -492,7 +535,11 @@ impl App {
 
         // El aviso pertenece a una pestaña: si el usuario cambia de pestaña, se oculta.
         if let Some(c) = &self.ext_prompt {
-            let active_id = self.active.checked_sub(1).and_then(|i| self.tabs.get(i)).map(|t| t.id);
+            let active_id = self
+                .active
+                .checked_sub(1)
+                .and_then(|i| self.tabs.get(i))
+                .map(|t| t.id);
             if active_id != Some(c.tab_id) {
                 self.ext_prompt = None;
             }
@@ -522,7 +569,11 @@ impl App {
                 && self.active == i + 1
                 && found.is_none()
             {
-                found = Some(ExtChange { tab_id: t.id, left: t.ext_l, right: t.ext_r });
+                found = Some(ExtChange {
+                    tab_id: t.id,
+                    left: t.ext_l,
+                    right: t.ext_r,
+                });
             }
         }
         if let Some(c) = found {
@@ -608,14 +659,16 @@ impl App {
     pub fn tab_bar(&mut self, ui: &mut Ui) {
         let mut activate: Option<usize> = None;
         let mut close: Option<u64> = None;
+        let mut leave_db = false;
         ui.horizontal(|ui| {
-            let carpetas = ui.selectable_label(self.active == 0, RichText::new("Carpetas").strong());
-            if carpetas.clicked() {
-                activate = Some(0);
-            }
-            if carpetas.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
+            let view_label = if self.db_compare_open {
+                "Comparación: Base de datos"
+            } else if self.active == 0 {
+                "Comparación: Carpetas"
+            } else {
+                "Comparación: Archivos"
+            };
+            ui.label(RichText::new(view_label).strong());
             for (i, t) in self.tabs.iter().enumerate() {
                 let idx = i + 1;
                 ui.separator();
@@ -630,7 +683,8 @@ impl App {
 
                 // Medir el ancho del texto del título
                 let font_id = TextStyle::Button.resolve(ui.style());
-                let galley = ui.fonts(|f| f.layout_no_wrap(title_text.clone(), font_id, Color32::WHITE));
+                let galley =
+                    ui.fonts(|f| f.layout_no_wrap(title_text.clone(), font_id, Color32::WHITE));
                 let title_w = galley.size().x;
 
                 // Ancho total de la pestaña: solo el título + botón de cerrar.
@@ -639,9 +693,16 @@ impl App {
                 let tab_h = (galley.size().y + 8.0).max(ui.spacing().interact_size.y);
 
                 // Reservar exactamente ese ancho y alto: la pestaña no ocupa el resto de la barra.
-                let (tab_rect, tab_resp) = ui.allocate_exact_size(vec2(tab_w, tab_h), Sense::click());
-                tab_resp.widget_info(|| WidgetInfo::selected(
-                    WidgetType::SelectableLabel, ui.is_enabled(), self.active == idx, title_text.clone()));
+                let (tab_rect, tab_resp) =
+                    ui.allocate_exact_size(vec2(tab_w, tab_h), Sense::click());
+                tab_resp.widget_info(|| {
+                    WidgetInfo::selected(
+                        WidgetType::SelectableLabel,
+                        ui.is_enabled(),
+                        self.active == idx && !self.db_compare_open,
+                        title_text.clone(),
+                    )
+                });
 
                 // Detectar clic en la pestaña
                 let tab_clicked = tab_resp.clicked();
@@ -652,7 +713,8 @@ impl App {
                 let btn_x = tab_rect.right() - btn_margin - btn_size;
                 let btn_y = cy - btn_size / 2.0;
                 let btn_rect = Rect::from_min_size(pos2(btn_x, btn_y), vec2(btn_size, btn_size));
-                let title_rect = Rect::from_min_max(tab_rect.min, pos2(btn_x - btn_gap, tab_rect.max.y));
+                let title_rect =
+                    Rect::from_min_max(tab_rect.min, pos2(btn_x - btn_gap, tab_rect.max.y));
 
                 // Detectar hover/click en botón
                 let mouse_pos = tab_resp.hover_pos();
@@ -666,6 +728,7 @@ impl App {
                 }
 
                 if title_clicked {
+                    leave_db = true;
                     activate = Some(idx);
                 }
                 if tab_middle {
@@ -677,14 +740,24 @@ impl App {
 
                 // Dibujar fondo de la pestaña (seleccionada / hover)
                 let p = ui.painter();
-                let visuals = ui.style().interact_selectable(&tab_resp, self.active == idx);
+                let selected = self.active == idx && !self.db_compare_open;
+                let visuals = ui.style().interact_selectable(&tab_resp, selected);
                 let bg_rect = tab_rect.expand(visuals.expansion);
-                if self.active == idx || tab_resp.hovered() || tab_resp.highlighted() || tab_resp.has_focus() {
-                    p.rect(bg_rect, visuals.rounding, visuals.weak_bg_fill, visuals.bg_stroke);
+                if selected || tab_resp.hovered() || tab_resp.highlighted() || tab_resp.has_focus()
+                {
+                    p.rect(
+                        bg_rect,
+                        visuals.rounding,
+                        visuals.weak_bg_fill,
+                        visuals.bg_stroke,
+                    );
                 }
 
                 // Dibujar título
-                let text_pos = ui.layout().align_size_within_rect(galley.size(), title_rect.shrink2(vec2(8.0, 4.0))).min;
+                let text_pos = ui
+                    .layout()
+                    .align_size_within_rect(galley.size(), title_rect.shrink2(vec2(8.0, 4.0)))
+                    .min;
                 p.galley(text_pos, galley, visuals.text_color());
 
                 // Dibujar botón de cerrar
@@ -693,7 +766,10 @@ impl App {
                 } else if btn_hovered {
                     (Color32::from_rgb(220, 60, 60), Color32::WHITE)
                 } else {
-                    (Color32::from_rgba_unmultiplied(120, 120, 120, 60), Color32::from_rgb(180, 80, 80))
+                    (
+                        Color32::from_rgba_unmultiplied(120, 120, 120, 60),
+                        Color32::from_rgb(180, 80, 80),
+                    )
                 };
                 p.rect_filled(btn_rect, 4.0, bg_color);
                 p.text(
@@ -713,6 +789,11 @@ impl App {
             }
         });
         let ctx = ui.ctx().clone();
+        if leave_db {
+            self.db_compare_open = false;
+            self.db_ui.leave();
+            self.msg = "Listo".to_string();
+        }
         if let Some(a) = activate {
             self.active = a;
             if a == 0 && self.stale {
@@ -829,7 +910,9 @@ impl App {
         // Cambios sin guardar
         if let Some(c) = &self.tab_confirm {
             let msg = match c {
-                TabConfirm::Close(_) => "Hay cambios sin guardar en esta pestaña. Si la cierras se perderán.",
+                TabConfirm::Close(_) => {
+                    "Hay cambios sin guardar en esta pestaña. Si la cierras se perderán."
+                }
                 TabConfirm::Change { .. } => {
                     "Hay cambios sin guardar en este lado. Si cambias de archivo se perderán."
                 }
@@ -855,7 +938,9 @@ impl App {
                     if let Some(c) = self.tab_confirm.take() {
                         match c {
                             TabConfirm::Close(id) => self.close_tab(id, ctx),
-                            TabConfirm::Change { id, left, new } => self.apply_change(id, left, new, ctx),
+                            TabConfirm::Change { id, left, new } => {
+                                self.apply_change(id, left, new, ctx)
+                            }
                         }
                     }
                 }
@@ -897,9 +982,17 @@ impl App {
                     } else if let Some(i) = self.tab_index(p.tab_id) {
                         let t = &self.tabs[i];
                         let spec = p.spec.unwrap_or_else(|| {
-                            if p.left { t.left.spec.clone() } else { t.right.spec.clone() }
+                            if p.left {
+                                t.left.spec.clone()
+                            } else {
+                                t.right.spec.clone()
+                            }
                         });
-                        let new = FileRef { spec, rel: PathBuf::from(rel), exists: true };
+                        let new = FileRef {
+                            spec,
+                            rel: PathBuf::from(rel),
+                            exists: true,
+                        };
                         self.change_file(p.tab_id, p.left, new, ctx);
                     }
                 }
@@ -992,7 +1085,12 @@ impl App {
         if self.busy() {
             return;
         }
-        self.pending_save = Some(PendingSave { tab_id, file: file.clone(), left, reload });
+        self.pending_save = Some(PendingSave {
+            tab_id,
+            file: file.clone(),
+            left,
+            reload,
+        });
         let (tx, rx) = channel();
         self.op_rx = Some(rx);
         self.op_kind = kind;
@@ -1042,8 +1140,21 @@ impl App {
         };
         let bytes = d.bytes(left);
         let existed = if left { d.exists_l } else { d.exists_r };
-        let file = if left { t.left.clone() } else { t.right.clone() };
-        self.begin_write(file, existed, Payload::Bytes(bytes), OpKind::Save, tab_id, left, false, ctx);
+        let file = if left {
+            t.left.clone()
+        } else {
+            t.right.clone()
+        };
+        self.begin_write(
+            file,
+            existed,
+            Payload::Bytes(bytes),
+            OpKind::Save,
+            tab_id,
+            left,
+            false,
+            ctx,
+        );
     }
 
     /// Reemplaza el archivo de un lado por el del otro, tal cual.
@@ -1061,7 +1172,16 @@ impl App {
             (t.right.clone(), t.left.clone(), d.exists_l)
         };
         let dst_left = !from_left;
-        self.begin_write(dst, existed, Payload::Copy(src), OpKind::Save, tab_id, dst_left, true, ctx);
+        self.begin_write(
+            dst,
+            existed,
+            Payload::Copy(src),
+            OpKind::Save,
+            tab_id,
+            dst_left,
+            true,
+            ctx,
+        );
     }
 
     /// Restaura un archivo al contenido que tenía antes de un guardado.
@@ -1160,8 +1280,14 @@ impl App {
 
     /// Elige dos archivos cualesquiera y los abre en una pestaña.
     pub fn pick_two_files(&mut self, ctx: &egui::Context) {
-        if let Some(a) = rfd::FileDialog::new().set_title("Archivo de la izquierda").pick_file() {
-            if let Some(b) = rfd::FileDialog::new().set_title("Archivo de la derecha").pick_file() {
+        if let Some(a) = rfd::FileDialog::new()
+            .set_title("Archivo de la izquierda")
+            .pick_file()
+        {
+            if let Some(b) = rfd::FileDialog::new()
+                .set_title("Archivo de la derecha")
+                .pick_file()
+            {
                 self.open_tab(local_ref(&a), local_ref(&b), ctx);
             }
         }
@@ -1327,7 +1453,8 @@ impl App {
                     d.refresh_diff();
                     hl_stale = true;
                 } else {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait));
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_secs_f64(wait));
                 }
             }
 
@@ -1400,7 +1527,11 @@ impl App {
             });
             let diffs = d.meta_diffs();
             if d.note.is_none() && !diffs.is_empty() {
-                ui.label(RichText::new(format!("Difieren: {}", diffs.join(", "))).color(warn_color(ui.visuals().dark_mode)).size(12.5));
+                ui.label(
+                    RichText::new(format!("Difieren: {}", diffs.join(", ")))
+                        .color(warn_color(ui.visuals().dark_mode))
+                        .size(12.5),
+                );
             }
             ui.separator();
 
@@ -1433,11 +1564,16 @@ impl App {
                     let text = if has_marks {
                         "Ya no hay diferencias de texto: ambos lados quedaron iguales.".to_string()
                     } else if diffs.is_empty() {
-                        "El contenido es idéntico, incluidos saltos de línea y metadatos.".to_string()
+                        "El contenido es idéntico, incluidos saltos de línea y metadatos."
+                            .to_string()
                     } else {
                         format!("El texto es igual, pero difieren: {}.", diffs.join(", "))
                     };
-                    let color = if diffs.is_empty() { ui.visuals().weak_text_color() } else { warn_color(ui.visuals().dark_mode) };
+                    let color = if diffs.is_empty() {
+                        ui.visuals().weak_text_color()
+                    } else {
+                        warn_color(ui.visuals().dark_mode)
+                    };
                     ui.label(RichText::new(text).color(color));
                 }
                 if !d.editable {
@@ -1485,12 +1621,19 @@ impl App {
         let go_next = nav == Some(true) || keys.next_diff;
         let go_prev = nav == Some(false) || keys.prev_diff;
         if let Some(d) = self.tabs[ti].diff.as_mut() {
-            for a in [meta_act.take(), out_l.meta.take(), out_r.meta.take()].into_iter().flatten() {
+            for a in [meta_act.take(), out_l.meta.take(), out_r.meta.take()]
+                .into_iter()
+                .flatten()
+            {
                 match a {
                     MetaAct::Eol(left, eol) => d.set_eol(left, eol),
                     MetaAct::Trail(left, on) => d.set_trailing(left, on),
                     MetaAct::Match(target_left) => {
-                        let (eol, trail) = if target_left { (d.eol_r, d.trail_r) } else { (d.eol_l, d.trail_l) };
+                        let (eol, trail) = if target_left {
+                            (d.eol_r, d.trail_r)
+                        } else {
+                            (d.eol_l, d.trail_l)
+                        };
                         d.set_eol(target_left, eol);
                         d.set_trailing(target_left, trail);
                     }
@@ -1559,7 +1702,11 @@ impl App {
         if hl_stale {
             self.tabs[ti].hl_done = false;
         }
-        if self.diff_highlight && !hl_pending && self.tabs[ti].hl_rx.is_none() && !self.tabs[ti].hl_done {
+        if self.diff_highlight
+            && !hl_pending
+            && self.tabs[ti].hl_rx.is_none()
+            && !self.tabs[ti].hl_done
+        {
             let snap = self.tabs[ti]
                 .diff
                 .as_ref()
@@ -1597,7 +1744,12 @@ impl App {
                 FileChange::Local(p) => self.change_file(tab_id, left, local_ref(&p), &ctx),
                 FileChange::Server => {
                     let cur = if left { &lref } else { &rref };
-                    self.path_prompt = Some(PathPrompt { tab_id, left, text: cur.rel.display().to_string(), spec: None });
+                    self.path_prompt = Some(PathPrompt {
+                        tab_id,
+                        left,
+                        text: cur.rel.display().to_string(),
+                        spec: None,
+                    });
                 }
                 FileChange::Site(i) => {
                     let Some(site) = self.sites.get(i).cloned() else {
@@ -1648,10 +1800,23 @@ struct SideOut {
 }
 
 /// Panel de un archivo (izquierdo o derecho): todo lo que es de ese lado.
-fn side_panel(ui: &mut Ui, left: bool, d: &mut DiffView, f: &FileRef, can: bool, busy: bool, out: &mut SideOut, remote_profiles: &[Profile]) {
+fn side_panel(
+    ui: &mut Ui,
+    left: bool,
+    d: &mut DiffView,
+    f: &FileRef,
+    can: bool,
+    busy: bool,
+    out: &mut SideOut,
+    remote_profiles: &[Profile],
+) {
     let title = if left { "Izquierda" } else { "Derecha" };
     let other = if left { "la derecha" } else { "la izquierda" };
-    let syntax = if left { d.syntax_l.clone() } else { d.syntax_r.clone() };
+    let syntax = if left {
+        d.syntax_l.clone()
+    } else {
+        d.syntax_r.clone()
+    };
     // El panel de columnas usa espaciado 0 para alinearse; aquí lo restauramos
     // para que el nombre, el lenguaje y el botón no queden pegados.
     ui.spacing_mut().item_spacing.x = 6.0;
@@ -1722,7 +1887,11 @@ fn search_bar(ui: &mut Ui, d: &mut DiffView, left: bool) {
         let s = d.search_mut(left);
         ui.horizontal(|ui| {
             ui.label("Buscar:");
-            let resp = ui.add(egui::TextEdit::singleline(&mut s.query).desired_width(150.0).hint_text("texto…"));
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut s.query)
+                    .desired_width(150.0)
+                    .hint_text("texto…"),
+            );
             if s.focus {
                 resp.request_focus();
                 s.focus = false;
@@ -1811,7 +1980,11 @@ fn goto_bar(ui: &mut Ui, d: &mut DiffView, left: bool) {
         d.search_mut(left).goto_err = result.err();
     }
     if let Some(e) = d.search(left).goto_err.clone() {
-        ui.label(RichText::new(e).color(warn_color(ui.visuals().dark_mode)).size(12.0));
+        ui.label(
+            RichText::new(e)
+                .color(warn_color(ui.visuals().dark_mode))
+                .size(12.0),
+        );
     }
     if close {
         let s = d.search_mut(left);
@@ -1821,14 +1994,24 @@ fn goto_bar(ui: &mut Ui, d: &mut DiffView, left: bool) {
 }
 
 /// Cabecera de un lado: nombre, ruta, lenguaje y menú «Cambiar archivo».
-fn pane_header(ui: &mut Ui, label: &str, f: &FileRef, syntax: Option<&str>, sites: &[Profile]) -> Option<FileChange> {
+fn pane_header(
+    ui: &mut Ui,
+    label: &str,
+    f: &FileRef,
+    syntax: Option<&str>,
+    sites: &[Profile],
+) -> Option<FileChange> {
     let mut out = None;
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(label).strong());
         ui.add(egui::Label::new(RichText::new(f.name()).strong()).truncate())
             .on_hover_text(f.key());
         if !f.exists {
-            ui.label(RichText::new("(no existe: se creará al guardar)").color(warn_color(ui.visuals().dark_mode)).size(12.0));
+            ui.label(
+                RichText::new("(no existe: se creará al guardar)")
+                    .color(warn_color(ui.visuals().dark_mode))
+                    .size(12.0),
+            );
         }
         if let Some(s) = syntax {
             ui.label(RichText::new(s).weak().size(12.0));
@@ -1855,7 +2038,9 @@ fn pane_header(ui: &mut Ui, label: &str, f: &FileRef, syntax: Option<&str>, site
                         };
                         if ui
                             .button(format!("{} ({kind})", site.name))
-                            .on_hover_text("Pide la ruta del archivo en este sitio y lo carga en este lado")
+                            .on_hover_text(
+                                "Pide la ruta del archivo en este sitio y lo carga en este lado",
+                            )
                             .clicked()
                         {
                             out = Some(FileChange::Site(i));
@@ -1885,7 +2070,11 @@ const META_LABELS: [&str; 7] = [
 fn meta_fields(d: &DiffView, left: bool) -> Option<[String; 7]> {
     let i = d.info(left)?;
     let eol = d.eol_now(left).unwrap_or(i.eol).label();
-    let eol = if d.dirty(left) { format!("{eol} (al guardar)") } else { eol };
+    let eol = if d.dirty(left) {
+        format!("{eol} (al guardar)")
+    } else {
+        eol
+    };
     let fin = if d.final_newline_now(left).unwrap_or(i.final_newline) {
         "Con salto de línea final"
     } else {
@@ -1901,7 +2090,11 @@ fn meta_fields(d: &DiffView, left: bool) -> Option<[String; 7]> {
     let modified = fmt_time(i.stat.modified);
     Some([
         format!("{} ({} bytes)", human(i.stat.size), i.stat.size),
-        if modified.is_empty() { "—".into() } else { modified },
+        if modified.is_empty() {
+            "—".into()
+        } else {
+            modified
+        },
         i.stat.mode.map_or("—".to_string(), |m| format!("{m:04o}")),
         eol,
         fin.to_string(),
@@ -1925,22 +2118,33 @@ fn side_meta(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &mut SideOut
                         ui.label(RichText::new("El archivo no existe todavía.").weak());
                     }
                     Some(vals) => {
-                        egui::Grid::new(id).num_columns(2).spacing([20.0, 3.0]).striped(true).show(ui, |ui| {
-                            for (k, name) in META_LABELS.iter().enumerate() {
-                                let differs = other.as_ref().is_some_and(|o| o[k] != vals[k]) && k != 6;
-                                let color = if differs { warn_color(ui.visuals().dark_mode) } else { normal };
-                                ui.label(*name);
-                                ui.label(RichText::new(&vals[k]).color(color));
-                                ui.end_row();
-                            }
-                        });
+                        egui::Grid::new(id)
+                            .num_columns(2)
+                            .spacing([20.0, 3.0])
+                            .striped(true)
+                            .show(ui, |ui| {
+                                for (k, name) in META_LABELS.iter().enumerate() {
+                                    let differs =
+                                        other.as_ref().is_some_and(|o| o[k] != vals[k]) && k != 6;
+                                    let color = if differs {
+                                        warn_color(ui.visuals().dark_mode)
+                                    } else {
+                                        normal
+                                    };
+                                    ui.label(*name);
+                                    ui.label(RichText::new(&vals[k]).color(color));
+                                    ui.end_row();
+                                }
+                            });
                     }
                 }
                 let ok = d.editable && can && d.info(left).is_some();
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add_enabled(ok, egui::Button::new("Pasar a LF"))
-                        .on_hover_text("Convierte los saltos de línea a LF (Unix y macOS) al guardar")
+                        .on_hover_text(
+                            "Convierte los saltos de línea a LF (Unix y macOS) al guardar",
+                        )
                         .clicked()
                     {
                         out.meta = Some(MetaAct::Eol(left, "\n"));
@@ -1953,7 +2157,11 @@ fn side_meta(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &mut SideOut
                         out.meta = Some(MetaAct::Eol(left, "\r\n"));
                     }
                     let trailing = d.final_newline_now(left).unwrap_or(true);
-                    let text = if trailing { "Quitar salto final" } else { "Poner salto final" };
+                    let text = if trailing {
+                        "Quitar salto final"
+                    } else {
+                        "Poner salto final"
+                    };
                     if ui.add_enabled(ok, egui::Button::new(text)).clicked() {
                         out.meta = Some(MetaAct::Trail(left, !trailing));
                     }
@@ -1998,7 +2206,7 @@ mod tests {
         let mut run = || {
             let raw = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))),
-                events: vec![egui::Event::PointerMoved(pos2(100.0, 12.0))],
+                events: vec![egui::Event::PointerMoved(pos2(220.0, 12.0))],
                 ..Default::default()
             };
             ctx.run(raw, |ctx| {
@@ -2061,12 +2269,18 @@ mod tests {
         let (pa, pb) = (dir.join("a.txt"), dir.join("b.txt"));
         std::fs::write(&pa, "uno\n").unwrap();
         std::fs::write(&pb, "uno\n").unwrap();
-        let mut app = tab_with_files(&dir, DiffView::from_texts("uno\n", "uno\n", true, true, true));
+        let mut app = tab_with_files(
+            &dir,
+            DiffView::from_texts("uno\n", "uno\n", true, true, true),
+        );
 
         std::fs::write(&pa, "uno\ndos\n").unwrap();
         app.poll_external_changes(&egui::Context::default());
 
-        assert!(app.tabs[0].ext_l, "debe detectar el cambio del lado izquierdo");
+        assert!(
+            app.tabs[0].ext_l,
+            "debe detectar el cambio del lado izquierdo"
+        );
         let c = app.ext_prompt.as_ref().expect("debe pedir confirmación");
         assert_eq!(c.tab_id, 1);
         assert!(c.left && !c.right);
@@ -2089,7 +2303,10 @@ mod tests {
         let pb = dir.join("b.txt");
         std::fs::write(&pa, "uno\n").unwrap();
         std::fs::write(&pb, "uno\n").unwrap();
-        let mut app = tab_with_files(&dir, DiffView::from_texts("uno\n", "uno\n", true, true, true));
+        let mut app = tab_with_files(
+            &dir,
+            DiffView::from_texts("uno\n", "uno\n", true, true, true),
+        );
         app.active = 0;
 
         std::fs::write(&pa, "uno\ndos\n").unwrap();
@@ -2101,7 +2318,10 @@ mod tests {
         app.active = 1;
         app.last_watch = None;
         app.poll_external_changes(&egui::Context::default());
-        assert!(app.ext_prompt.is_some(), "al enfocar la pestaña debe avisar");
+        assert!(
+            app.ext_prompt.is_some(),
+            "al enfocar la pestaña debe avisar"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2124,7 +2344,10 @@ mod tests {
 
         let d = app.tabs[0].diff.as_ref().unwrap();
         assert_eq!(d.buf_l, "uno\ndos\n", "el lado cambiado se relee");
-        assert!(d.buf_r.contains("editado"), "el otro lado conserva sus ediciones");
+        assert!(
+            d.buf_r.contains("editado"),
+            "el otro lado conserva sus ediciones"
+        );
         assert!(d.dirty_r, "el otro lado sigue pendiente de guardar");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2136,7 +2359,10 @@ mod tests {
         let pb = dir.join("b.txt");
         std::fs::write(&pa, "uno\n").unwrap();
         std::fs::write(&pb, "uno\n").unwrap();
-        let mut app = tab_with_files(&dir, DiffView::from_texts("uno\n", "uno\n", true, true, true));
+        let mut app = tab_with_files(
+            &dir,
+            DiffView::from_texts("uno\n", "uno\n", true, true, true),
+        );
 
         std::fs::write(&pa, "uno\ndos\n").unwrap();
         app.poll_external_changes(&egui::Context::default());

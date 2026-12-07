@@ -122,7 +122,9 @@ En el menú **Administrar sitios** → **Agregar sitio…** se guarda un servido
 
 Junto a **Ruta remota** puedes pulsar **Enter** para listar esa carpeta o **Navegar…** para abrir un explorador del servidor: recorre las carpetas (doble clic entra, **Subir un nivel** o la fila **..** retrocede, incluso desde el home hasta la raíz, **Recargar** actualiza) y pulsa **Cargar** para dejar la carpeta elegida en ese lado y listarla para comparar.
 
-Los sitios se guardan en `sites.json`, sin contraseñas. Si marcas «Guardar la contraseña en el llavero del sistema», va al llavero.
+Los sitios se guardan en `sites.json`, sin contraseñas. Si marcas «Guardar la contraseña en el llavero del sistema», va al almacén de secretos del sistema operativo: **Administrador de credenciales** en Windows, **Llavero** en macOS y **GNOME Keyring/KWallet** en Linux.
+
+En SFTP, la primera conexión recuerda la clave del servidor en `~/.ssh/known_hosts`. Si el servidor se reinstaló o cambió su clave, la conexión se detiene y muestra **«Actualizar clave del host»**; úsalo solo si el cambio es legítimo. En Windows la ruta se resuelve con `%USERPROFILE%` (no con la ruta POSIX de Git Bash).
 
 ## Estados en la lista de carpetas
 

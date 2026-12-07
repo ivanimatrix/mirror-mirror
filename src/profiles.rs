@@ -40,22 +40,30 @@ pub struct Profile {
 /// Carpeta de datos del programa. Conserva el nombre interno «cotejo» (el nombre
 /// original del programa) para no perder las sesiones y sitios ya guardados.
 fn config_dir() -> Option<PathBuf> {
-    if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(x).join("cotejo"));
-    }
-    if cfg!(windows) {
-        if let Some(a) = std::env::var_os("APPDATA") {
+    #[cfg(windows)]
+    {
+        // En Windows se usa siempre %APPDATA% (como indica el README), incluso
+        // si se abre desde Git Bash con XDG_CONFIG_HOME definido.
+        if let Some(a) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
             return Some(PathBuf::from(a).join("cotejo"));
         }
+        let h = std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)?;
+        return Some(h.join(".config").join("cotejo"));
     }
-    let h = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)?;
-    Some(if cfg!(target_os = "macos") {
-        h.join("Library").join("Application Support").join("cotejo")
-    } else {
-        h.join(".config").join("cotejo")
-    })
+    #[cfg(not(windows))]
+    {
+        if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(x).join("cotejo"));
+        }
+        let h = std::env::var_os("HOME").map(PathBuf::from)?;
+        Some(if cfg!(target_os = "macos") {
+            h.join("Library").join("Application Support").join("cotejo")
+        } else {
+            h.join(".config").join("cotejo")
+        })
+    }
 }
 
 // ───────────────────────────── Sesiones de comparación ─────────────────────────────
@@ -143,13 +151,26 @@ pub fn save_sites(sites: &[Profile]) -> Result<(), String> {
 /// programa) para seguir leyendo las contraseñas ya guardadas.
 const SERVICE: &str = "cotejo";
 
+/// Nombre del almacén de secretos del sistema operativo, para mensajes claros.
+pub fn keyring_backend() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "el Administrador de credenciales de Windows"
+    } else if cfg!(target_os = "macos") {
+        "el Llavero de macOS"
+    } else {
+        "el llavero del sistema"
+    }
+}
+
 fn entry(profile: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(SERVICE, &format!("perfil:{profile}")).map_err(|e| e.to_string())
 }
 
 /// Guarda la contraseña de un perfil en el llavero del sistema.
 pub fn store_secret(profile: &str, secret: &str) -> Result<(), String> {
-    entry(profile)?.set_password(secret).map_err(|e| e.to_string())
+    entry(profile)?
+        .set_password(secret)
+        .map_err(|e| e.to_string())
 }
 
 /// Lee la contraseña de un perfil. `Ok(None)` si no hay ninguna guardada.

@@ -5,7 +5,7 @@
 
 use crate::profiles::{self, Profile, Session};
 use crate::remote::Auth;
-use crate::{warn_color, App, SourceCfg, SrcKind, branch_of};
+use crate::{branch_of, warn_color, App, SourceCfg, SrcKind};
 use eframe::egui::{
     self, vec2, Align, Align2, Color32, Frame, Layout, Margin, RichText, Stroke, Ui,
 };
@@ -34,9 +34,12 @@ pub struct SessionEditor {
 enum MenuAct {
     NewFolder,
     NewFiles,
+    NewDatabase,
     Quit,
     AddSite,
     Manage,
+    ManageDatabases,
+    NewDatabaseConnection,
     Load(usize, bool),
     // Sesiones
     SaveSession,
@@ -67,15 +70,25 @@ impl App {
                         act = Some(MenuAct::NewFiles);
                         ui.close_menu();
                     }
+                    if ui.button("Comparar base de datos").clicked() {
+                        act = Some(MenuAct::NewDatabase);
+                        ui.close_menu();
+                    }
                 });
                 ui.separator();
                 // Sesiones
                 let has_session = Self::is_filled(&self.cfg_l) && Self::is_filled(&self.cfg_r);
-                if ui.add_enabled(has_session, egui::Button::new("Guardar sesión")).clicked() {
+                if ui
+                    .add_enabled(has_session, egui::Button::new("Guardar sesión"))
+                    .clicked()
+                {
                     act = Some(MenuAct::SaveSession);
                     ui.close_menu();
                 }
-                if ui.add_enabled(has_session, egui::Button::new("Guardar sesión como…")).clicked() {
+                if ui
+                    .add_enabled(has_session, egui::Button::new("Guardar sesión como…"))
+                    .clicked()
+                {
                     act = Some(MenuAct::SaveSessionAs);
                     ui.close_menu();
                 }
@@ -123,11 +136,25 @@ impl App {
                     }
                 }
             });
+            ui.menu_button("Administrar base de datos", |ui| {
+                if ui.button("Nueva conexión…").clicked() {
+                    act = Some(MenuAct::NewDatabaseConnection);
+                    ui.close_menu();
+                }
+                if ui.button("Administrar conexiones…").clicked() {
+                    act = Some(MenuAct::ManageDatabases);
+                    ui.close_menu();
+                }
+            });
             if ui.button("Ayuda").clicked() {
                 self.show_help = true;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let label = if self.dark { "Tema claro" } else { "Tema oscuro" };
+                let label = if self.dark {
+                    "Tema claro"
+                } else {
+                    "Tema oscuro"
+                };
                 if ui.button(label).clicked() {
                     self.dark = !self.dark;
                     crate::apply_style(ui.ctx(), self.dark);
@@ -138,6 +165,8 @@ impl App {
         let ctx = ui.ctx().clone();
         match act {
             Some(MenuAct::NewFolder) => {
+                self.db_compare_open = false;
+                self.db_ui.leave();
                 self.cfg_l = SourceCfg::new();
                 self.cfg_r = SourceCfg::new();
                 self.spec_l = None;
@@ -157,14 +186,28 @@ impl App {
                 self.active = 0;
                 self.msg = "Nueva comparación: elige una carpeta a cada lado".into();
             }
-            Some(MenuAct::NewFiles) => self.pick_two_files(&ctx),
+            Some(MenuAct::NewFiles) => {
+                self.db_compare_open = false;
+                self.db_ui.leave();
+                self.pick_two_files(&ctx);
+            }
+            Some(MenuAct::NewDatabase) => {
+                self.db_compare_open = true;
+                self.msg = "Comparación de bases de datos".into();
+            }
             Some(MenuAct::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Some(MenuAct::AddSite) => {
                 self.site_manager = true;
                 self.open_site_editor(None);
             }
             Some(MenuAct::Manage) => self.site_manager = true,
-            Some(MenuAct::Load(i, left)) => self.apply_site(left, i, &ctx),
+            Some(MenuAct::ManageDatabases) => self.db_ui.open_manager(),
+            Some(MenuAct::NewDatabaseConnection) => self.db_ui.open_new_connection(),
+            Some(MenuAct::Load(i, left)) => {
+                self.db_compare_open = false;
+                self.db_ui.leave();
+                self.apply_site(left, i, &ctx);
+            }
             // Sesiones
             Some(MenuAct::SaveSession) => {
                 if self.session_name.trim().is_empty() {
@@ -174,7 +217,11 @@ impl App {
                         save_as: false,
                         error: None,
                     });
-                } else if self.sessions.iter().any(|s| s.name == self.session_name.trim()) {
+                } else if self
+                    .sessions
+                    .iter()
+                    .any(|s| s.name == self.session_name.trim())
+                {
                     // Sesión existente: actualizar directamente
                     self.save_session();
                 } else {
@@ -208,12 +255,18 @@ impl App {
 
     /// Rellena un lado con un sitio guardado y, si no falta la contraseña, lista su contenido.
     pub fn apply_site(&mut self, left: bool, idx: usize, ctx: &egui::Context) {
+        self.db_compare_open = false;
+        self.db_ui.leave();
         let Some(site) = self.sites.get(idx).cloned() else {
             return;
         };
         let mut p = site.clone();
         p.name = format!("sitio:{}", site.name);
-        let cfg = if left { &mut self.cfg_l } else { &mut self.cfg_r };
+        let cfg = if left {
+            &mut self.cfg_l
+        } else {
+            &mut self.cfg_r
+        };
         let note = cfg.apply_profile(&p);
         cfg.site_just_loaded = true; // simplifica el panel al cargar sitio
         cfg.site_name = site.name.clone(); // guarda el nombre para mostrarlo
@@ -228,7 +281,10 @@ impl App {
             self.msg = n;
         }
         if needs_pw {
-            self.msg = format!("Sitio «{}» cargado: escribe la contraseña y pulsa «Listar»", site.name);
+            self.msg = format!(
+                "Sitio «{}» cargado: escribe la contraseña y pulsa «Listar»",
+                site.name
+            );
             return;
         }
         if self.maybe_autocompare(ctx) {
@@ -276,13 +332,21 @@ impl App {
             ed.error = Some("El puerto no es válido".into());
             return;
         }
-        if self.sites.iter().enumerate().any(|(i, s)| s.name == name && Some(i) != ed.index) {
+        if self
+            .sites
+            .iter()
+            .enumerate()
+            .any(|(i, s)| s.name == name && Some(i) != ed.index)
+        {
             ed.error = Some("Ya existe un sitio con ese nombre".into());
             return;
         }
 
         let key = format!("sitio:{name}");
-        let old_name = ed.index.and_then(|i| self.sites.get(i)).map(|s| s.name.clone());
+        let old_name = ed
+            .index
+            .and_then(|i| self.sites.get(i))
+            .map(|s| s.name.clone());
         let mut warnings: Vec<String> = Vec::new();
         let mut p: Profile = ed.cfg.to_profile(&name);
         p.last_used = ed
@@ -295,16 +359,18 @@ impl App {
                 Some(sec) if !sec.is_empty() => {
                     if let Err(e) = profiles::store_secret(&key, sec) {
                         remember = false;
-                        warnings.push(format!("la contraseña no se guardó en el llavero ({e})"));
+                        warnings.push(format!(
+                            "la contraseña no se guardó en {} ({e})",
+                            profiles::keyring_backend()
+                        ));
                     }
                 }
                 _ => {
                     // Campo vacío: se conserva la contraseña que ya hubiera (también al renombrar).
                     let existing = profiles::load_secret(&key).ok().flatten().or_else(|| {
-                        old_name
-                            .as_ref()
-                            .filter(|o| **o != name)
-                            .and_then(|o| profiles::load_secret(&format!("sitio:{o}")).ok().flatten())
+                        old_name.as_ref().filter(|o| **o != name).and_then(|o| {
+                            profiles::load_secret(&format!("sitio:{o}")).ok().flatten()
+                        })
                     });
                     match existing {
                         Some(sec) => {
@@ -374,7 +440,12 @@ impl App {
             ed.error = Some("Escribe un nombre para la sesión".into());
             return;
         }
-        if self.sessions.iter().enumerate().any(|(i, s)| s.name == name && Some(i) != ed.index) {
+        if self
+            .sessions
+            .iter()
+            .enumerate()
+            .any(|(i, s)| s.name == name && Some(i) != ed.index)
+        {
             ed.error = Some("Ya existe una sesión con ese nombre".into());
             return;
         }
@@ -495,8 +566,9 @@ impl App {
                     ui.label(RichText::new("Administrar sitios").strong().size(16.0));
                     ui.label(
                         RichText::new(format!(
-                            "{} sitios guardados · las contraseñas van al llavero del sistema",
-                            self.sites.len()
+                            "{} sitios guardados · las contraseñas van a {}",
+                            self.sites.len(),
+                            profiles::keyring_backend()
                         ))
                         .weak()
                         .size(10.5),
@@ -950,10 +1022,13 @@ impl App {
                         } else {
                             ui.checkbox(
                                 &mut ed.cfg.remember_pw,
-                                "Guardar la contraseña en el llavero del sistema",
+                                format!(
+                                    "Guardar la contraseña en {}",
+                                    profiles::keyring_backend()
+                                ),
                             )
                             .on_hover_text(
-                                "Se guarda cifrada en el llavero del sistema, nunca en sites.json.",
+                                "Se guarda cifrada en el almacén de secretos del sistema, nunca en sites.json.",
                             );
                         }
                         // Aviso de seguridad.
@@ -965,9 +1040,10 @@ impl App {
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.label(
-                                    RichText::new(
-                                        "La contraseña se guarda cifrada en el llavero del sistema, nunca en sites.json. Si eliges clave privada o agente SSH no hace falta escribir la contraseña.",
-                                    )
+                                    RichText::new(format!(
+                                        "La contraseña se guarda cifrada en {}, nunca en sites.json. Si eliges clave privada o agente SSH no hace falta escribir la contraseña.",
+                                        profiles::keyring_backend()
+                                    ))
                                     .weak()
                                     .size(10.0),
                                 );
@@ -986,7 +1062,7 @@ impl App {
                         }
 
                         // Resultado de la prueba de conexión.
-                        if let Some(res) = &self.site_test {
+                        if let Some(res) = self.site_test.clone() {
                             match res {
                                 Ok(desc) => {
                                     Frame::none()
@@ -1013,11 +1089,39 @@ impl App {
                                         });
                                 }
                                 Err(e) => {
-                                    ui.label(
-                                        RichText::new(format!("No se pudo conectar: {e}"))
+                                    if let Some((host, port, message)) =
+                                        crate::remote::parse_host_key_mismatch(&e)
+                                    {
+                                        ui.label(
+                                            RichText::new(message)
+                                                .color(warn_color(dark))
+                                                .size(10.5),
+                                        );
+                                        if ui
+                                            .button(format!(
+                                                "Actualizar clave de «{host}»"
+                                            ))
+                                            .clicked()
+                                        {
+                                            self.site_test = Some(
+                                                match crate::remote::forget_host_key(&host, port)
+                                                {
+                                                    Ok(()) => Err(format!(
+                                                        "Clave de «{host}» olvidada. Pulsa «Probar conexión» para guardar la nueva."
+                                                    )),
+                                                    Err(error) => Err(error),
+                                                },
+                                            );
+                                        }
+                                    } else {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "No se pudo conectar: {e}"
+                                            ))
                                             .color(warn_color(dark))
                                             .size(10.5),
-                                    );
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -1183,8 +1287,9 @@ impl App {
                     ui.label(RichText::new("Administrar sesiones").strong().size(16.0));
                     ui.label(
                         RichText::new(format!(
-                            "{} sesiones guardadas · las contraseñas van al llavero del sistema",
-                            self.sessions.len()
+                            "{} sesiones guardadas · las contraseñas van a {}",
+                            self.sessions.len(),
+                            profiles::keyring_backend()
                         ))
                         .weak()
                         .size(10.5),
@@ -1581,7 +1686,11 @@ impl App {
                     .show(ctx, |ui| {
                         ui.set_max_width(380.0);
                         ui.label(format!("¿Borrar la sesión «{name}»?"));
-                        ui.label(RichText::new("Esta acción no se puede deshacer.").weak().size(10.5));
+                        ui.label(
+                            RichText::new("Esta acción no se puede deshacer.")
+                                .weak()
+                                .size(10.5),
+                        );
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1660,7 +1769,15 @@ fn site_used_label(last: &Option<String>) -> String {
         format!("Usado hoy, {hm}")
     } else {
         let date = raw.split_whitespace().next().unwrap_or(raw);
-        let short: String = date.split('-').rev().take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/");
+        let short: String = date
+            .split('-')
+            .rev()
+            .take(2)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("/");
         if short.is_empty() {
             format!("Usado el {date}")
         } else {

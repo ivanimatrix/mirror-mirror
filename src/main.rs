@@ -1,11 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod analysis;
+mod dbcompare;
 mod diffview;
 mod gitinfo;
 mod help;
-mod highlight;
-mod icons;
+pub use mirror_mirror::highlight;
+pub use mirror_mirror::icons;
 mod profiles;
 mod remote;
 mod scan;
@@ -13,27 +14,27 @@ pub mod sites;
 mod tabs;
 mod treeview;
 
+use chrono;
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, FontId, Frame, Layout, Margin, Painter, Rect,
     RichText, Rounding, Sense, Stroke, Ui, Visuals,
 };
 use gitinfo::GitInfo;
-use image;
-use chrono;
-use regex;
 use icons::{icon_button, menu_icon_item, paint_icon, Icon};
+use image;
 use profiles::{Profile, Session};
+use regex;
 use remote::{Auth, ConnInfo, Fs, Spec, CANCELLED};
 use scan::{Entry, Meta, Status};
-use tabs::{ExtChange, FileRef, FileTab, PathPrompt, PendingSave, TabConfirm};
-use sites::{SiteEditor, SessionEditor};
-use treeview::{SideTree, TreeMsg};
+use sites::{SessionEditor, SiteEditor};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
+use tabs::{ExtChange, FileRef, FileTab, PathPrompt, PendingSave, TabConfirm};
+use treeview::{SideTree, TreeMsg};
 
 const ROW_H: f32 = 27.0;
 
@@ -114,7 +115,11 @@ fn install_fonts(ctx: &egui::Context) {
 }
 
 fn apply_style(ctx: &egui::Context, dark: bool) {
-    ctx.set_visuals(if dark { Visuals::dark() } else { Visuals::light() });
+    ctx.set_visuals(if dark {
+        Visuals::dark()
+    } else {
+        Visuals::light()
+    });
     ctx.style_mut(|s| {
         s.spacing.item_spacing = vec2(8.0, 4.0);
         s.spacing.button_padding = vec2(10.0, 4.0);
@@ -146,7 +151,11 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
         };
         s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(
             1.0_f32,
-            if dark { Color32::from_rgb(45, 49, 57) } else { Color32::from_rgb(214, 218, 224) },
+            if dark {
+                Color32::from_rgb(45, 49, 57)
+            } else {
+                Color32::from_rgb(214, 218, 224)
+            },
         );
         s.visuals.widgets.inactive.bg_fill = if dark {
             Color32::from_rgb(38, 42, 49)
@@ -286,7 +295,11 @@ fn status_badge(ui: &mut Ui, status: Status, has_diff: bool, dark: bool) {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(6.0, 6.0), Sense::hover());
                 ui.painter().circle_filled(r.center(), 2.5, fg);
-                ui.label(RichText::new(status_label(status, has_diff)).size(9.0).color(fg));
+                ui.label(
+                    RichText::new(status_label(status, has_diff))
+                        .size(9.0)
+                        .color(fg),
+                );
             });
         });
 }
@@ -301,7 +314,12 @@ fn diff_preview(a: &str, b: &str) -> Vec<PreviewLine> {
     let mut out: Vec<PreviewLine> = Vec::new();
     for (gi, group) in diff.grouped_ops(0).iter().enumerate() {
         if gi > 0 {
-            out.push(PreviewLine { old: None, new: None, kind: 3, text: String::new() });
+            out.push(PreviewLine {
+                old: None,
+                new: None,
+                kind: 3,
+                text: String::new(),
+            });
         }
         for op in group {
             for change in diff.iter_changes(op) {
@@ -334,13 +352,28 @@ fn diff_preview(a: &str, b: &str) -> Vec<PreviewLine> {
             let lb = bl.get(i).copied();
             if la != lb {
                 if !last_was_diff && !out.is_empty() {
-                    out.push(PreviewLine { old: None, new: None, kind: 3, text: String::new() });
+                    out.push(PreviewLine {
+                        old: None,
+                        new: None,
+                        kind: 3,
+                        text: String::new(),
+                    });
                 }
                 if let Some(l) = la {
-                    out.push(PreviewLine { old: Some(i + 1), new: None, kind: 1, text: l.to_string() });
+                    out.push(PreviewLine {
+                        old: Some(i + 1),
+                        new: None,
+                        kind: 1,
+                        text: l.to_string(),
+                    });
                 }
                 if let Some(l) = lb {
-                    out.push(PreviewLine { old: None, new: Some(i + 1), kind: 2, text: l.to_string() });
+                    out.push(PreviewLine {
+                        old: None,
+                        new: Some(i + 1),
+                        kind: 2,
+                        text: l.to_string(),
+                    });
                 }
                 last_was_diff = true;
             } else {
@@ -511,7 +544,11 @@ impl SourceCfg {
         if host.is_empty() {
             return Err("falta el host".into());
         }
-        let port: u16 = self.port.trim().parse().map_err(|_| "puerto inválido".to_string())?;
+        let port: u16 = self
+            .port
+            .trim()
+            .parse()
+            .map_err(|_| "puerto inválido".to_string())?;
         let info = ConnInfo {
             host,
             port,
@@ -522,7 +559,11 @@ impl SourceCfg {
             passphrase: self.passphrase.clone(),
             remote_path: self.remote_path.trim().to_string(),
         };
-        Ok(if self.kind == SrcKind::Sftp { Spec::Sftp(info) } else { Spec::Ftp(info) })
+        Ok(if self.kind == SrcKind::Sftp {
+            Spec::Sftp(info)
+        } else {
+            Spec::Ftp(info)
+        })
     }
 
     /// Datos de un lado para guardar en una sesión (la contraseña nunca va aquí: va al llavero).
@@ -575,7 +616,11 @@ impl SourceCfg {
         };
         self.path = p.path.clone();
         self.host = p.host.clone();
-        self.port = if p.port.is_empty() { "22".into() } else { p.port.clone() };
+        self.port = if p.port.is_empty() {
+            "22".into()
+        } else {
+            p.port.clone()
+        };
         self.user = p.user.clone();
         self.auth = match p.auth.as_str() {
             "key" => Auth::Key,
@@ -601,8 +646,14 @@ impl SourceCfg {
                 }
                 None
             }
-            Ok(None) => Some("No hay contraseña guardada en el llavero para este perfil: escríbela de nuevo".into()),
-            Err(e) => Some(format!("No se pudo leer el llavero del sistema: {e}")),
+            Ok(None) => Some(
+                "No hay contraseña guardada en el llavero para este perfil: escríbela de nuevo"
+                    .into(),
+            ),
+            Err(e) => Some(format!(
+                "No se pudo leer {}: {e}",
+                profiles::keyring_backend()
+            )),
         }
     }
 }
@@ -791,11 +842,11 @@ struct SyncPlan {
 /// Acción individual en un plan de sincronización.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SyncAction {
-    CopyNew,      // Archivo nuevo en origen -> copiar a destino
-    Update,       // Archivo modificado -> actualizar en destino
-    Delete,       // Archivo solo en destino -> borrar
-    Skip,         // Idéntico -> no hacer nada
-    Conflict,     // Modificado en ambos lados (bidireccional) -> requiere decisión
+    CopyNew,  // Archivo nuevo en origen -> copiar a destino
+    Update,   // Archivo modificado -> actualizar en destino
+    Delete,   // Archivo solo en destino -> borrar
+    Skip,     // Idéntico -> no hacer nada
+    Conflict, // Modificado en ambos lados (bidireccional) -> requiere decisión
 }
 
 /// Elemento del plan de sincronización.
@@ -962,9 +1013,18 @@ impl PropertiesDialog {
                 Spec::Local(root) => root.join(&e.rel).to_string_lossy().to_string(),
                 Spec::Git { dir, .. } => format!("git:{}", dir.join(&e.rel).to_string_lossy()),
                 Spec::Sftp(c) | Spec::Ftp(c) => {
-                    format!("{}://{}@{}:{}/{}", 
-                        if matches!(spec, Spec::Sftp(_)) { "sftp" } else { "ftp" },
-                        c.user, c.host, c.port, e.rel.to_string_lossy())
+                    format!(
+                        "{}://{}@{}:{}/{}",
+                        if matches!(spec, Spec::Sftp(_)) {
+                            "sftp"
+                        } else {
+                            "ftp"
+                        },
+                        c.user,
+                        c.host,
+                        c.port,
+                        e.rel.to_string_lossy()
+                    )
                 }
             }
         } else {
@@ -1114,7 +1174,11 @@ fn join_remote(base: &str, name: &str) -> String {
 fn parent_remote(path: &str) -> String {
     let p = path.trim();
     if p.is_empty() || p == "/" {
-        return if p.is_empty() { String::new() } else { "/".to_string() };
+        return if p.is_empty() {
+            String::new()
+        } else {
+            "/".to_string()
+        };
     }
     let p = p.trim_end_matches('/');
     match p.rfind('/') {
@@ -1169,7 +1233,9 @@ enum OpKind {
 enum OpOutcome {
     Copy(CopyReport),
     /// Guardado hecho; `prev` es el contenido que tenía el archivo antes (None = no existía).
-    Saved { prev: Option<Vec<u8>> },
+    Saved {
+        prev: Option<Vec<u8>>,
+    },
     Restored,
     /// Crear, renombrar o borrar terminó; lleva el mensaje para la barra de estado.
     Managed(String),
@@ -1236,7 +1302,11 @@ fn validate_name(name: &str) -> Result<(), String> {
 /// usa el ancestro más cercano que **sí exista** en este lado. Así nunca se crean
 /// carpetas ajenas para "igualar" la línea: la creación es independiente.
 fn manage_parent(entries: &[Entry], e: &Entry, left: bool) -> PathBuf {
-    let exists_here = if left { e.left.is_some() } else { e.right.is_some() };
+    let exists_here = if left {
+        e.left.is_some()
+    } else {
+        e.right.is_some()
+    };
     if e.is_dir && exists_here {
         return e.rel.clone();
     }
@@ -1247,9 +1317,15 @@ fn manage_parent(entries: &[Entry], e: &Entry, left: bool) -> PathBuf {
 /// Devuelve la raíz (`""`) si ninguno de los ancestros existe en ese lado.
 fn nearest_existing_dir(entries: &[Entry], rel: &Path, left: bool) -> PathBuf {
     let exists_dir = |p: &Path| {
-        entries
-            .iter()
-            .any(|e| e.is_dir && e.rel == p && if left { e.left.is_some() } else { e.right.is_some() })
+        entries.iter().any(|e| {
+            e.is_dir
+                && e.rel == p
+                && if left {
+                    e.left.is_some()
+                } else {
+                    e.right.is_some()
+                }
+        })
     };
     let mut cur = rel.parent();
     while let Some(p) = cur {
@@ -1318,7 +1394,9 @@ fn glob_match(text: &str, pattern: &str) -> bool {
         }
     }
     regex.push('$');
-    regex::Regex::new(&regex).map(|re| re.is_match(text)).unwrap_or(false)
+    regex::Regex::new(&regex)
+        .map(|re| re.is_match(text))
+        .unwrap_or(false)
 }
 
 /// Calcula el plan de sincronización (dry-run).
@@ -1483,7 +1561,11 @@ fn execute_sync_plan(
     let mut left_fs = remote::connect(spec_l)?;
     let mut right_fs = remote::connect(spec_r)?;
     let mut ensured = HashSet::new();
-    let mut report = CopyReport { files: 0, dirs: 0, errors: Vec::new() };
+    let mut report = CopyReport {
+        files: 0,
+        dirs: 0,
+        errors: Vec::new(),
+    };
 
     // Copias/actualizaciones primero (padres antes que hijos), borrados después
     // (hijos antes que padres) para que las carpetas puedan vaciarse.
@@ -1518,7 +1600,9 @@ fn execute_sync_plan(
             mtime: src_mtime,
         };
         if let Err(err) = copy_one(src_fs, dst_fs, &copy_item, &mut ensured) {
-            report.errors.push(format!("{}: {}", item.rel.display(), err));
+            report
+                .errors
+                .push(format!("{}: {}", item.rel.display(), err));
         } else if item.is_dir {
             report.dirs += 1;
         } else {
@@ -1539,12 +1623,16 @@ fn execute_sync_plan(
         };
         if item.is_dir {
             if let Err(err) = dst_fs.remove_dir(&item.rel) {
-                report.errors.push(format!("{} (carpeta): {}", item.rel.display(), err));
+                report
+                    .errors
+                    .push(format!("{} (carpeta): {}", item.rel.display(), err));
             } else {
                 report.dirs += 1;
             }
         } else if let Err(err) = dst_fs.remove_file(&item.rel) {
-            report.errors.push(format!("{}: {}", item.rel.display(), err));
+            report
+                .errors
+                .push(format!("{}: {}", item.rel.display(), err));
         } else {
             report.files += 1;
         }
@@ -1573,6 +1661,7 @@ struct DbgRects {
     dialog_delete: Option<Rect>,
     context_delete: Option<Rect>,
     search_button: Option<Rect>,
+    compare_button: Option<Rect>,
 }
 
 struct App {
@@ -1687,6 +1776,8 @@ struct App {
     tree_only_diff: bool,
     tree_tx: Sender<TreeMsg>,
     tree_rx: Receiver<TreeMsg>,
+    /// Host cuya clave SSH cambió y el usuario puede actualizar.
+    host_key_prompt: Option<(String, u16)>,
     msg: String,
     dark: bool,
     autostart: bool,
@@ -1694,6 +1785,10 @@ struct App {
     show_about: bool,
     /// Ventana unificada de ayuda (atajos y acerca de).
     show_help: bool,
+    /// Ventana de comparación de bases de datos.
+    db_compare_open: bool,
+    /// Estado de la interfaz de comparación de bases de datos.
+    db_ui: mirror_mirror::db::ui::DbUiState,
     /// Pestaña activa de la ayuda: 0 = atajos, 1 = acerca de.
     help_tab: usize,
     /// Filtro de la lista de sitios.
@@ -1797,12 +1892,15 @@ impl App {
             tree_only_diff: false,
             tree_tx,
             tree_rx,
+            host_key_prompt: None,
             msg: "Listo".into(),
             dark: true,
             autostart,
             show_shortcuts: false,
             show_about: false,
             show_help: false,
+            db_compare_open: false,
+            db_ui: mirror_mirror::db::ui::DbUiState::new(),
             help_tab: 0,
             site_search: String::new(),
             site_selected: None,
@@ -1874,6 +1972,20 @@ impl App {
         }
     }
 
+    /// Reintenta la última conexión solicitada, aunque todavía no hubiera
+    /// terminado con éxito (por ejemplo, tras actualizar una clave SSH).
+    fn retry_pending(&mut self, ctx: &egui::Context) {
+        if self.busy() {
+            return;
+        }
+        if let Some((l, r)) = self.pending.clone() {
+            self.collapse_next = false;
+            self.run_scan(l, r, ctx);
+        } else {
+            self.refresh(ctx);
+        }
+    }
+
     /// Si los dos lados tienen una carpeta válida y alguno cambió respecto a la
     /// comparación actual, lanza la comparación automáticamente.
     /// Devuelve `true` si empezó a comparar.
@@ -1903,7 +2015,8 @@ impl App {
         self.scanning = false;
         self.copying = false;
         self.msg = if was_copying {
-            "Operación cancelada: puede haber archivos ya copiados. Pulsa Refrescar para verlo.".into()
+            "Operación cancelada: puede haber archivos ya copiados. Pulsa Refrescar para verlo."
+                .into()
         } else {
             "Operación cancelada".into()
         };
@@ -1925,6 +2038,7 @@ impl App {
         self.tree_gen_l += 1; // descarta listados que aún estén en curso
         self.tree_gen_r += 1;
         self.stale = false;
+        self.host_key_prompt = None;
         self.pending = Some((sl.clone(), sr.clone()));
         self.msg = "Conectando y comparando…".into();
         let deep = self.deep;
@@ -1937,14 +2051,20 @@ impl App {
                     let hl = s.spawn(|| remote::connect(&sl));
                     let hr = s.spawn(|| remote::connect(&sr));
                     (
-                        hl.join().unwrap_or_else(|_| Err("Falló la conexión izquierda".into())),
-                        hr.join().unwrap_or_else(|_| Err("Falló la conexión derecha".into())),
+                        hl.join()
+                            .unwrap_or_else(|_| Err("Falló la conexión izquierda".into())),
+                        hr.join()
+                            .unwrap_or_else(|_| Err("Falló la conexión derecha".into())),
                     )
                 });
                 let mut fl = fl.map_err(|e| format!("Izquierda: {e}"))?;
                 let mut fr = fr.map_err(|e| format!("Derecha: {e}"))?;
                 let entries = scan::compare(&mut *fl, &mut *fr, deep, meta_check, &cancel)?;
-                Ok(ScanResult { entries, git_l: git_for(&sl), git_r: git_for(&sr) })
+                Ok(ScanResult {
+                    entries,
+                    git_l: git_for(&sl),
+                    git_r: git_for(&sr),
+                })
             };
             let _ = tx.send(run());
             ctx.request_repaint();
@@ -1962,7 +2082,11 @@ impl App {
                         self.spec_l = Some(l);
                         self.spec_r = Some(r);
                     }
-                    let n = res.entries.iter().filter(|e| !e.is_dir && e.status != Status::Same).count();
+                    let n = res
+                        .entries
+                        .iter()
+                        .filter(|e| !e.is_dir && e.status != Status::Same)
+                        .count();
                     let pre = std::mem::take(&mut self.carry_msg);
                     self.msg = format!("{pre}Comparación terminada: {n} archivos con diferencias");
                     self.entries = res.entries;
@@ -1984,8 +2108,15 @@ impl App {
                     self.tree_mode = false;
                 }
                 Err(e) => {
-                    self.pending = None;
-                    self.msg = format!("Error: {e}");
+                    if let Some((host, port, message)) = remote::parse_host_key_mismatch(&e) {
+                        // Se conserva `pending` para reintentar exactamente la
+                        // misma conexión después de actualizar la clave.
+                        self.host_key_prompt = Some((host, port));
+                        self.msg = message;
+                    } else {
+                        self.pending = None;
+                        self.msg = format!("Error: {e}");
+                    }
                 }
             }
         }
@@ -2046,9 +2177,13 @@ impl App {
         const MAX_RECORDS: usize = 30;
         const MAX_BYTES: usize = 200 * 1024 * 1024;
         let size = |j: &Vec<SaveRecord>| -> usize {
-            j.iter().map(|r| r.prev.as_ref().map_or(0, |p| p.len())).sum()
+            j.iter()
+                .map(|r| r.prev.as_ref().map_or(0, |p| p.len()))
+                .sum()
         };
-        while self.journal.len() > MAX_RECORDS || (self.journal.len() > 1 && size(&self.journal) > MAX_BYTES) {
+        while self.journal.len() > MAX_RECORDS
+            || (self.journal.len() > 1 && size(&self.journal) > MAX_BYTES)
+        {
             self.journal.remove(0);
         }
     }
@@ -2069,7 +2204,9 @@ impl App {
         };
         let (src, dst) = if from_left { (sl, sr) } else { (sr, sl) };
         if !dst.writable() {
-            return Err("El destino es una rama de git en solo lectura: no se puede modificar".into());
+            return Err(
+                "El destino es una rama de git en solo lectura: no se puede modificar".into(),
+            );
         }
         let sel: Vec<&PathBuf> = self
             .selected
@@ -2097,12 +2234,20 @@ impl App {
             if !sel.iter().any(|r| e.rel.starts_with(r.as_path())) {
                 continue;
             }
-            let (sm, dm) = if from_left { (&e.left, &e.right) } else { (&e.right, &e.left) };
+            let (sm, dm) = if from_left {
+                (&e.left, &e.right)
+            } else {
+                (&e.right, &e.left)
+            };
             let Some(sm) = sm else { continue }; // no existe en el origen
             if e.is_dir {
                 if dm.is_none() {
                     plan.dirs += 1;
-                    plan.items.push(CopyItem { rel: e.rel.clone(), is_dir: true, mtime: sm.modified });
+                    plan.items.push(CopyItem {
+                        rel: e.rel.clone(),
+                        is_dir: true,
+                        mtime: sm.modified,
+                    });
                 }
                 continue;
             }
@@ -2116,7 +2261,11 @@ impl App {
                 plan.new_files += 1;
             }
             plan.bytes += sm.size;
-            plan.items.push(CopyItem { rel: e.rel.clone(), is_dir: false, mtime: sm.modified });
+            plan.items.push(CopyItem {
+                rel: e.rel.clone(),
+                is_dir: false,
+                mtime: sm.modified,
+            });
         }
         if plan.items.is_empty() {
             return Err(format!(
@@ -2148,7 +2297,11 @@ impl App {
                 let mut s = remote::connect(&src).map_err(|e| format!("Origen: {e}"))?;
                 let mut d = remote::connect(&dst).map_err(|e| format!("Destino: {e}"))?;
                 let mut ensured: HashSet<PathBuf> = HashSet::new();
-                let mut rep = CopyReport { files: 0, dirs: 0, errors: vec![] };
+                let mut rep = CopyReport {
+                    files: 0,
+                    dirs: 0,
+                    errors: vec![],
+                };
                 for it in &plan.items {
                     if cancel.load(Ordering::Relaxed) {
                         return Err(remote::CANCELLED.into());
@@ -2270,7 +2423,12 @@ impl App {
         };
         if !matches!(p.act, ManageAct::Delete) {
             let exists = self.entries.iter().any(|e| {
-                e.rel == target && if p.left { e.left.is_some() } else { e.right.is_some() }
+                e.rel == target
+                    && if p.left {
+                        e.left.is_some()
+                    } else {
+                        e.right.is_some()
+                    }
             });
             if exists {
                 return Err(format!("Ya existe «{}» en este lado", target.display()));
@@ -2278,7 +2436,12 @@ impl App {
         }
         if matches!(p.act, ManageAct::Rename | ManageAct::Delete) {
             let exists = self.entries.iter().any(|e| {
-                e.rel == p.rel && if p.left { e.left.is_some() } else { e.right.is_some() }
+                e.rel == p.rel
+                    && if p.left {
+                        e.left.is_some()
+                    } else {
+                        e.right.is_some()
+                    }
             });
             if !exists {
                 return Err("Ese elemento no existe en este lado".into());
@@ -2292,7 +2455,11 @@ impl App {
             self.msg = "Hay otra operación en curso".into();
             return;
         }
-        let spec = if p.left { self.spec_l.clone() } else { self.spec_r.clone() };
+        let spec = if p.left {
+            self.spec_l.clone()
+        } else {
+            self.spec_r.clone()
+        };
         let Some(spec) = spec else {
             return;
         };
@@ -2958,7 +3125,11 @@ impl App {
                     if let Some(r#mod) = meta.modified {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Modificado:").strong());
-                            ui.label(chrono::DateTime::<chrono::Local>::from(r#mod).format("%Y-%m-%d %H:%M:%S").to_string());
+                            ui.label(
+                                chrono::DateTime::<chrono::Local>::from(r#mod)
+                                    .format("%Y-%m-%d %H:%M:%S")
+                                    .to_string(),
+                            );
                         });
                     }
                     if let Some(mode) = meta.mode {
@@ -3044,7 +3215,8 @@ impl App {
             SyncMode::RightToLeft => can_l,
             SyncMode::Bidirectional => can_l && can_r,
         };
-        let any_action = p.options.copy_new || p.options.update_modified || p.options.delete_orphans;
+        let any_action =
+            p.options.copy_new || p.options.update_modified || p.options.delete_orphans;
 
         let mut close = false;
         let mut run_dry = false;
@@ -3683,7 +3855,13 @@ impl App {
 
     /// Convierte un lado del formulario en el perfil de la sesión y guarda su contraseña
     /// en el llavero (solo si el usuario marcó «Recordar contraseña»).
-    fn persist_side(cfg: &SourceCfg, session: &str, tag: &str, label: &str, warnings: &mut Vec<String>) -> Profile {
+    fn persist_side(
+        cfg: &SourceCfg,
+        session: &str,
+        tag: &str,
+        label: &str,
+        warnings: &mut Vec<String>,
+    ) -> Profile {
         let key = format!("sesion:{session}:{tag}");
         let mut p = cfg.to_profile(&key);
         if cfg.kind == SrcKind::Local {
@@ -3695,13 +3873,18 @@ impl App {
                 Some(sec) if !sec.is_empty() => {
                     if let Err(e) = profiles::store_secret(&key, sec) {
                         p.remember_pw = false;
-                        warnings.push(format!("{label}: la contraseña no se guardó en el llavero ({e})"));
+                        warnings.push(format!(
+                            "{label}: la contraseña no se guardó en {} ({e})",
+                            profiles::keyring_backend()
+                        ));
                     }
                 }
                 Some(_) => {
                     if !matches!(profiles::load_secret(&key), Ok(Some(_))) {
                         p.remember_pw = false;
-                        warnings.push(format!("{label}: escribe la contraseña para poder recordarla"));
+                        warnings.push(format!(
+                            "{label}: escribe la contraseña para poder recordarla"
+                        ));
                     }
                 }
                 None => p.remember_pw = false,
@@ -3773,6 +3956,8 @@ impl App {
         if self.busy() {
             return;
         }
+        self.db_compare_open = false;
+        self.db_ui.leave();
         let Some(s) = self.sessions.get(idx).cloned() else {
             return;
         };
@@ -3807,14 +3992,20 @@ impl App {
         };
         // Si el lado estaba viendo una rama en solo lectura, se vuelve a abrir esa rama.
         let bl = match (&s.left_branch, &sl) {
-            (Some(b), Spec::Local(dir)) => Some(Spec::Git { dir: dir.clone(), branch: b.clone() }),
+            (Some(b), Spec::Local(dir)) => Some(Spec::Git {
+                dir: dir.clone(),
+                branch: b.clone(),
+            }),
             _ => None,
         };
         if let Some(x) = bl {
             sl = x;
         }
         let br = match (&s.right_branch, &sr) {
-            (Some(b), Spec::Local(dir)) => Some(Spec::Git { dir: dir.clone(), branch: b.clone() }),
+            (Some(b), Spec::Local(dir)) => Some(Spec::Git {
+                dir: dir.clone(),
+                branch: b.clone(),
+            }),
             _ => None,
         };
         if let Some(x) = br {
@@ -3837,19 +4028,36 @@ impl App {
         if is_head && g.snapshot.is_none() {
             return; // ya es la rama cargada
         }
-        self.branch_prompt = Some(BranchPrompt { left, branch, is_head, dirty: g.dirty.len() });
+        self.branch_prompt = Some(BranchPrompt {
+            left,
+            branch,
+            is_head,
+            dirty: g.dirty.len(),
+        });
     }
 
-    fn apply_branch(&mut self, left: bool, branch: &str, action: BranchAction, ctx: &egui::Context) {
+    fn apply_branch(
+        &mut self,
+        left: bool,
+        branch: &str,
+        action: BranchAction,
+        ctx: &egui::Context,
+    ) {
         let (Some(l), Some(r)) = (self.spec_l.clone(), self.spec_r.clone()) else {
             return;
         };
-        let Some(dir) = (if left { &l } else { &r }).git_dir().map(|d| d.to_path_buf()) else {
+        let Some(dir) = (if left { &l } else { &r })
+            .git_dir()
+            .map(|d| d.to_path_buf())
+        else {
             return;
         };
         let new = match action {
             BranchAction::Work => Spec::Local(dir),
-            BranchAction::Snapshot => Spec::Git { dir, branch: branch.to_string() },
+            BranchAction::Snapshot => Spec::Git {
+                dir,
+                branch: branch.to_string(),
+            },
             BranchAction::Checkout => match gitinfo::checkout(&dir, branch) {
                 Ok(()) => Spec::Local(dir),
                 Err(e) => {
@@ -3956,9 +4164,11 @@ impl App {
                     ui.label(RichText::new("Nombre de la sesión").strong().size(12.5));
                     ui.add_space(4.0);
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.session_save_prompt.as_mut().unwrap().name)
-                            .desired_width(f32::INFINITY)
-                            .hint_text("Mi proyecto"),
+                        egui::TextEdit::singleline(
+                            &mut self.session_save_prompt.as_mut().unwrap().name,
+                        )
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Mi proyecto"),
                     );
                     if let Some(e) = &self.session_save_prompt.as_ref().unwrap().error {
                         ui.add_space(4.0);
@@ -3972,8 +4182,10 @@ impl App {
                                 close = true;
                             }
                             let save_btn = ui.add(
-                                egui::Button::new(RichText::new("Guardar").strong().color(Color32::WHITE))
-                                    .fill(accent),
+                                egui::Button::new(
+                                    RichText::new("Guardar").strong().color(Color32::WHITE),
+                                )
+                                .fill(accent),
                             );
                             if save_btn.clicked() {
                                 save = true;
@@ -3987,9 +4199,16 @@ impl App {
             self.session_save_prompt = None;
         }
         if save {
-            let name = self.session_save_prompt.as_ref().unwrap().name.trim().to_string();
+            let name = self
+                .session_save_prompt
+                .as_ref()
+                .unwrap()
+                .name
+                .trim()
+                .to_string();
             if name.is_empty() {
-                self.session_save_prompt.as_mut().unwrap().error = Some("Escribe un nombre para la sesión".into());
+                self.session_save_prompt.as_mut().unwrap().error =
+                    Some("Escribe un nombre para la sesión".into());
                 return;
             }
             // Validar nombre duplicado si es "Guardar como" o sesión nueva
@@ -3997,12 +4216,14 @@ impl App {
                 || !self.sessions.iter().any(|s| s.name == name)
             {
                 if self.sessions.iter().any(|s| s.name == name) {
-                    self.session_save_prompt.as_mut().unwrap().error = Some("Ya existe una sesión con ese nombre".into());
+                    self.session_save_prompt.as_mut().unwrap().error =
+                        Some("Ya existe una sesión con ese nombre".into());
                     return;
                 }
             }
             if !Self::is_filled(&self.cfg_l) || !Self::is_filled(&self.cfg_r) {
-                self.session_save_prompt.as_mut().unwrap().error = Some("Completa los dos lados antes de guardar la sesión".into());
+                self.session_save_prompt.as_mut().unwrap().error =
+                    Some("Completa los dos lados antes de guardar la sesión".into());
                 return;
             }
             self.session_name = name.clone();
@@ -4014,17 +4235,31 @@ impl App {
     // ───────────── Barra superior ─────────────
 
     fn top_bar(&mut self, ui: &mut Ui) {
+        #[cfg(test)]
+        {
+            self.dbg.compare_button = None;
+        }
         let (mut start, mut refresh, mut cancel) = (false, false, false);
         let mut pick_files = false;
         let mut sync = false;
         ui.horizontal(|ui| {
             ui.heading(RichText::new("Mirror Mirror").strong());
-            ui.label(RichText::new("comparador de carpetas, archivos y servidores remotos").weak());
+            ui.label(
+                RichText::new(
+                    "comparador de carpetas, archivos, servidores remotos y bases de datos",
+                )
+                .weak(),
+            );
         });
         ui.add_space(2.0);
 
         // Pestañas: la comparación de carpetas es la pestaña base.
         self.tab_bar(ui);
+
+        // La vista de base de datos sustituye a los paneles de carpetas.
+        if self.db_compare_open {
+            return;
+        }
 
         // Mostrar nombre de sesión cargada (visible en ambas vistas)
         if !self.session_name.is_empty() {
@@ -4040,8 +4275,6 @@ impl App {
         if self.active != 0 {
             return;
         }
-
-
 
         let (mut ev_l, mut ev_r) = (SideEvent::default(), SideEvent::default());
         {
@@ -4104,7 +4337,12 @@ impl App {
             let can_compare = !busy && both_loaded;
             let btn = egui::Button::new(RichText::new("Comparar").strong().color(Color32::WHITE))
                 .fill(accent(self.dark));
-            if ui.add_enabled(can_compare, btn).clicked() {
+            let response = ui.add_enabled(can_compare, btn);
+            #[cfg(test)]
+            {
+                self.dbg.compare_button = Some(response.rect);
+            }
+            if response.clicked() {
                 start = true;
             }
             // Las acciones que operan sobre el resultado solo tienen sentido
@@ -4232,9 +4470,9 @@ impl App {
                 .case_insensitive(true)
                 .build()
             {
-                Ok(re) => Box::new(move |name: &str, full: &str| {
-                    re.is_match(name) || re.is_match(full)
-                }),
+                Ok(re) => {
+                    Box::new(move |name: &str, full: &str| re.is_match(name) || re.is_match(full))
+                }
                 Err(e) => return (Vec::new(), Some(format!("Expresión regular inválida: {e}"))),
             }
         } else {
@@ -4306,9 +4544,8 @@ impl App {
         let Some(mut p) = self.search_prompt.take() else {
             return;
         };
-        let recompute = p.query != p.last_query
-            || p.regex != p.last_regex
-            || p.exact != p.last_exact;
+        let recompute =
+            p.query != p.last_query || p.regex != p.last_regex || p.exact != p.last_exact;
         if recompute {
             let (matches, err) = self.search_matches(&p.query, p.regex, p.exact);
             p.matches = matches;
@@ -4997,8 +5234,16 @@ impl App {
             return;
         }
 
-        let remote_l = self.spec_l.as_ref().filter(|s| s.is_remote()).map(|s| s.describe());
-        let remote_r = self.spec_r.as_ref().filter(|s| s.is_remote()).map(|s| s.describe());
+        let remote_l = self
+            .spec_l
+            .as_ref()
+            .filter(|s| s.is_remote())
+            .map(|s| s.describe());
+        let remote_r = self
+            .spec_r
+            .as_ref()
+            .filter(|s| s.is_remote())
+            .map(|s| s.describe());
         let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
         let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
         // Cabeceras por panel: lado, protocolo, ruta, cambios y recuento,
@@ -5038,27 +5283,37 @@ impl App {
                                 egui::Label::new(RichText::new(&info.path).size(11.0).weak())
                                     .truncate(),
                             );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let t = if left { &mut self.tree_l } else { &mut self.tree_r };
-                                if t.gitignore.is_some() {
-                                    ui.checkbox(&mut t.hide_gitignored, ".gitignore")
-                                        .on_hover_text("Oculta lo que el .gitignore de este lado ignora");
-                                }
-                                ui.label(RichText::new(format!("{n} elem.")).weak().size(10.5));
-                                if info.dirty > 0 {
-                                    ui.label(
-                                        RichText::new(format!("{} cambios", info.dirty))
-                                            .color(warn_color(ui.visuals().dark_mode))
-                                            .size(10.5),
-                                    );
-                                }
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let t = if left {
+                                        &mut self.tree_l
+                                    } else {
+                                        &mut self.tree_r
+                                    };
+                                    if t.gitignore.is_some() {
+                                        ui.checkbox(&mut t.hide_gitignored, ".gitignore")
+                                            .on_hover_text(
+                                                "Oculta lo que el .gitignore de este lado ignora",
+                                            );
+                                    }
+                                    ui.label(RichText::new(format!("{n} elem.")).weak().size(10.5));
+                                    if info.dirty > 0 {
+                                        ui.label(
+                                            RichText::new(format!("{} cambios", info.dirty))
+                                                .color(warn_color(ui.visuals().dark_mode))
+                                                .size(10.5),
+                                        );
+                                    }
+                                },
+                            );
                         });
                     });
             }
         });
         ui.add_space(2.0);
-        if self.git_l.is_some() || self.git_r.is_some() || remote_l.is_some() || remote_r.is_some() {
+        if self.git_l.is_some() || self.git_r.is_some() || remote_l.is_some() || remote_r.is_some()
+        {
             let mut clicked: Option<(bool, String)> = None;
             ui.columns(2, |c| {
                 if let Some(b) = git_card(&mut c[0], "git_izq", &self.git_l, remote_l.as_deref()) {
@@ -5111,8 +5366,14 @@ impl App {
         ui.add_space(2.0);
 
         let busy = self.busy();
-        let (mut want_copy, mut sel_diffs, mut sel_all, mut clear_sel, mut want_undo, mut want_search) =
-            (None::<bool>, None::<DiffSide>, false, false, false, false);
+        let (
+            mut want_copy,
+            mut sel_diffs,
+            mut sel_all,
+            mut clear_sel,
+            mut want_undo,
+            mut want_search,
+        ) = (None::<bool>, None::<DiffSide>, false, false, false, false);
         // Atajos de la vista de carpetas (la pestaña de archivos usa Ctrl+S para guardar).
         let no_text_focus = !ui.ctx().wants_keyboard_input();
         if no_text_focus && !busy && self.search_prompt.is_none() {
@@ -5131,7 +5392,8 @@ impl App {
             if sel_diffs.is_none() {
                 sel_diffs = key_side;
             }
-            if ui.input(|i| i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::S)) {
+            if ui.input(|i| i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::S))
+            {
                 self.open_sync();
             }
             if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
@@ -5313,7 +5575,12 @@ impl App {
             self.collapsed.clear();
         }
         if collapse_all {
-            self.collapsed = self.entries.iter().filter(|e| e.is_dir).map(|e| e.rel.clone()).collect();
+            self.collapsed = self
+                .entries
+                .iter()
+                .filter(|e| e.is_dir)
+                .map(|e| e.rel.clone())
+                .collect();
         }
         if let Some(from_left) = want_copy {
             self.request_copy(from_left, false);
@@ -5421,282 +5688,377 @@ impl App {
                 area = area.vertical_scroll_offset(off);
             }
             area.show_rows(ui, ROW_H, visible.len(), |ui, range| {
-                    let row_w = ui.available_width();
-                    let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
-                    let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
-                    for &i in &visible[range] {
-                        let e = &self.entries[i];
-                        // Reserva la fila para avanzar el cursor (layout) sin capturar
-                        // clics: las interacciones reales se hacen por lado más abajo.
-                        let (full_rect, _) =
-                            ui.allocate_exact_size(vec2(row_w, ROW_H), Sense::hover());
-                        #[cfg(test)]
-                        self.dbg.rows.push(full_rect);
-                        let p = ui.painter().clone();
-                        // Sin tinte de fila: el estado se lee en el nombre y en el glifo central.
-                        // Carpeta que contiene diferencias (aunque ella misma exista en ambos lados).
-                        let folder_diff = e.is_dir && e.has_diff && e.status == Status::Same;
-                        if ui.rect_contains_pointer(full_rect) {
-                            p.rect_filled(full_rect, 0.0, Color32::from_rgba_unmultiplied(128, 128, 128, if dark { 22 } else { 30 }));
-                        }
-                        if self.selected.contains(&i) {
-                            p.rect_filled(full_rect, 0.0, Color32::from_rgba_unmultiplied(96, 140, 214, if dark { 52 } else { 56 }));
-                            p.rect_filled(
-                                Rect::from_min_size(full_rect.min, vec2(2.0, ROW_H)),
-                                0.0,
-                                acc,
-                            );
-                        }
-
-                        let mid = 40.0;
-                        let half = (full_rect.width() - mid) / 2.0;
-                        let lr = Rect::from_min_size(full_rect.min, vec2(half, ROW_H));
-                        let rr = Rect::from_min_size(pos2(full_rect.min.x + half + mid, full_rect.min.y), vec2(half, ROW_H));
-                        let text_col = if folder_diff {
-                            status_text(Status::Different, dark)
-                        } else if e.status == Status::Same {
-                            dim
-                        } else {
-                            status_text(e.status, dark)
-                        };
-                        let name = e.rel.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-
-                        let open_dir = !self.collapsed.contains(&e.rel);
-                        for (side, meta, git) in [
-                            (lr, e.left.as_ref(), self.git_l.as_ref()),
-                            (rr, e.right.as_ref(), self.git_r.as_ref()),
-                        ] {
-                            let Some(m) = meta else { continue };
-                            let dirty = git.is_some_and(|g| g.dirty.contains(&e.rel));
-                            paint_side(&p, side, &name, e.depth, e.is_dir, open_dir, m, dirty, e.is_dir && e.has_diff, fg, dim, &font, text_col);
-                            if e.is_dir {
-                                let x = side.left() + 7.0 + e.depth as f32 * 16.0;
-                                let y = side.center().y;
-                                let st = Stroke::new(1.4_f32, if e.has_diff { status_text(Status::Different, dark) } else { dim });
-                                if open_dir {
-                                    p.line_segment([pos2(x - 3.5, y - 1.5), pos2(x, y + 2.0)], st);
-                                    p.line_segment([pos2(x, y + 2.0), pos2(x + 3.5, y - 1.5)], st);
-                                } else {
-                                    p.line_segment([pos2(x - 1.5, y - 3.5), pos2(x + 2.0, y)], st);
-                                    p.line_segment([pos2(x + 2.0, y), pos2(x - 1.5, y + 3.5)], st);
-                                }
-                            }
-                        }
-                        let glyph = status_glyph(e.status, folder_diff);
-                        // El glifo central usa exactamente el mismo color que el nombre.
-                        paint_icon(&p, Rect::from_center_size(full_rect.center(), vec2(12.0, 12.0)), glyph, text_col);
-
-                        // ¿El clic fue sobre el triángulo de una carpeta?
-                        let on_tri = |side: Rect| -> bool {
-                            let c = pos2(side.left() + 13.0 + e.depth as f32 * 16.0, full_rect.center().y);
-                            ui.input(|inp| inp.pointer.interact_pos())
-                                .is_some_and(|pp| Rect::from_center_size(c, vec2(26.0, ROW_H)).contains(pp))
-                        };
-
-                        // Interacciones separadas por lado; id único por fila y lado.
-                        let resp_l = ui.interact(
-                            lr,
-                            ui.id().with(("fila_lado", i, "L")),
-                            Sense::click_and_drag(),
+                let row_w = ui.available_width();
+                let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
+                let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
+                for &i in &visible[range] {
+                    let e = &self.entries[i];
+                    // Reserva la fila para avanzar el cursor (layout) sin capturar
+                    // clics: las interacciones reales se hacen por lado más abajo.
+                    let (full_rect, _) = ui.allocate_exact_size(vec2(row_w, ROW_H), Sense::hover());
+                    #[cfg(test)]
+                    self.dbg.rows.push(full_rect);
+                    let p = ui.painter().clone();
+                    // Sin tinte de fila: el estado se lee en el nombre y en el glifo central.
+                    // Carpeta que contiene diferencias (aunque ella misma exista en ambos lados).
+                    let folder_diff = e.is_dir && e.has_diff && e.status == Status::Same;
+                    if ui.rect_contains_pointer(full_rect) {
+                        p.rect_filled(
+                            full_rect,
+                            0.0,
+                            Color32::from_rgba_unmultiplied(
+                                128,
+                                128,
+                                128,
+                                if dark { 22 } else { 30 },
+                            ),
                         );
-                        let resp_r = ui.interact(
-                            rr,
-                            ui.id().with(("fila_lado", i, "R")),
-                            Sense::click_and_drag(),
-                        );
-
-                        if resp_l.clicked() {
-                            if e.is_dir && on_tri(lr) {
-                                toggle = Some(e.rel.clone());
-                            } else {
-                                click = Some((
-                                    i,
-                                    ui.input(|inp| inp.modifiers.command),
-                                    ui.input(|inp| inp.modifiers.shift),
-                                ));
-                            }
-                        }
-                        if resp_r.clicked() {
-                            if e.is_dir && on_tri(rr) {
-                                toggle = Some(e.rel.clone());
-                            } else {
-                                click = Some((
-                                    i,
-                                    ui.input(|inp| inp.modifiers.command),
-                                    ui.input(|inp| inp.modifiers.shift),
-                                ));
-                            }
-                        }
-                        if resp_l.secondary_clicked() || resp_r.secondary_clicked() {
-                            rclick = Some(i);
-                        }
-                        if resp_l.double_clicked() || resp_r.double_clicked() {
-                            if e.is_dir {
-                                toggle = Some(e.rel.clone());
-                            } else {
-                                open = Some(i);
-                            }
-                        }
-
-                        // Menú contextual: uno por lado (exclusivo del lado clicado)
-                        resp_l.context_menu(|ui| {
-                                if menu_icon_item(ui, Icon::ArrowR, "Copiar a la derecha", e.left.is_some()).clicked() {
-                                    menu_act = Some((i, MenuAct::ToRight));
-                                    ui.close_menu();
-                                }
-                                if !e.is_dir
-                                    && ui
-                                        .add_enabled(
-                                            e.left.is_some() && e.right.is_some(),
-                                            egui::Button::new("Ver diferencias"),
-                                        )
-                                        .clicked()
-                                {
-                                    menu_act = Some((i, MenuAct::Diff));
-                                    ui.close_menu();
-                                }
-                                ui.separator();
-                                if ui.add_enabled(can_l, egui::Button::new("Nueva carpeta…")).clicked() {
-                                    menu_manage = Some((i, true, ManageAct::NewDir));
-                                    ui.close_menu();
-                                }
-                                if ui.add_enabled(can_l, egui::Button::new("Nuevo archivo…")).clicked() {
-                                    menu_manage = Some((i, true, ManageAct::NewFile));
-                                    ui.close_menu();
-                                }
-                                ui.separator();
-                                if ui
-                                    .add_enabled(can_l && e.left.is_some(), egui::Button::new("Renombrar…"))
-                                    .clicked()
-                                {
-                                    menu_manage = Some((i, true, ManageAct::Rename));
-                                    ui.close_menu();
-                                }
-                                let multi = self.selected.len() > 1;
-                                if multi {
-                                    let sel_btn = ui.add_enabled(
-                                        can_l,
-                                        egui::Button::new(format!(
-                                            "Borrar selección… ({} elementos)",
-                                            self.selected.len()
-                                        )),
-                                    );
-                                    #[cfg(test)]
-                                    {
-                                        self.dbg.context_delete = Some(sel_btn.rect);
-                                    }
-                                    if sel_btn.clicked() {
-                                        want_delete = Some(Some(true));
-                                        ui.close_menu();
-                                    }
-                                    if ui
-                                        .add_enabled(
-                                            can_l && e.left.is_some(),
-                                            egui::Button::new("Borrar solo este…"),
-                                        )
-                                        .clicked()
-                                    {
-                                        menu_manage = Some((i, true, ManageAct::Delete));
-                                        ui.close_menu();
-                                    }
-                                } else if ui
-                                    .add_enabled(can_l && e.left.is_some(), egui::Button::new("Borrar…"))
-                                    .clicked()
-                                {
-                                    menu_manage = Some((i, true, ManageAct::Delete));
-                                    ui.close_menu();
-                                }
-                                ui.separator();
-                                if menu_icon_item(ui, Icon::Info, "Propiedades…", true).clicked() {
-                                    self.properties = Some(PropertiesDialog::new(true, e, &self.spec_l, &self.entries));
-                                    ui.close_menu();
-                                }
-                                ui.separator();
-                                if menu_icon_item(ui, Icon::Sync, "Sincronización…", self.spec_l.is_some() && self.spec_r.is_some()).clicked() {
-                                    open_sync = true;
-                                    ui.close_menu();
-                                }
-                        });
-                        resp_r.context_menu(|ui| {
-                                if menu_icon_item(ui, Icon::ArrowL, "Copiar a la izquierda", e.right.is_some()).clicked() {
-                                    menu_act = Some((i, MenuAct::ToLeft));
-                                    ui.close_menu();
-                                }
-                                if !e.is_dir
-                                    && ui
-                                        .add_enabled(
-                                            e.left.is_some() && e.right.is_some(),
-                                            egui::Button::new("Ver diferencias"),
-                                        )
-                                        .clicked()
-                                {
-                                    menu_act = Some((i, MenuAct::Diff));
-                                    ui.close_menu();
-                                }
-                                ui.separator();
-                                if ui.add_enabled(can_r, egui::Button::new("Nueva carpeta…")).clicked() {
-                                    menu_manage = Some((i, false, ManageAct::NewDir));
-                                    ui.close_menu();
-                                }
-                                if ui.add_enabled(can_r, egui::Button::new("Nuevo archivo…")).clicked() {
-                                    menu_manage = Some((i, false, ManageAct::NewFile));
-                                    ui.close_menu();
-                                }
-                                ui.separator();
-                                if ui
-                                    .add_enabled(can_r && e.right.is_some(), egui::Button::new("Renombrar…"))
-                                    .clicked()
-                                {
-                                    menu_manage = Some((i, false, ManageAct::Rename));
-                                    ui.close_menu();
-                                }
-                                let multi = self.selected.len() > 1;
-                                if multi {
-                                    let sel_btn = ui.add_enabled(
-                                        can_r,
-                                        egui::Button::new(format!(
-                                            "Borrar selección… ({} elementos)",
-                                            self.selected.len()
-                                        )),
-                                    );
-                                    #[cfg(test)]
-                                    {
-                                        self.dbg.context_delete = Some(sel_btn.rect);
-                                    }
-                                    if sel_btn.clicked() {
-                                        want_delete = Some(Some(false));
-                                        ui.close_menu();
-                                    }
-                                    if ui
-                                        .add_enabled(
-                                            can_r && e.right.is_some(),
-                                            egui::Button::new("Borrar solo este…"),
-                                        )
-                                        .clicked()
-                                    {
-                                        menu_manage = Some((i, false, ManageAct::Delete));
-                                        ui.close_menu();
-                                    }
-                                } else if ui
-                                    .add_enabled(can_r && e.right.is_some(), egui::Button::new("Borrar…"))
-                                    .clicked()
-                                {
-                                    menu_manage = Some((i, false, ManageAct::Delete));
-                                    ui.close_menu();
-                                }
-                                ui.separator();
-                                if menu_icon_item(ui, Icon::Info, "Propiedades…", true).clicked() {
-                                    self.properties = Some(PropertiesDialog::new(false, e, &self.spec_r, &self.entries));
-                                    ui.close_menu();
-                                }
-                                ui.separator();
-                                if menu_icon_item(ui, Icon::Sync, "Sincronización…", self.spec_l.is_some() && self.spec_r.is_some()).clicked() {
-                                    open_sync = true;
-                                    ui.close_menu();
-                                }
-                        });
                     }
-                });
+                    if self.selected.contains(&i) {
+                        p.rect_filled(
+                            full_rect,
+                            0.0,
+                            Color32::from_rgba_unmultiplied(
+                                96,
+                                140,
+                                214,
+                                if dark { 52 } else { 56 },
+                            ),
+                        );
+                        p.rect_filled(
+                            Rect::from_min_size(full_rect.min, vec2(2.0, ROW_H)),
+                            0.0,
+                            acc,
+                        );
+                    }
+
+                    let mid = 40.0;
+                    let half = (full_rect.width() - mid) / 2.0;
+                    let lr = Rect::from_min_size(full_rect.min, vec2(half, ROW_H));
+                    let rr = Rect::from_min_size(
+                        pos2(full_rect.min.x + half + mid, full_rect.min.y),
+                        vec2(half, ROW_H),
+                    );
+                    let text_col = if folder_diff {
+                        status_text(Status::Different, dark)
+                    } else if e.status == Status::Same {
+                        dim
+                    } else {
+                        status_text(e.status, dark)
+                    };
+                    let name = e
+                        .rel
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+
+                    let open_dir = !self.collapsed.contains(&e.rel);
+                    for (side, meta, git) in [
+                        (lr, e.left.as_ref(), self.git_l.as_ref()),
+                        (rr, e.right.as_ref(), self.git_r.as_ref()),
+                    ] {
+                        let Some(m) = meta else { continue };
+                        let dirty = git.is_some_and(|g| g.dirty.contains(&e.rel));
+                        paint_side(
+                            &p,
+                            side,
+                            &name,
+                            e.depth,
+                            e.is_dir,
+                            open_dir,
+                            m,
+                            dirty,
+                            e.is_dir && e.has_diff,
+                            fg,
+                            dim,
+                            &font,
+                            text_col,
+                        );
+                        if e.is_dir {
+                            let x = side.left() + 7.0 + e.depth as f32 * 16.0;
+                            let y = side.center().y;
+                            let st = Stroke::new(
+                                1.4_f32,
+                                if e.has_diff {
+                                    status_text(Status::Different, dark)
+                                } else {
+                                    dim
+                                },
+                            );
+                            if open_dir {
+                                p.line_segment([pos2(x - 3.5, y - 1.5), pos2(x, y + 2.0)], st);
+                                p.line_segment([pos2(x, y + 2.0), pos2(x + 3.5, y - 1.5)], st);
+                            } else {
+                                p.line_segment([pos2(x - 1.5, y - 3.5), pos2(x + 2.0, y)], st);
+                                p.line_segment([pos2(x + 2.0, y), pos2(x - 1.5, y + 3.5)], st);
+                            }
+                        }
+                    }
+                    let glyph = status_glyph(e.status, folder_diff);
+                    // El glifo central usa exactamente el mismo color que el nombre.
+                    paint_icon(
+                        &p,
+                        Rect::from_center_size(full_rect.center(), vec2(12.0, 12.0)),
+                        glyph,
+                        text_col,
+                    );
+
+                    // ¿El clic fue sobre el triángulo de una carpeta?
+                    let on_tri = |side: Rect| -> bool {
+                        let c = pos2(
+                            side.left() + 13.0 + e.depth as f32 * 16.0,
+                            full_rect.center().y,
+                        );
+                        ui.input(|inp| inp.pointer.interact_pos())
+                            .is_some_and(|pp| {
+                                Rect::from_center_size(c, vec2(26.0, ROW_H)).contains(pp)
+                            })
+                    };
+
+                    // Interacciones separadas por lado; id único por fila y lado.
+                    let resp_l = ui.interact(
+                        lr,
+                        ui.id().with(("fila_lado", i, "L")),
+                        Sense::click_and_drag(),
+                    );
+                    let resp_r = ui.interact(
+                        rr,
+                        ui.id().with(("fila_lado", i, "R")),
+                        Sense::click_and_drag(),
+                    );
+
+                    if resp_l.clicked() {
+                        if e.is_dir && on_tri(lr) {
+                            toggle = Some(e.rel.clone());
+                        } else {
+                            click = Some((
+                                i,
+                                ui.input(|inp| inp.modifiers.command),
+                                ui.input(|inp| inp.modifiers.shift),
+                            ));
+                        }
+                    }
+                    if resp_r.clicked() {
+                        if e.is_dir && on_tri(rr) {
+                            toggle = Some(e.rel.clone());
+                        } else {
+                            click = Some((
+                                i,
+                                ui.input(|inp| inp.modifiers.command),
+                                ui.input(|inp| inp.modifiers.shift),
+                            ));
+                        }
+                    }
+                    if resp_l.secondary_clicked() || resp_r.secondary_clicked() {
+                        rclick = Some(i);
+                    }
+                    if resp_l.double_clicked() || resp_r.double_clicked() {
+                        if e.is_dir {
+                            toggle = Some(e.rel.clone());
+                        } else {
+                            open = Some(i);
+                        }
+                    }
+
+                    // Menú contextual: uno por lado (exclusivo del lado clicado)
+                    resp_l.context_menu(|ui| {
+                        if menu_icon_item(ui, Icon::ArrowR, "Copiar a la derecha", e.left.is_some())
+                            .clicked()
+                        {
+                            menu_act = Some((i, MenuAct::ToRight));
+                            ui.close_menu();
+                        }
+                        if !e.is_dir
+                            && ui
+                                .add_enabled(
+                                    e.left.is_some() && e.right.is_some(),
+                                    egui::Button::new("Ver diferencias"),
+                                )
+                                .clicked()
+                        {
+                            menu_act = Some((i, MenuAct::Diff));
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui
+                            .add_enabled(can_l, egui::Button::new("Nueva carpeta…"))
+                            .clicked()
+                        {
+                            menu_manage = Some((i, true, ManageAct::NewDir));
+                            ui.close_menu();
+                        }
+                        if ui
+                            .add_enabled(can_l, egui::Button::new("Nuevo archivo…"))
+                            .clicked()
+                        {
+                            menu_manage = Some((i, true, ManageAct::NewFile));
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui
+                            .add_enabled(can_l && e.left.is_some(), egui::Button::new("Renombrar…"))
+                            .clicked()
+                        {
+                            menu_manage = Some((i, true, ManageAct::Rename));
+                            ui.close_menu();
+                        }
+                        let multi = self.selected.len() > 1;
+                        if multi {
+                            let sel_btn = ui.add_enabled(
+                                can_l,
+                                egui::Button::new(format!(
+                                    "Borrar selección… ({} elementos)",
+                                    self.selected.len()
+                                )),
+                            );
+                            #[cfg(test)]
+                            {
+                                self.dbg.context_delete = Some(sel_btn.rect);
+                            }
+                            if sel_btn.clicked() {
+                                want_delete = Some(Some(true));
+                                ui.close_menu();
+                            }
+                            if ui
+                                .add_enabled(
+                                    can_l && e.left.is_some(),
+                                    egui::Button::new("Borrar solo este…"),
+                                )
+                                .clicked()
+                            {
+                                menu_manage = Some((i, true, ManageAct::Delete));
+                                ui.close_menu();
+                            }
+                        } else if ui
+                            .add_enabled(can_l && e.left.is_some(), egui::Button::new("Borrar…"))
+                            .clicked()
+                        {
+                            menu_manage = Some((i, true, ManageAct::Delete));
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if menu_icon_item(ui, Icon::Info, "Propiedades…", true).clicked() {
+                            self.properties =
+                                Some(PropertiesDialog::new(true, e, &self.spec_l, &self.entries));
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if menu_icon_item(
+                            ui,
+                            Icon::Sync,
+                            "Sincronización…",
+                            self.spec_l.is_some() && self.spec_r.is_some(),
+                        )
+                        .clicked()
+                        {
+                            open_sync = true;
+                            ui.close_menu();
+                        }
+                    });
+                    resp_r.context_menu(|ui| {
+                        if menu_icon_item(
+                            ui,
+                            Icon::ArrowL,
+                            "Copiar a la izquierda",
+                            e.right.is_some(),
+                        )
+                        .clicked()
+                        {
+                            menu_act = Some((i, MenuAct::ToLeft));
+                            ui.close_menu();
+                        }
+                        if !e.is_dir
+                            && ui
+                                .add_enabled(
+                                    e.left.is_some() && e.right.is_some(),
+                                    egui::Button::new("Ver diferencias"),
+                                )
+                                .clicked()
+                        {
+                            menu_act = Some((i, MenuAct::Diff));
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui
+                            .add_enabled(can_r, egui::Button::new("Nueva carpeta…"))
+                            .clicked()
+                        {
+                            menu_manage = Some((i, false, ManageAct::NewDir));
+                            ui.close_menu();
+                        }
+                        if ui
+                            .add_enabled(can_r, egui::Button::new("Nuevo archivo…"))
+                            .clicked()
+                        {
+                            menu_manage = Some((i, false, ManageAct::NewFile));
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui
+                            .add_enabled(
+                                can_r && e.right.is_some(),
+                                egui::Button::new("Renombrar…"),
+                            )
+                            .clicked()
+                        {
+                            menu_manage = Some((i, false, ManageAct::Rename));
+                            ui.close_menu();
+                        }
+                        let multi = self.selected.len() > 1;
+                        if multi {
+                            let sel_btn = ui.add_enabled(
+                                can_r,
+                                egui::Button::new(format!(
+                                    "Borrar selección… ({} elementos)",
+                                    self.selected.len()
+                                )),
+                            );
+                            #[cfg(test)]
+                            {
+                                self.dbg.context_delete = Some(sel_btn.rect);
+                            }
+                            if sel_btn.clicked() {
+                                want_delete = Some(Some(false));
+                                ui.close_menu();
+                            }
+                            if ui
+                                .add_enabled(
+                                    can_r && e.right.is_some(),
+                                    egui::Button::new("Borrar solo este…"),
+                                )
+                                .clicked()
+                            {
+                                menu_manage = Some((i, false, ManageAct::Delete));
+                                ui.close_menu();
+                            }
+                        } else if ui
+                            .add_enabled(can_r && e.right.is_some(), egui::Button::new("Borrar…"))
+                            .clicked()
+                        {
+                            menu_manage = Some((i, false, ManageAct::Delete));
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if menu_icon_item(ui, Icon::Info, "Propiedades…", true).clicked() {
+                            self.properties =
+                                Some(PropertiesDialog::new(false, e, &self.spec_r, &self.entries));
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if menu_icon_item(
+                            ui,
+                            Icon::Sync,
+                            "Sincronización…",
+                            self.spec_l.is_some() && self.spec_r.is_some(),
+                        )
+                        .clicked()
+                        {
+                            open_sync = true;
+                            ui.close_menu();
+                        }
+                    });
+                }
+            });
         });
         if open_sync {
             self.open_sync();
@@ -5744,7 +6106,11 @@ impl App {
                         // carpeta/archivo de esta fila no existe ahí, se usa el
                         // ancestro existente más cercano (nunca se crean carpetas
                         // ajenas para igualar la línea).
-                        (manage_parent(&self.entries, e, left), act == ManageAct::NewDir, String::new())
+                        (
+                            manage_parent(&self.entries, e, left),
+                            act == ManageAct::NewDir,
+                            String::new(),
+                        )
                     }
                     ManageAct::Rename => (
                         e.rel.clone(),
@@ -5781,13 +6147,18 @@ impl App {
             self.open_entry_tab(i, &ctx);
         }
     }
-
 }
 
 // ───────────────────────────── Widgets auxiliares ─────────────────────────────
 
 /// Panel de un lado. Devuelve eventos para listar, navegar, etc.
-fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[Profile]) -> SideEvent {
+fn source_panel(
+    ui: &mut Ui,
+    id: &str,
+    label: &str,
+    c: &mut SourceCfg,
+    sites: &[Profile],
+) -> SideEvent {
     let mut list = false;
     let mut browse = false;
     let mut site: Option<usize> = None;
@@ -5829,12 +6200,22 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
     // Si se seleccionó un sitio o "Este equipo", devolver el evento inmediatamente
     // SIN mostrar el panel simplificado (evita que el panel quede en estado inconsistente)
     if let Some(i) = site {
-        return SideEvent { list, browse, site: Some(i), local_folder };
+        return SideEvent {
+            list,
+            browse,
+            site: Some(i),
+            local_folder,
+        };
     }
 
     // Si se seleccionó "Este equipo", abrir diálogo de carpeta local
     if local_folder {
-        return SideEvent { list: false, browse: false, site: None, local_folder: true };
+        return SideEvent {
+            list: false,
+            browse: false,
+            site: None,
+            local_folder: true,
+        };
     }
 
     // ── Panel simplificado cuando site_just_loaded es true ─────────────────
@@ -5868,14 +6249,21 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
             }
             if ui
                 .button("Navegar…")
-                .on_hover_text("Explora las carpetas del servidor y elige la ruta que quieres cargar")
+                .on_hover_text(
+                    "Explora las carpetas del servidor y elige la ruta que quieres cargar",
+                )
                 .clicked()
             {
                 browse = true;
             }
         });
         // Preservar local_folder del ComboBox (para "Este equipo")
-        return SideEvent { list, browse, site: None, local_folder };
+        return SideEvent {
+            list,
+            browse,
+            site: None,
+            local_folder,
+        };
     }
 
     // ── Panel para sitio remoto (SFTP/FTP) ────────────────────────────────
@@ -5884,7 +6272,11 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
         // Host y Puerto en una línea
         ui.horizontal(|ui| {
             ui.label("Host");
-            ui.add(egui::TextEdit::singleline(&mut c.host).desired_width(180.0).hint_text("servidor.com"));
+            ui.add(
+                egui::TextEdit::singleline(&mut c.host)
+                    .desired_width(180.0)
+                    .hint_text("servidor.com"),
+            );
             ui.label("Puerto");
             ui.add(egui::TextEdit::singleline(&mut c.port).desired_width(50.0));
         });
@@ -5958,9 +6350,15 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
 
         // Recordar contraseña
         if c.kind == SrcKind::Ftp || c.auth != Auth::Agent {
-            ui.checkbox(&mut c.remember_pw, "Recordar contraseña (con la sesión) en el llavero del sistema")
+            ui.checkbox(
+                &mut c.remember_pw,
+                format!(
+                    "Recordar contraseña (con la sesión) en {}",
+                    profiles::keyring_backend()
+                ),
+            )
                 .on_hover_text(
-                    "Se guarda cifrada en el llavero del sistema (GNOME Keyring/KWallet, Llavero de macOS o\nAdministrador de credenciales de Windows) cuando guardas la sesión. Se rellena sola al cargarla.",
+                    "Se guarda cifrada en el almacén de secretos del sistema cuando guardas la sesión.\nSe rellena sola al cargarla.",
                 );
         }
 
@@ -5986,7 +6384,9 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
             }
             if ui
                 .button("Navegar…")
-                .on_hover_text("Explora las carpetas del servidor y elige la ruta que quieres cargar")
+                .on_hover_text(
+                    "Explora las carpetas del servidor y elige la ruta que quieres cargar",
+                )
                 .clicked()
             {
                 browse = true;
@@ -6027,7 +6427,12 @@ fn source_panel(ui: &mut Ui, id: &str, label: &str, c: &mut SourceCfg, sites: &[
         });
     }
 
-    SideEvent { list, browse, site: None, local_folder: false }
+    SideEvent {
+        list,
+        browse,
+        site: None,
+        local_folder: false,
+    }
 }
 
 /// Lo que el usuario pidió en el panel de un lado.
@@ -6046,8 +6451,20 @@ struct SideEvent {
 /// Texto corto de un origen guardado (sin contraseña) para mostrarlo en pantalla.
 fn describe_profile(p: &Profile, branch: &Option<String>) -> String {
     let base = match p.kind.as_str() {
-        "sftp" => format!("sftp://{}@{}:{}/{}", p.user, p.host, p.port, p.remote_path.trim_start_matches('/')),
-        "ftp" => format!("ftp://{}@{}:{}/{}", p.user, p.host, p.port, p.remote_path.trim_start_matches('/')),
+        "sftp" => format!(
+            "sftp://{}@{}:{}/{}",
+            p.user,
+            p.host,
+            p.port,
+            p.remote_path.trim_start_matches('/')
+        ),
+        "ftp" => format!(
+            "ftp://{}@{}:{}/{}",
+            p.user,
+            p.host,
+            p.port,
+            p.remote_path.trim_start_matches('/')
+        ),
         _ => p.path.clone(),
     };
     match branch {
@@ -6059,7 +6476,9 @@ fn describe_profile(p: &Profile, branch: &Option<String>) -> String {
 /// Rama que este lado tiene abierta en solo lectura (si corresponde a la carpeta del formulario).
 pub fn branch_of(cfg: &SourceCfg, spec: &Option<Spec>) -> Option<String> {
     match spec {
-        Some(Spec::Git { dir, branch }) if cfg.kind == SrcKind::Local && PathBuf::from(cfg.path.trim()) == *dir => {
+        Some(Spec::Git { dir, branch })
+            if cfg.kind == SrcKind::Local && PathBuf::from(cfg.path.trim()) == *dir =>
+        {
             Some(branch.clone())
         }
         _ => None,
@@ -6069,7 +6488,10 @@ pub fn branch_of(cfg: &SourceCfg, spec: &Option<Spec>) -> Option<String> {
 fn chip(ui: &mut Ui, text: &str, fill: Color32, fg: Color32) -> egui::Response {
     Frame::none()
         .fill(fill)
-        .stroke(Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color))
+        .stroke(Stroke::new(
+            1.0_f32,
+            ui.visuals().widgets.noninteractive.bg_stroke.color,
+        ))
         .rounding(0.0)
         .inner_margin(Margin::symmetric(8.0, 2.0))
         .show(ui, |ui| ui.label(RichText::new(text).color(fg).size(11.5)))
@@ -6138,9 +6560,18 @@ fn git_card(ui: &mut Ui, id: &str, info: &Option<GitInfo>, remote: Option<&str>)
     Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if let Some(desc) = remote {
-            chip(ui, "servidor remoto", ui.visuals().widgets.inactive.bg_fill, ui.visuals().text_color());
+            chip(
+                ui,
+                "servidor remoto",
+                ui.visuals().widgets.inactive.bg_fill,
+                ui.visuals().text_color(),
+            );
             ui.label(RichText::new(desc).weak().size(11.5));
-            ui.label(RichText::new("La información de git no está disponible en conexiones remotas").weak().size(11.0));
+            ui.label(
+                RichText::new("La información de git no está disponible en conexiones remotas")
+                    .weak()
+                    .size(11.0),
+            );
             return;
         }
         let Some(g) = info else {
@@ -6159,16 +6590,28 @@ fn git_card(ui: &mut Ui, id: &str, info: &Option<GitInfo>, remote: Option<&str>)
             };
             chip(ui, &title, accent(dark), Color32::WHITE);
             if g.snapshot.is_some() {
-                ui.label(RichText::new(format!("tu carpeta de trabajo está en «{}»", g.head)).weak().size(12.0));
+                ui.label(
+                    RichText::new(format!("tu carpeta de trabajo está en «{}»", g.head))
+                        .weak()
+                        .size(12.0),
+                );
             } else {
-                if let Some((a, b)) = g.branches.iter().find(|b| b.is_head).and_then(|b| b.ahead_behind) {
+                if let Some((a, b)) = g
+                    .branches
+                    .iter()
+                    .find(|b| b.is_head)
+                    .and_then(|b| b.ahead_behind)
+                {
                     if a + b > 0 {
                         ui.label(format!("{a} por delante, {b} por detrás"));
                     }
                 }
                 let n = g.dirty.len();
                 if n > 0 {
-                    ui.label(RichText::new(format!("{n} cambios sin confirmar")).color(warn_color(ui.visuals().dark_mode)));
+                    ui.label(
+                        RichText::new(format!("{n} cambios sin confirmar"))
+                            .color(warn_color(ui.visuals().dark_mode)),
+                    );
                 } else {
                     ui.label(RichText::new("Sin cambios pendientes").weak());
                 }
@@ -6213,7 +6656,11 @@ fn git_card(ui: &mut Ui, id: &str, info: &Option<GitInfo>, remote: Option<&str>)
                     });
             });
         }
-        ui.label(RichText::new(g.root.display().to_string()).weak().size(11.0));
+        ui.label(
+            RichText::new(g.root.display().to_string())
+                .weak()
+                .size(11.0),
+        );
     });
     clicked
 }
@@ -6259,7 +6706,11 @@ fn paint_side(
         } else {
             Color32::from_rgb(222, 174, 68)
         };
-        let icon = if open { Icon::FolderOpen } else { Icon::FolderClosed };
+        let icon = if open {
+            Icon::FolderOpen
+        } else {
+            Icon::FolderClosed
+        };
         paint_icon(&p.with_clip_rect(clip), icon_rect, icon, folder_col);
     } else {
         paint_icon(&p.with_clip_rect(clip), icon_rect, Icon::File, fg);
@@ -6276,14 +6727,27 @@ fn paint_side(
     // apagado anterior.
     let meta_col = fg.lerp_to_gamma(dim, 0.35);
     if !is_dir {
-        p.text(pos2(rect.right() - 120.0, cy), Align2::RIGHT_CENTER, human(meta.size), font.clone(), meta_col);
+        p.text(
+            pos2(rect.right() - 120.0, cy),
+            Align2::RIGHT_CENTER,
+            human(meta.size),
+            font.clone(),
+            meta_col,
+        );
     }
-    p.text(pos2(rect.right() - 8.0, cy), Align2::RIGHT_CENTER, fmt_time(meta.modified), font.clone(), meta_col);
+    p.text(
+        pos2(rect.right() - 8.0, cy),
+        Align2::RIGHT_CENTER,
+        fmt_time(meta.modified),
+        font.clone(),
+        meta_col,
+    );
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll(ctx);
+        self.db_ui.poll(ctx);
         self.poll_trees();
         self.poll_tabs(ctx);
         self.poll_external_changes(ctx);
@@ -6300,14 +6764,62 @@ impl eframe::App for App {
                     OpKind::Copy => "Copiando",
                     OpKind::Manage => "Modificando",
                 };
-                format!("{verb} {}/{}…", self.progress.load(Ordering::Relaxed), self.total)
+                format!(
+                    "{verb} {}/{}…",
+                    self.progress.load(Ordering::Relaxed),
+                    self.total
+                )
             } else {
                 self.msg.clone()
             };
-            ui.label(RichText::new(text).weak().size(12.0));
+            let prompt = self.host_key_prompt.clone();
+            let mut update_key = false;
+            let mut discard = false;
+            ui.horizontal(|ui| {
+                if let Some((host, _port)) = &prompt {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Descartar").clicked() {
+                            discard = true;
+                        }
+                        if ui
+                            .button(format!("Actualizar clave de «{host}» y reintentar"))
+                            .clicked()
+                        {
+                            update_key = true;
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(text).weak().size(12.0)).truncate(),
+                            );
+                        });
+                    });
+                } else {
+                    ui.add(egui::Label::new(RichText::new(text).weak().size(12.0)).truncate());
+                }
+            });
+            if discard {
+                self.host_key_prompt = None;
+            }
+            if update_key {
+                if let Some((host, port)) = prompt {
+                    match remote::forget_host_key(&host, port) {
+                        Ok(()) => {
+                            self.host_key_prompt = None;
+                            self.msg = "Clave del host actualizada. Reintentando…".into();
+                            self.retry_pending(ctx);
+                        }
+                        Err(error) => {
+                            self.host_key_prompt = None;
+                            self.msg = format!("No se pudo actualizar la clave del host: {error}");
+                        }
+                    }
+                }
+            }
         });
         egui::CentralPanel::default().show(ctx, |ui| {
-            if self.active == 0 {
+            if self.db_compare_open {
+                self.db_compare_view(ui);
+            } else if self.active == 0 {
                 self.folders_view(ui);
             } else if self.active <= self.tabs.len() {
                 let idx = self.active;
@@ -6329,6 +6841,11 @@ impl eframe::App for App {
         self.poll_site_test();
         self.tab_windows(ctx);
         self.help_window(ctx);
+        self.db_compare_child_windows(ctx);
+        self.db_ui.show_manager(ctx);
+        if self.db_ui.take_open_request() {
+            self.db_compare_open = true;
+        }
         self.site_windows(ctx);
         self.session_windows(ctx);
     }
@@ -6469,7 +6986,10 @@ mod tests {
         // Carpeta "docs" solo en la derecha: en la izquierda se crea en la raíz;
         // en la derecha se crea dentro de la carpeta.
         assert_eq!(manage_parent(&entries, &folder_right, true), PathBuf::new());
-        assert_eq!(manage_parent(&entries, &folder_right, false), PathBuf::from("docs"));
+        assert_eq!(
+            manage_parent(&entries, &folder_right, false),
+            PathBuf::from("docs")
+        );
 
         // Carpeta anidada "docs/sub" solo en la derecha: en la izquierda NO se
         // crea "docs", se usa la raíz (ancestro existente más cercano).
@@ -6477,15 +6997,27 @@ mod tests {
 
         // Archivo "docs/nota.txt" solo en la derecha: en la izquierda NO se crea
         // la carpeta "docs"; se crea en la raíz.
-        assert_eq!(manage_parent(&entries, &file_in_right, true), PathBuf::new());
+        assert_eq!(
+            manage_parent(&entries, &file_in_right, true),
+            PathBuf::new()
+        );
 
         // Archivo "a/nota2.txt" solo en la derecha, pero "a" existe en ambos lados:
         // en la izquierda se crea dentro de "a".
-        assert_eq!(manage_parent(&entries, &file_in_a, true), PathBuf::from("a"));
+        assert_eq!(
+            manage_parent(&entries, &file_in_a, true),
+            PathBuf::from("a")
+        );
 
         // Archivo presente en ambos lados: se crea junto a él en ambos.
-        assert_eq!(manage_parent(&entries, &file_both, true), PathBuf::from("a"));
-        assert_eq!(manage_parent(&entries, &file_both, false), PathBuf::from("a"));
+        assert_eq!(
+            manage_parent(&entries, &file_both, true),
+            PathBuf::from("a")
+        );
+        assert_eq!(
+            manage_parent(&entries, &file_both, false),
+            PathBuf::from("a")
+        );
     }
 
     #[test]
@@ -6509,7 +7041,10 @@ mod tests {
             PathBuf::from("node_modules/pkg/index.js").as_path(),
             excl
         ));
-        assert!(!match_exclusions(PathBuf::from("src/main.rs").as_path(), excl));
+        assert!(!match_exclusions(
+            PathBuf::from("src/main.rs").as_path(),
+            excl
+        ));
     }
 
     #[test]
@@ -6552,7 +7087,10 @@ mod tests {
         ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
         let rect = app.dbg.search_button.expect("no se dibujó el botón Buscar");
         ui_click(&mut app, &ctx, rect.center(), false, false, false);
-        assert!(app.search_prompt.is_some(), "el botón Buscar no abrió el modal");
+        assert!(
+            app.search_prompt.is_some(),
+            "el botón Buscar no abrió el modal"
+        );
     }
 
     #[test]
@@ -6614,11 +7152,21 @@ mod tests {
         let ctx = egui::Context::default();
 
         // Ctrl+D: comportamiento normal, ambas diferencias.
-        let mods = Modifiers { command: true, ctrl: true, ..Default::default() };
+        let mods = Modifiers {
+            command: true,
+            ctrl: true,
+            ..Default::default()
+        };
         ui_render(
             &mut app,
             &ctx,
-            vec![Event::Key { key: Key::D, physical_key: None, pressed: true, repeat: false, modifiers: mods }],
+            vec![Event::Key {
+                key: Key::D,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: mods,
+            }],
             mods,
             false,
         );
@@ -6626,11 +7174,22 @@ mod tests {
         assert_eq!(app.selected.len(), 2);
 
         // Ctrl+Mayús+D: solo se selecciona lo que existe en la izquierda.
-        let mods = Modifiers { command: true, ctrl: true, shift: true, ..Default::default() };
+        let mods = Modifiers {
+            command: true,
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        };
         ui_render(
             &mut app,
             &ctx,
-            vec![Event::Key { key: Key::D, physical_key: None, pressed: true, repeat: false, modifiers: mods }],
+            vec![Event::Key {
+                key: Key::D,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: mods,
+            }],
             mods,
             false,
         );
@@ -6822,7 +7381,13 @@ mod tests {
                 Some(meta(7)),
                 Status::Same,
             ),
-            entry("huerfano.txt", false, None, Some(meta(9)), Status::RightOnly),
+            entry(
+                "huerfano.txt",
+                false,
+                None,
+                Some(meta(9)),
+                Status::RightOnly,
+            ),
         ];
         let options = SyncOptions {
             mode: SyncMode::LeftToRight,
@@ -6877,10 +7442,17 @@ mod tests {
     }
 
     #[test]
-    fn plan_bidireccional_marca_conflictos() {        use super::{SyncAction, SyncMode, SyncOptions};
+    fn plan_bidireccional_marca_conflictos() {
+        use super::{SyncAction, SyncMode, SyncOptions};
         let entries = vec![
             entry("solo_izq.txt", false, Some(meta(1)), None, Status::LeftOnly),
-            entry("solo_der.txt", false, None, Some(meta(2)), Status::RightOnly),
+            entry(
+                "solo_der.txt",
+                false,
+                None,
+                Some(meta(2)),
+                Status::RightOnly,
+            ),
             entry(
                 "conflicto.txt",
                 false,
@@ -6932,7 +7504,13 @@ mod tests {
     fn tamano_recursivo_de_carpeta() {
         let entries = vec![
             entry("docs", true, Some(meta(0)), Some(meta(0)), Status::Same),
-            entry("docs/a.txt", false, Some(meta(10)), Some(meta(10)), Status::Same),
+            entry(
+                "docs/a.txt",
+                false,
+                Some(meta(10)),
+                Some(meta(10)),
+                Status::Same,
+            ),
             entry("docs/sub", true, Some(meta(0)), Some(meta(0)), Status::Same),
             entry(
                 "docs/sub/b.txt",
@@ -6941,25 +7519,76 @@ mod tests {
                 Some(meta(30)),
                 Status::Different,
             ),
-            entry("otro.txt", false, Some(meta(99)), Some(meta(99)), Status::Same),
+            entry(
+                "otro.txt",
+                false,
+                Some(meta(99)),
+                Some(meta(99)),
+                Status::Same,
+            ),
         ];
         // Solo cuenta los archivos bajo "docs", por el lado pedido.
-        assert_eq!(folder_size(&entries, PathBuf::from("docs").as_path(), true), (35, 2));
-        assert_eq!(folder_size(&entries, PathBuf::from("docs").as_path(), false), (40, 2));
+        assert_eq!(
+            folder_size(&entries, PathBuf::from("docs").as_path(), true),
+            (35, 2)
+        );
+        assert_eq!(
+            folder_size(&entries, PathBuf::from("docs").as_path(), false),
+            (40, 2)
+        );
         // Una carpeta sin archivos da cero.
-        assert_eq!(folder_size(&entries, PathBuf::from("docs/vacia").as_path(), true), (0, 0));
+        assert_eq!(
+            folder_size(&entries, PathBuf::from("docs/vacia").as_path(), true),
+            (0, 0)
+        );
     }
 
     #[test]
     fn filtro_solo_contenido_omite_metadatos_y_saltos() {
         let entries = vec![
             entry("docs", true, Some(meta(0)), Some(meta(0)), Status::Same),
-            entry("docs/eol.txt", false, Some(meta(1)), Some(meta(1)), Status::EolOnly),
-            entry("docs/meta.txt", false, Some(meta(1)), Some(meta(1)), Status::MetaOnly),
-            entry("docs/real.txt", false, Some(meta(2)), Some(meta(3)), Status::Different),
-            entry("docs/nested", true, Some(meta(0)), Some(meta(0)), Status::Same),
-            entry("docs/nested/nuevo.txt", false, Some(meta(4)), None, Status::LeftOnly),
-            entry("otro.txt", false, Some(meta(5)), Some(meta(5)), Status::Same),
+            entry(
+                "docs/eol.txt",
+                false,
+                Some(meta(1)),
+                Some(meta(1)),
+                Status::EolOnly,
+            ),
+            entry(
+                "docs/meta.txt",
+                false,
+                Some(meta(1)),
+                Some(meta(1)),
+                Status::MetaOnly,
+            ),
+            entry(
+                "docs/real.txt",
+                false,
+                Some(meta(2)),
+                Some(meta(3)),
+                Status::Different,
+            ),
+            entry(
+                "docs/nested",
+                true,
+                Some(meta(0)),
+                Some(meta(0)),
+                Status::Same,
+            ),
+            entry(
+                "docs/nested/nuevo.txt",
+                false,
+                Some(meta(4)),
+                None,
+                Status::LeftOnly,
+            ),
+            entry(
+                "otro.txt",
+                false,
+                Some(meta(5)),
+                Some(meta(5)),
+                Status::Same,
+            ),
         ];
         let vis = content_diff_paths(&entries);
         // Diferencias reales y sus carpetas contenedoras: visibles.
@@ -6978,9 +7607,21 @@ mod tests {
         use std::collections::BTreeSet;
         let entries = vec![
             entry("docs", true, Some(meta(0)), Some(meta(0)), Status::Same),
-            entry("docs/a.txt", false, Some(meta(1)), Some(meta(1)), Status::Same),
+            entry(
+                "docs/a.txt",
+                false,
+                Some(meta(1)),
+                Some(meta(1)),
+                Status::Same,
+            ),
             entry("docs/b.txt", false, Some(meta(2)), None, Status::LeftOnly),
-            entry("suelto.txt", false, Some(meta(3)), Some(meta(3)), Status::Same),
+            entry(
+                "suelto.txt",
+                false,
+                Some(meta(3)),
+                Some(meta(3)),
+                Status::Same,
+            ),
         ];
         // Elegir la carpeta junto con sus hijos deja solo la carpeta: borrarla
         // ya elimina todo su contenido. Los hermanos sí se conservan.
@@ -6991,7 +7632,8 @@ mod tests {
         assert!(p.items.iter().any(|i| i.rel == PathBuf::from("suelto.txt")));
         assert!(p.left && p.right);
         // b.txt solo está a la izquierda; con la derecha en solo lectura queda desmarcada.
-        let p2 = super::DeletePrompt::from_selection(&entries, &selected, true, false, None).unwrap();
+        let p2 =
+            super::DeletePrompt::from_selection(&entries, &selected, true, false, None).unwrap();
         assert!(p2.left);
         assert!(!p2.right);
         // Restringido a un panel, solo se borra en ese lado.
@@ -7033,7 +7675,8 @@ mod tests {
             entry("c.txt", false, None, Some(meta(1)), Status::RightOnly),
         ];
         app.selected = (0..app.entries.len()).collect();
-        let p = super::DeletePrompt::from_selection(&app.entries, &app.selected, true, true, None).unwrap();
+        let p = super::DeletePrompt::from_selection(&app.entries, &app.selected, true, true, None)
+            .unwrap();
         let ctx = super::egui::Context::default();
         app.start_batch_delete(p, &ctx);
         assert!(app.op_rx.is_some(), "no arrancó el borrado: {:#?}", app.msg);
@@ -7065,7 +7708,7 @@ mod tests {
         dialog: bool,
     ) {
         super::install_fonts(ctx);
-    let input = super::egui::RawInput {
+        let input = super::egui::RawInput {
             screen_rect: Some(super::egui::Rect::from_min_size(
                 super::egui::pos2(0.0, 0.0),
                 super::egui::vec2(1200.0, 900.0),
@@ -7186,9 +7829,16 @@ mod tests {
         // Pulsar «Borrar» en el diálogo (dos frames para que se asiente).
         ui_render(&mut app, &ctx, vec![], Modifiers::default(), true);
         ui_render(&mut app, &ctx, vec![], Modifiers::default(), true);
-        let db = app.dbg.dialog_delete.expect("no hay botón Borrar en el diálogo");
+        let db = app
+            .dbg
+            .dialog_delete
+            .expect("no hay botón Borrar en el diálogo");
         ui_click(&mut app, &ctx, db.center(), false, false, true);
-        assert!(app.op_rx.is_some(), "el diálogo no inició el borrado: {}", app.msg);
+        assert!(
+            app.op_rx.is_some(),
+            "el diálogo no inició el borrado: {}",
+            app.msg
+        );
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
@@ -7379,16 +8029,26 @@ mod tests {
         ui_click(&mut app, &ctx, rects[1].center(), true, false, false);
         assert_eq!(app.tree_selected.len(), 2, "Ctrl+clic en el árbol");
 
-        let tb = app.dbg.toolbar_delete.expect("no hay botón de borrar en el árbol");
+        let tb = app
+            .dbg
+            .toolbar_delete
+            .expect("no hay botón de borrar en el árbol");
         ui_click(&mut app, &ctx, tb.center(), false, false, false);
         let prompt = app.delete_prompt.as_ref().expect("no se abrió el diálogo");
         assert_eq!(prompt.items.len(), 2);
 
         ui_render(&mut app, &ctx, vec![], Modifiers::default(), true);
         ui_render(&mut app, &ctx, vec![], Modifiers::default(), true);
-        let db = app.dbg.dialog_delete.expect("no hay botón Borrar en el diálogo");
+        let db = app
+            .dbg
+            .dialog_delete
+            .expect("no hay botón Borrar en el diálogo");
         ui_click(&mut app, &ctx, db.center(), false, false, true);
-        assert!(app.op_rx.is_some(), "el diálogo no inició el borrado: {}", app.msg);
+        assert!(
+            app.op_rx.is_some(),
+            "el diálogo no inició el borrado: {}",
+            app.msg
+        );
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
@@ -7473,11 +8133,19 @@ mod tests {
         // aunque estuviera plegada.
         app.tree_filter = "sub".into();
         ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
-        assert_eq!(app.dbg.rows.len(), 4, "el filtro abre los ancestros de las coincidencias");
+        assert_eq!(
+            app.dbg.rows.len(),
+            4,
+            "el filtro abre los ancestros de las coincidencias"
+        );
 
         app.tree_filter.clear();
         ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
-        assert_eq!(app.dbg.rows.len(), 4, "al limpiar el filtro vuelve el plegado real");
+        assert_eq!(
+            app.dbg.rows.len(),
+            4,
+            "al limpiar el filtro vuelve el plegado real"
+        );
     }
 
     #[test]
@@ -7506,8 +8174,16 @@ mod tests {
             modified: None,
             depth: 0,
         }];
-        app.tree_l = SideTree { rows: rows.clone(), label: "izquierda".into(), ..Default::default() };
-        app.tree_r = SideTree { rows, label: "derecha".into(), ..Default::default() };
+        app.tree_l = SideTree {
+            rows: rows.clone(),
+            label: "izquierda".into(),
+            ..Default::default()
+        };
+        app.tree_r = SideTree {
+            rows,
+            label: "derecha".into(),
+            ..Default::default()
+        };
 
         let ctx = egui::Context::default();
         ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
@@ -7545,8 +8221,16 @@ mod tests {
         ];
         let mut app = super::App::new();
         app.tree_mode = true;
-        app.tree_l = SideTree { rows: rows.clone(), label: "izquierda".into(), ..Default::default() };
-        app.tree_r = SideTree { rows, label: "derecha".into(), ..Default::default() };
+        app.tree_l = SideTree {
+            rows: rows.clone(),
+            label: "izquierda".into(),
+            ..Default::default()
+        };
+        app.tree_r = SideTree {
+            rows,
+            label: "derecha".into(),
+            ..Default::default()
+        };
 
         let ctx = egui::Context::default();
         ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
@@ -7597,6 +8281,95 @@ mod tests {
     }
 
     #[test]
+    fn ui_vista_comparar_base_de_datos() {
+        use super::egui;
+        let mut app = super::App::new();
+        app.db_compare_open = true;
+        let ctx = egui::Context::default();
+        super::install_fonts(&ctx);
+        let base = || super::egui::RawInput {
+            screen_rect: Some(super::egui::Rect::from_min_size(
+                super::egui::pos2(0.0, 0.0),
+                super::egui::vec2(1200.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        // Primer frame: la vista de base de datos ocupa el panel central.
+        let _ = ctx.run(base(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.db_compare_view(ui));
+            app.db_compare_child_windows(ctx);
+        });
+        assert!(
+            app.db_compare_open,
+            "la vista de base de datos ocupa el panel central"
+        );
+
+        // Escape ya no cambia de vista: el cambio se hace desde el menú.
+        let mut input = base();
+        input.events.push(super::egui::Event::Key {
+            key: super::egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: super::egui::Modifiers::default(),
+        });
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.db_compare_view(ui));
+            app.db_compare_child_windows(ctx);
+        });
+        assert!(
+            app.db_compare_open,
+            "Escape no cambia de vista; se cambia desde Archivo > Nueva comparación"
+        );
+    }
+
+    #[test]
+    fn ui_carpetas_y_base_de_datos_se_reemplazan() {
+        use super::egui;
+        let mut app = super::App::new();
+        assert!(!app.db_compare_open, "la app abre en la vista de carpetas");
+        assert_eq!(app.active, 0);
+
+        let ctx = egui::Context::default();
+        super::install_fonts(&ctx);
+        let base = || super::egui::RawInput {
+            screen_rect: Some(super::egui::Rect::from_min_size(
+                super::egui::pos2(0.0, 0.0),
+                super::egui::vec2(1200.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        for _ in 0..3 {
+            let _ = ctx.run(base(), |ctx| {
+                egui::TopBottomPanel::top("top_cycle_test").show(ctx, |ui| app.top_bar(ui));
+            });
+        }
+        assert!(
+            app.dbg.compare_button.is_some(),
+            "la vista de carpetas muestra el botón Comparar"
+        );
+
+        app.db_compare_open = true;
+        let _ = ctx.run(base(), |ctx| {
+            egui::TopBottomPanel::top("top_cycle_test").show(ctx, |ui| app.top_bar(ui));
+        });
+        assert!(
+            app.dbg.compare_button.is_none(),
+            "la vista de BD reemplaza los paneles de carpetas"
+        );
+
+        app.db_compare_open = false;
+        app.active = 0;
+        let _ = ctx.run(base(), |ctx| {
+            egui::TopBottomPanel::top("top_cycle_test").show(ctx, |ui| app.top_bar(ui));
+        });
+        assert!(
+            app.dbg.compare_button.is_some(),
+            "la vista de carpetas vuelve con su botón Comparar"
+        );
+    }
+
+    #[test]
     fn ui_administrar_sitios() {
         use super::egui;
         use crate::profiles::Profile;
@@ -7643,7 +8416,10 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run(input, |ctx| app.search_window(ctx));
-        assert!(app.search_prompt.is_some(), "el buscador sigue abierto sin Escape");
+        assert!(
+            app.search_prompt.is_some(),
+            "el buscador sigue abierto sin Escape"
+        );
     }
 
     #[test]
@@ -7659,7 +8435,9 @@ mod tests {
         assert!(lines.iter().any(|l| l.kind == 1), "debe haber eliminadas");
         assert!(lines.iter().any(|l| l.kind == 2), "debe haber añadidas");
         // El texto igual («uno», «tres», «cuatro») no aparece.
-        assert!(lines.iter().all(|l| l.text != "uno" && l.text != "tres" && l.text != "cuatro"));
+        assert!(lines
+            .iter()
+            .all(|l| l.text != "uno" && l.text != "tres" && l.text != "cuatro"));
     }
 
     #[test]
@@ -7668,9 +8446,27 @@ mod tests {
         let mut app = super::App::new();
         app.tree_l = SideTree {
             rows: vec![
-                TreeRow { rel: PathBuf::from("src/main.rs"), is_dir: false, size: 1, modified: None, depth: 0 },
-                TreeRow { rel: PathBuf::from("docs/guia.md"), is_dir: false, size: 1, modified: None, depth: 0 },
-                TreeRow { rel: PathBuf::from("src/lib.rs"), is_dir: false, size: 1, modified: None, depth: 0 },
+                TreeRow {
+                    rel: PathBuf::from("src/main.rs"),
+                    is_dir: false,
+                    size: 1,
+                    modified: None,
+                    depth: 0,
+                },
+                TreeRow {
+                    rel: PathBuf::from("docs/guia.md"),
+                    is_dir: false,
+                    size: 1,
+                    modified: None,
+                    depth: 0,
+                },
+                TreeRow {
+                    rel: PathBuf::from("src/lib.rs"),
+                    is_dir: false,
+                    size: 1,
+                    modified: None,
+                    depth: 0,
+                },
             ],
             label: "izquierda".into(),
             ..Default::default()
