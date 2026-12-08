@@ -1,0 +1,229 @@
+use super::*;
+impl App {
+    // ───────────── Guardar, copiar y deshacer ─────────────
+
+    /// Escribe un archivo. Antes de sobrescribir lee y conserva lo que había, para poder
+    /// deshacer el guardado.
+    #[allow(clippy::too_many_arguments)]
+    fn begin_write(
+        &mut self,
+        file: FileRef,
+        existed: bool,
+        payload: Payload,
+        kind: OpKind,
+        tab_id: u64,
+        left: bool,
+        reload: bool,
+        ctx: &egui::Context,
+    ) {
+        if self.busy() {
+            return;
+        }
+        self.pending_save = Some(PendingSave {
+            tab_id,
+            file: file.clone(),
+            left,
+            reload,
+        });
+        let (tx, rx) = channel();
+        self.op_rx = Some(rx);
+        self.op_kind = kind;
+        self.copying = true;
+        self.total = 1;
+        self.progress.store(0, Ordering::Relaxed);
+        self.msg = "Guardando…".into();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let run = || -> Result<OpOutcome, String> {
+                let bytes = match payload {
+                    Payload::Bytes(b) => b,
+                    Payload::Copy(src) => {
+                        let mut s = remote::connect(&src.spec)?;
+                        s.read(&src.rel, COPY_MAX)?
+                    }
+                };
+                let mut fs = remote::connect(&file.spec)?;
+                let prev = if existed {
+                    Some(fs.read(&file.rel, COPY_MAX).map_err(|e| {
+                        format!("No se pudo respaldar el archivo antes de guardar (no se guardó nada): {e}")
+                    })?)
+                } else {
+                    None
+                };
+                if let Some(parent) = file.rel.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs.mkdir_all(parent)?;
+                    }
+                }
+                fs.write(&file.rel, &bytes, None)?;
+                Ok(OpOutcome::Saved { prev })
+            };
+            let _ = tx.send(run());
+            ctx.request_repaint();
+        });
+    }
+
+    /// Guarda el contenido fusionado de un lado de la pestaña.
+    pub fn start_save(&mut self, tab_id: u64, left: bool, ctx: &egui::Context) {
+        let Some(i) = self.tab_index(tab_id) else {
+            return;
+        };
+        let t = &self.tabs[i];
+        let Some(d) = &t.diff else {
+            return;
+        };
+        let bytes = d.bytes(left);
+        let existed = if left { d.exists_l } else { d.exists_r };
+        let file = if left {
+            t.left.clone()
+        } else {
+            t.right.clone()
+        };
+        self.begin_write(
+            file,
+            existed,
+            Payload::Bytes(bytes),
+            OpKind::Save,
+            tab_id,
+            left,
+            false,
+            ctx,
+        );
+    }
+
+    /// Reemplaza el archivo de un lado por el del otro, tal cual.
+    pub fn copy_whole(&mut self, tab_id: u64, from_left: bool, ctx: &egui::Context) {
+        let Some(i) = self.tab_index(tab_id) else {
+            return;
+        };
+        let t = &self.tabs[i];
+        let Some(d) = &t.diff else {
+            return;
+        };
+        let (src, dst, existed) = if from_left {
+            (t.left.clone(), t.right.clone(), d.exists_r)
+        } else {
+            (t.right.clone(), t.left.clone(), d.exists_l)
+        };
+        let dst_left = !from_left;
+        self.begin_write(
+            dst,
+            existed,
+            Payload::Copy(src),
+            OpKind::Save,
+            tab_id,
+            dst_left,
+            true,
+            ctx,
+        );
+    }
+
+    /// Restaura un archivo al contenido que tenía antes de un guardado.
+    pub fn undo_save(&mut self, idx: usize, ctx: &egui::Context) {
+        if self.busy() || idx >= self.journal.len() {
+            return;
+        }
+        let rec = &self.journal[idx];
+        let (file, prev) = (rec.file.clone(), rec.prev.clone());
+        self.pending_undo = Some(idx);
+        let (tx, rx) = channel();
+        self.op_rx = Some(rx);
+        self.op_kind = OpKind::Undo;
+        self.copying = true;
+        self.total = 1;
+        self.progress.store(0, Ordering::Relaxed);
+        self.msg = "Restaurando…".into();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let run = || -> Result<OpOutcome, String> {
+                let mut fs = remote::connect(&file.spec)?;
+                match &prev {
+                    Some(bytes) => {
+                        if let Some(parent) = file.rel.parent() {
+                            if !parent.as_os_str().is_empty() {
+                                fs.mkdir_all(parent)?;
+                            }
+                        }
+                        fs.write(&file.rel, bytes, None)?;
+                    }
+                    // El archivo no existía antes de guardar: se vuelve a borrar.
+                    None => fs.remove_file(&file.rel)?,
+                }
+                Ok(OpOutcome::Restored)
+            };
+            let _ = tx.send(run());
+            ctx.request_repaint();
+        });
+    }
+
+    /// Un guardado terminó bien: se anota para poder deshacerlo.
+    pub fn on_saved(&mut self, prev: Option<Vec<u8>>, ctx: &egui::Context) {
+        let Some(ps) = self.pending_save.take() else {
+            return;
+        };
+        self.journal.push(SaveRecord {
+            file: ps.file.clone(),
+            left: ps.left,
+            prev: prev.map(Arc::new),
+            when: chrono::Local::now().format("%H:%M:%S").to_string(),
+        });
+        self.trim_journal();
+        if let Some(i) = self.tab_index(ps.tab_id) {
+            if ps.left {
+                self.tabs[i].left.exists = true;
+            } else {
+                self.tabs[i].right.exists = true;
+            }
+            if !ps.reload {
+                if let Some(d) = self.tabs[i].diff.as_mut() {
+                    d.mark_saved(ps.left);
+                }
+            }
+            // El archivo en disco acaba de cambiar por nosotros: esa es la nueva referencia.
+            self.tabs[i].reset_stamp(ps.left);
+        }
+        if ps.reload {
+            self.reload_tab(ps.tab_id, ctx);
+        }
+        self.reload_matching(&ps.file, Some(ps.tab_id), ctx);
+        self.stale = true;
+        self.msg = "Archivo guardado. Puedes revertirlo con «Deshacer guardado».".into();
+    }
+
+    /// Un guardado se deshizo: se recargan las pestañas afectadas.
+    pub fn on_restored(&mut self, ctx: &egui::Context) {
+        if let Some(i) = self.pending_undo.take() {
+            if i < self.journal.len() {
+                let rec = self.journal.remove(i);
+                let k = rec.file.key();
+                let exists = rec.prev.is_some();
+                for t in self.tabs.iter_mut() {
+                    if t.left.key() == k {
+                        t.left.exists = exists;
+                    }
+                    if t.right.key() == k {
+                        t.right.exists = exists;
+                    }
+                }
+                self.reload_matching(&rec.file, None, ctx);
+            }
+        }
+        self.stale = true;
+        self.msg = "Guardado deshecho: el archivo volvió a su contenido anterior".into();
+    }
+
+    /// Elige dos archivos cualesquiera y los abre en una pestaña.
+    pub fn pick_two_files(&mut self, ctx: &egui::Context) {
+        if let Some(a) = rfd::FileDialog::new()
+            .set_title("Archivo de la izquierda")
+            .pick_file()
+        {
+            if let Some(b) = rfd::FileDialog::new()
+                .set_title("Archivo de la derecha")
+                .pick_file()
+            {
+                self.open_tab(local_ref(&a), local_ref(&b), ctx);
+            }
+        }
+    }
+}

@@ -1,0 +1,204 @@
+use super::*;
+impl App {
+
+    pub fn menu_bar(&mut self, ui: &mut Ui) {
+        let mut act: Option<MenuAct> = None;
+        egui::menu::bar(ui, |ui| {
+            ui.menu_button("Archivo", |ui| {
+                ui.menu_button("Nueva comparación", |ui| {
+                    if ui.button("Comparar carpetas").clicked() {
+                        act = Some(MenuAct::NewFolder);
+                        ui.close_menu();
+                    }
+                    if ui.button("Comparar archivos").clicked() {
+                        act = Some(MenuAct::NewFiles);
+                        ui.close_menu();
+                    }
+                    if ui.button("Comparar base de datos").clicked() {
+                        act = Some(MenuAct::NewDatabase);
+                        ui.close_menu();
+                    }
+                });
+                ui.separator();
+                // Sesiones
+                let has_session = Self::is_filled(&self.cfg_l) && Self::is_filled(&self.cfg_r);
+                if ui
+                    .add_enabled(has_session, egui::Button::new("Guardar sesión"))
+                    .clicked()
+                {
+                    act = Some(MenuAct::SaveSession);
+                    ui.close_menu();
+                }
+                if ui
+                    .add_enabled(has_session, egui::Button::new("Guardar sesión como…"))
+                    .clicked()
+                {
+                    act = Some(MenuAct::SaveSessionAs);
+                    ui.close_menu();
+                }
+                if ui.button("Administrar sesiones…").clicked() {
+                    act = Some(MenuAct::ManageSessions);
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui.button("Preferencias").clicked() {
+                    act = Some(MenuAct::Preferences);
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui.button("Salir").clicked() {
+                    act = Some(MenuAct::Quit);
+                    ui.close_menu();
+                }
+            });
+            ui.menu_button("Editar", |ui| {
+                if ui.button("Intercambiar lados").clicked() {
+                    std::mem::swap(&mut self.cfg_l, &mut self.cfg_r);
+                    ui.close_menu();
+                }
+            });
+            ui.menu_button("Administrar sitios", |ui| {
+                if ui.button("Agregar sitio…").clicked() {
+                    act = Some(MenuAct::AddSite);
+                    ui.close_menu();
+                }
+                if ui.button("Administrar sitios…").clicked() {
+                    act = Some(MenuAct::Manage);
+                    ui.close_menu();
+                }
+                ui.separator();
+                if self.sites.is_empty() {
+                    ui.label(RichText::new("(no hay sitios guardados)").weak());
+                } else {
+                    ui.label(RichText::new("Cargar un sitio en:").weak().size(12.0));
+                    for (i, s) in self.sites.iter().enumerate() {
+                        ui.menu_button(&s.name, |ui| {
+                            if ui.button("El lado izquierdo").clicked() {
+                                act = Some(MenuAct::Load(i, true));
+                                ui.close_menu();
+                            }
+                            if ui.button("El lado derecho").clicked() {
+                                act = Some(MenuAct::Load(i, false));
+                                ui.close_menu();
+                            }
+                        });
+                    }
+                }
+            });
+            ui.menu_button("Administrar base de datos", |ui| {
+                if ui.button("Nueva conexión…").clicked() {
+                    act = Some(MenuAct::NewDatabaseConnection);
+                    ui.close_menu();
+                }
+                if ui.button("Administrar conexiones…").clicked() {
+                    act = Some(MenuAct::ManageDatabases);
+                    ui.close_menu();
+                }
+            });
+            ui.menu_button("Ayuda", |ui| {
+                if ui.button("Información General").clicked() {
+                    act = Some(MenuAct::ShowGeneralInfo);
+                    ui.close_menu();
+                }
+                if ui.button("Revisar actualizaciones…").clicked() {
+                    act = Some(MenuAct::CheckUpdates);
+                    ui.close_menu();
+                }
+            });
+        });
+
+        let ctx = ui.ctx().clone();
+        match act {
+            Some(MenuAct::NewFolder) => {
+                self.db_compare_open = false;
+                self.db_ui.leave();
+                self.cfg_l = SourceCfg::new();
+                self.cfg_r = SourceCfg::new();
+                self.spec_l = None;
+                self.spec_r = None;
+                self.entries.clear();
+                self.git_l = None;
+                self.git_r = None;
+                self.selected.clear();
+                self.collapsed.clear();
+                self.session_name.clear();
+                for t in [&mut self.tree_l, &mut self.tree_r] {
+                    t.rows.clear();
+                    t.expanded.clear();
+                    t.error = None;
+                    t.label.clear();
+                }
+                self.active = 0;
+                self.msg = "Nueva comparación: elige una carpeta a cada lado".into();
+            }
+            Some(MenuAct::NewFiles) => {
+                self.db_compare_open = false;
+                self.db_ui.leave();
+                self.pick_two_files(&ctx);
+            }
+            Some(MenuAct::NewDatabase) => {
+                self.db_compare_open = true;
+                self.msg = "Comparación de bases de datos".into();
+            }
+            Some(MenuAct::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Some(MenuAct::AddSite) => {
+                self.site_manager = true;
+                self.open_site_editor(None);
+            }
+            Some(MenuAct::Manage) => self.site_manager = true,
+            Some(MenuAct::ManageDatabases) => self.db_ui.open_manager(),
+            Some(MenuAct::NewDatabaseConnection) => self.db_ui.open_new_connection(),
+            Some(MenuAct::ShowGeneralInfo) => self.show_help = true,
+            Some(MenuAct::CheckUpdates) => self.updates.check(&ctx, true),
+            Some(MenuAct::Preferences) => {
+                self.show_preferences = true;
+                self.preferences_error = None;
+            }
+            Some(MenuAct::Load(i, left)) => {
+                self.db_compare_open = false;
+                self.db_ui.leave();
+                self.apply_site(left, i, &ctx);
+            }
+            // Sesiones
+            Some(MenuAct::SaveSession) => {
+                if self.session_name.trim().is_empty() {
+                    // Nueva sesión: abrir diálogo para elegir nombre
+                    self.session_save_prompt = Some(crate::SessionSavePrompt {
+                        name: String::new(),
+                        save_as: false,
+                        error: None,
+                    });
+                } else if self
+                    .sessions
+                    .iter()
+                    .any(|s| s.name == self.session_name.trim())
+                {
+                    // Sesión existente: actualizar directamente
+                    self.save_session();
+                } else {
+                    // Nombre escrito pero no guardado aún: abrir diálogo para confirmar
+                    self.session_save_prompt = Some(crate::SessionSavePrompt {
+                        name: self.session_name.trim().to_string(),
+                        save_as: false,
+                        error: None,
+                    });
+                }
+            }
+            Some(MenuAct::SaveSessionAs) => {
+                // Guardar como: abrir diálogo con nombre actual como sugerencia
+                self.session_save_prompt = Some(crate::SessionSavePrompt {
+                    name: self.session_name.trim().to_string(),
+                    save_as: true,
+                    error: None,
+                });
+            }
+            Some(MenuAct::ManageSessions) => {
+                self.session_manager = true;
+                self.session_search.clear();
+                self.session_selected = None;
+                self.session_editor = None;
+            }
+            None => {}
+        }
+    }
+}

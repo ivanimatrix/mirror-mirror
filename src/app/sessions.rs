@@ -1,0 +1,352 @@
+#![allow(unused_imports)]
+use crate::*;
+use eframe::egui::{
+    self, pos2, vec2, Align, Align2, Color32, FontId, Frame, Layout, Margin, Painter, Rect,
+    RichText, Rounding, Sense, Stroke, Ui, Visuals,
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Instant, SystemTime};
+
+impl App {
+    pub(crate) fn save_session(&mut self) {
+        let name = self.session_name.trim().to_string();
+        if name.is_empty() {
+            self.msg = "Escribe un nombre para la sesión".into();
+            return;
+        }
+        if !Self::is_filled(&self.cfg_l) || !Self::is_filled(&self.cfg_r) {
+            self.msg = "Completa los dos lados antes de guardar la sesión".into();
+            return;
+        }
+        let mut warnings: Vec<String> = Vec::new();
+        let left = Self::persist_side(&self.cfg_l, &name, "izq", "Izquierda", &mut warnings);
+        let right = Self::persist_side(&self.cfg_r, &name, "der", "Derecha", &mut warnings);
+        let session = Session {
+            name: name.clone(),
+            left,
+            right,
+            left_branch: branch_of(&self.cfg_l, &self.spec_l),
+            right_branch: branch_of(&self.cfg_r, &self.spec_r),
+            only_diff: self.only_diff,
+            content_only: self.content_only,
+            deep: self.deep,
+            meta_check: self.meta_check,
+            hide_gitignore_l: self.tree_l.hide_gitignored,
+            hide_gitignore_r: self.tree_r.hide_gitignored,
+            saved_at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+        };
+        if let Some(x) = self.sessions.iter_mut().find(|s| s.name == name) {
+            *x = session;
+        } else {
+            self.sessions.push(session);
+            self.sessions.sort_by_key(|s| s.name.to_lowercase());
+        }
+        self.msg = match profiles::save_sessions(&self.sessions) {
+            Ok(()) if warnings.is_empty() => format!("Sesión «{name}» guardada"),
+            Ok(()) => format!("Sesión «{name}» guardada. Aviso: {}", warnings.join("; ")),
+            Err(e) => format!("No se pudo guardar la sesión: {e}"),
+        };
+    }
+
+    pub(crate) fn delete_session(&mut self) {
+        let name = self.session_name.trim().to_string();
+        if !self.sessions.iter().any(|s| s.name == name) {
+            return;
+        }
+        for tag in ["izq", "der"] {
+            let _ = profiles::delete_secret(&format!("sesion:{name}:{tag}"));
+        }
+        self.sessions.retain(|s| s.name != name);
+        self.session_name.clear();
+        self.msg = match profiles::save_sessions(&self.sessions) {
+            Ok(()) => format!("Sesión «{name}» borrada"),
+            Err(e) => format!("No se pudo actualizar las sesiones: {e}"),
+        };
+    }
+
+    /// Restaura los dos orígenes y las opciones de una sesión, y compara de inmediato.
+    pub(crate) fn load_session(&mut self, idx: usize, ctx: &egui::Context) {
+        if self.busy() {
+            return;
+        }
+        self.db_compare_open = false;
+        self.db_ui.leave();
+        let Some(s) = self.sessions.get(idx).cloned() else {
+            return;
+        };
+        let mut notes: Vec<String> = Vec::new();
+        if let Some(n) = self.cfg_l.apply_profile(&s.left) {
+            notes.push(format!("Izquierda: {n}"));
+        }
+        if let Some(n) = self.cfg_r.apply_profile(&s.right) {
+            notes.push(format!("Derecha: {n}"));
+        }
+        self.only_diff = s.only_diff;
+        self.content_only = s.content_only;
+        self.deep = s.deep;
+        self.meta_check = s.meta_check;
+        self.tree_l.hide_gitignored = s.hide_gitignore_l;
+        self.tree_r.hide_gitignored = s.hide_gitignore_r;
+        self.session_name = s.name.clone();
+
+        let mut sl = match self.cfg_l.to_spec() {
+            Ok(x) => x,
+            Err(e) => {
+                self.msg = format!("Sesión «{}», izquierda: {e}", s.name);
+                return;
+            }
+        };
+        let mut sr = match self.cfg_r.to_spec() {
+            Ok(x) => x,
+            Err(e) => {
+                self.msg = format!("Sesión «{}», derecha: {e}", s.name);
+                return;
+            }
+        };
+        // Si el lado estaba viendo una rama en solo lectura, se vuelve a abrir esa rama.
+        let bl = match (&s.left_branch, &sl) {
+            (Some(b), Spec::Local(dir)) => Some(Spec::Git {
+                dir: dir.clone(),
+                branch: b.clone(),
+            }),
+            _ => None,
+        };
+        if let Some(x) = bl {
+            sl = x;
+        }
+        let br = match (&s.right_branch, &sr) {
+            (Some(b), Spec::Local(dir)) => Some(Spec::Git {
+                dir: dir.clone(),
+                branch: b.clone(),
+            }),
+            _ => None,
+        };
+        if let Some(x) = br {
+            sr = x;
+        }
+        self.collapse_next = true;
+        self.run_scan(sl, sr, ctx);
+        if !notes.is_empty() {
+            self.carry_msg = format!("{}. ", notes.join(". "));
+        }
+    }
+
+    // ───────────── Ramas git ─────────────
+
+    pub(crate) fn on_branch_click(&mut self, left: bool, branch: String) {
+        let Some(g) = (if left { &self.git_l } else { &self.git_r }) else {
+            return;
+        };
+        let is_head = g.branches.iter().any(|b| b.is_head && b.name == branch);
+        if is_head && g.snapshot.is_none() {
+            return; // ya es la rama cargada
+        }
+        self.branch_prompt = Some(BranchPrompt {
+            left,
+            branch,
+            is_head,
+            dirty: g.dirty.len(),
+        });
+    }
+
+    pub(crate) fn apply_branch(
+        &mut self,
+        left: bool,
+        branch: &str,
+        action: BranchAction,
+        ctx: &egui::Context,
+    ) {
+        let (Some(l), Some(r)) = (self.spec_l.clone(), self.spec_r.clone()) else {
+            return;
+        };
+        let Some(dir) = (if left { &l } else { &r })
+            .git_dir()
+            .map(|d| d.to_path_buf())
+        else {
+            return;
+        };
+        let new = match action {
+            BranchAction::Work => Spec::Local(dir),
+            BranchAction::Snapshot => Spec::Git {
+                dir,
+                branch: branch.to_string(),
+            },
+            BranchAction::Checkout => match gitinfo::checkout(&dir, branch) {
+                Ok(()) => Spec::Local(dir),
+                Err(e) => {
+                    self.msg = format!("No se pudo cambiar a «{branch}»: {e}");
+                    return;
+                }
+            },
+        };
+        let (sl, sr) = if left { (new, r) } else { (l, new) };
+        self.collapse_next = true;
+        self.run_scan(sl, sr, ctx);
+    }
+
+    pub(crate) fn branch_window(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.branch_prompt.clone() else {
+            return;
+        };
+        let mut action = None;
+        let mut close = false;
+        egui::Window::new(format!("Rama «{}»", p.branch))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                if p.is_head {
+                    ui.label(format!(
+                        "Este lado está viendo otra rama en solo lectura. ¿Volver a la carpeta de trabajo (rama «{}»)?",
+                        p.branch
+                    ));
+                    ui.horizontal(|ui| {
+                        if ui.button("Volver a la carpeta de trabajo").clicked() {
+                            action = Some(BranchAction::Work);
+                        }
+                        if ui.button("Cancelar").clicked() {
+                            close = true;
+                        }
+                    });
+                    return;
+                }
+                ui.label("¿Cómo quieres cargar esta rama?");
+                ui.label(RichText::new("- Ver en solo lectura: compara el contenido de la rama sin tocar tus archivos.").size(12.5));
+                ui.label(RichText::new("- Checkout: cambia los archivos de la carpeta a esa rama (git checkout).").size(12.5));
+                if p.dirty > 0 {
+                    ui.label(
+                        RichText::new(format!(
+                            "Atención: hay {} cambios sin confirmar. El checkout no sobrescribe nada: fallará si hay conflictos.",
+                            p.dirty
+                        ))
+                        .color(warn_color(ui.visuals().dark_mode))
+                        .size(12.5),
+                    );
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Ver en solo lectura").clicked() {
+                        action = Some(BranchAction::Snapshot);
+                    }
+                    if ui.button("Hacer checkout").clicked() {
+                        action = Some(BranchAction::Checkout);
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close {
+            self.branch_prompt = None;
+        }
+        if let Some(a) = action {
+            self.branch_prompt = None;
+            self.apply_branch(p.left, &p.branch, a, ctx);
+        }
+    }
+
+    // ───────────── Ventana de guardar sesión ─────────────
+
+    pub(crate) fn session_save_window(&mut self, ctx: &egui::Context) {
+        let Some(prompt) = self.session_save_prompt.clone() else {
+            return;
+        };
+        let dark = ctx.style().visuals.dark_mode;
+        let warn = warn_color(dark);
+        let accent = ctx.style().visuals.selection.bg_fill;
+
+        let mut prompt_ui = prompt.clone();
+        let mut save = false;
+        let mut close = false;
+        let title = if prompt.save_as {
+            "Guardar sesión como…"
+        } else {
+            "Guardar sesión"
+        };
+
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .fade_in(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                ui.set_min_width(380.0);
+                ui.vertical(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Nombre de la sesión").strong().size(12.5));
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut prompt_ui.name)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Mi proyecto"),
+                    );
+                    if let Some(e) = &prompt_ui.error {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(e).color(warn).size(11.0));
+                    }
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let cancel_btn = ui.button("Cancelar");
+                            if cancel_btn.clicked() {
+                                close = true;
+                            }
+                            let save_btn = ui.add(
+                                egui::Button::new(
+                                    RichText::new("Guardar").strong().color(Color32::WHITE),
+                                )
+                                .fill(accent),
+                            );
+                            if save_btn.clicked() {
+                                save = true;
+                            }
+                        });
+                    });
+                });
+            });
+
+        if close {
+            self.session_save_prompt = None;
+        }
+        if let Some(p) = self.session_save_prompt.as_mut() {
+            p.name = prompt_ui.name;
+        }
+        if save {
+            let Some(prompt) = self.session_save_prompt.as_ref() else {
+                return;
+            };
+            let name = prompt.name.trim().to_string();
+            let save_as = prompt.save_as;
+            if name.is_empty() {
+                if let Some(p) = self.session_save_prompt.as_mut() {
+                    p.error = Some("Escribe un nombre para la sesión".into());
+                }
+                return;
+            }
+            // Validar nombre duplicado si es "Guardar como" o sesión nueva
+            if save_as || !self.sessions.iter().any(|s| s.name == name) {
+                if self.sessions.iter().any(|s| s.name == name) {
+                    if let Some(p) = self.session_save_prompt.as_mut() {
+                        p.error = Some("Ya existe una sesión con ese nombre".into());
+                    }
+                    return;
+                }
+            }
+            if !Self::is_filled(&self.cfg_l) || !Self::is_filled(&self.cfg_r) {
+                if let Some(p) = self.session_save_prompt.as_mut() {
+                    p.error = Some("Completa los dos lados antes de guardar la sesión".into());
+                }
+                return;
+            }
+            self.session_name = name.clone();
+            self.session_save_prompt = None;
+            self.save_session();
+        }
+    }
+}

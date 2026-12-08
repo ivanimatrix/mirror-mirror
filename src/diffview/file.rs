@@ -1,0 +1,280 @@
+use super::{DiffView, SPAN_CACHE_MAX};
+use crate::analysis::{Eol, FileInfo};
+use crate::highlight::Highlighted;
+use std::time::SystemTime;
+
+impl DiffView {
+    /// Se guardó un lado: ya no hay cambios pendientes en él.
+    pub fn mark_saved(&mut self, left: bool) {
+        self.sync_lines_all();
+        if left {
+            self.saved_buf_l = self.buf_l.clone();
+            self.saved_eol_l = self.eol_l;
+            self.saved_trail_l = self.trail_l;
+            self.exists_l = true;
+        } else {
+            self.saved_buf_r = self.buf_r.clone();
+            self.saved_eol_r = self.eol_r;
+            self.saved_trail_r = self.trail_r;
+            self.exists_r = true;
+        }
+        self.refresh_dirty();
+        // Lo guardado se deshace desde el historial de guardados, no desde aquí.
+        self.history.clear();
+        self.future.clear();
+        self.typing_time = f64::NEG_INFINITY;
+
+        // Los metadatos pasan a reflejar lo que se escribió.
+        let len = self.bytes(left).len() as u64;
+        let (n, eol, trail) = if left {
+            (self.lines_l.len(), self.eol_l, self.trail_l)
+        } else {
+            (self.lines_r.len(), self.eol_r, self.trail_r)
+        };
+        let has_eol = n > 1 || (n == 1 && trail);
+        let new_eol = if has_eol { Eol::from_style(eol) } else { Eol::Sin };
+        let now = SystemTime::now();
+        let slot = if left { &mut self.info_l } else { &mut self.info_r };
+        match slot.as_mut() {
+            Some(i) => {
+                i.eol = new_eol;
+                i.final_newline = trail && n > 0;
+                i.stat.size = len;
+                i.stat.modified = Some(now);
+                i.lines = n;
+            }
+            None => {
+                *slot = Some(FileInfo {
+                    stat: crate::analysis::FileStat { size: len, modified: Some(now), mode: None },
+                    eol: new_eol,
+                    final_newline: trail && n > 0,
+                    bom: false,
+                    utf8: true,
+                    lines: n,
+                });
+            }
+        }
+    }
+
+    // ───────────── Metadatos y saltos de línea ─────────────
+
+    /// Sustituye el contenido de un lado con lo que hay ahora en disco.
+    /// El otro lado conserva sus ediciones y su estado «sin guardar».
+    pub fn reload_side(
+        &mut self,
+        left: bool,
+        text: &str,
+        exists: bool,
+        info: Option<FileInfo>,
+        utf8: bool,
+    ) {
+        self.sync_lines_all();
+        let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let trail = text.ends_with('\n');
+        let lines = Self::lines_of(text);
+        if left {
+            self.lines_l = lines;
+            self.eol_l = eol;
+            self.trail_l = trail;
+            self.saved_eol_l = eol;
+            self.saved_trail_l = trail;
+            self.exists_l = exists;
+            self.info_l = info;
+            self.applied_l.clear();
+        } else {
+            self.lines_r = lines;
+            self.eol_r = eol;
+            self.trail_r = trail;
+            self.saved_eol_r = eol;
+            self.saved_trail_r = trail;
+            self.exists_r = exists;
+            self.info_r = info;
+            self.applied_r.clear();
+        }
+        if !utf8 {
+            self.editable = false;
+        }
+        self.refresh_buffers();
+        // Solo el lado recargado pasa a ser la nueva referencia sin cambios.
+        if left {
+            self.saved_buf_l = self.buf_l.clone();
+        } else {
+            self.saved_buf_r = self.buf_r.clone();
+        }
+        self.refresh_dirty();
+        self.sel.clear();
+        self.anchor = None;
+        self.nav_row = None;
+        self.history.clear();
+        self.future.clear();
+        self.typing_time = f64::NEG_INFINITY;
+        self.edit_version = self.edit_version.wrapping_add(1);
+        self.clamp_caret();
+        self.recompute();
+    }
+
+    pub fn info(&self, left: bool) -> Option<&FileInfo> {
+        if left { self.info_l.as_ref() } else { self.info_r.as_ref() }
+    }
+
+    pub fn dirty(&self, left: bool) -> bool {
+        if left { self.dirty_l } else { self.dirty_r }
+    }
+
+    /// Estilo de saltos de línea que tiene (o tendrá al guardar) el lado indicado.
+    pub fn eol_now(&self, left: bool) -> Option<Eol> {
+        let info = self.info(left)?;
+        if self.dirty(left) {
+            let n = if left { self.lines_l.len() } else { self.lines_r.len() };
+            let trail = if left { self.trail_l } else { self.trail_r };
+            if n > 1 || (n == 1 && trail) {
+                return Some(Eol::from_style(if left { self.eol_l } else { self.eol_r }));
+            }
+            return Some(Eol::Sin);
+        }
+        Some(info.eol)
+    }
+
+    /// ¿Termina con salto de línea (ahora, o al guardar)?
+    pub fn final_newline_now(&self, left: bool) -> Option<bool> {
+        let info = self.info(left)?;
+        if self.dirty(left) {
+            Some(if left { self.trail_l } else { self.trail_r })
+        } else {
+            Some(info.final_newline)
+        }
+    }
+
+    /// Qué metadatos difieren entre los dos archivos (vacío si falta alguno de los dos).
+    pub fn meta_diffs(&self) -> Vec<&'static str> {
+        let (Some(a), Some(b)) = (&self.info_l, &self.info_r) else {
+            return vec![];
+        };
+        let mut out = vec![];
+        if let (Some(x), Some(y)) = (self.eol_now(true), self.eol_now(false)) {
+            if x.class() != y.class() {
+                out.push("saltos de línea");
+            }
+        }
+        if let (Some(x), Some(y)) = (self.final_newline_now(true), self.final_newline_now(false)) {
+            if x != y {
+                out.push("salto de línea final");
+            }
+        }
+        if a.utf8 != b.utf8 || a.bom != b.bom {
+            out.push("codificación");
+        }
+        if a.stat.size != b.stat.size {
+            out.push("tamaño");
+        }
+        if let (Some(x), Some(y)) = (a.stat.mode, b.stat.mode) {
+            if x != y {
+                out.push("permisos");
+            }
+        }
+        if let (Some(x), Some(y)) = (a.stat.modified, b.stat.modified) {
+            if x != y {
+                out.push("fecha de modificación");
+            }
+        }
+        out
+    }
+
+    /// Convierte el lado indicado a otro estilo de saltos de línea (se aplica al guardar).
+    pub fn set_eol(&mut self, left: bool, eol: &'static str) {
+        let cur = if left { self.eol_l } else { self.eol_r };
+        let uniform = self
+            .info(left)
+            .map_or(true, |i| i.eol == Eol::from_style(eol) || i.eol == Eol::Sin);
+        if cur == eol && uniform {
+            return;
+        }
+        self.push_history();
+        if left {
+            self.eol_l = eol;
+        } else {
+            self.eol_r = eol;
+        }
+        self.refresh_dirty();
+    }
+
+    /// Pone o quita el salto de línea del final del archivo (se aplica al guardar).
+    pub fn set_trailing(&mut self, left: bool, on: bool) {
+        let cur = if left { self.trail_l } else { self.trail_r };
+        if cur == on {
+            return;
+        }
+        self.push_history();
+        if left {
+            self.trail_l = on;
+        } else {
+            self.trail_r = on;
+        }
+        // El salto final es parte del texto que se guarda: se regenera el buffer.
+        self.refresh_buffers();
+        self.refresh_dirty();
+        self.recompute();
+        self.edit_version = self.edit_version.wrapping_add(1);
+    }
+
+    pub(super) fn push_history(&mut self) {
+        let snap = self.snap();
+        self.history.push(snap);
+        self.trim_history();
+        self.future.clear();
+        // La siguiente edición de texto abre una ráfaga nueva de deshacer.
+        self.typing_time = f64::NEG_INFINITY;
+    }
+
+    // ───────────── Resaltado de sintaxis ─────────────
+
+    /// Guarda los colores calculados al cargar los archivos.
+    pub fn set_highlight(&mut self, l: Option<Highlighted>, r: Option<Highlighted>) {
+        self.span_cache.clear();
+        if let Some(h) = l {
+            self.syntax_l = Some(h.syntax);
+            for (text, spans) in self.lines_l.iter().zip(h.lines) {
+                if self.span_cache.len() >= SPAN_CACHE_MAX {
+                    break;
+                }
+                self.span_cache.insert(text.clone(), spans);
+            }
+        }
+        if let Some(h) = r {
+            self.syntax_r = Some(h.syntax);
+            for (text, spans) in self.lines_r.iter().zip(h.lines) {
+                if self.span_cache.len() >= SPAN_CACHE_MAX {
+                    break;
+                }
+                self.span_cache.insert(text.clone(), spans);
+            }
+        }
+        self.rebuild_spans();
+    }
+
+    /// Asocia a cada línea actual los colores de esa misma línea (sin volver a analizar:
+    /// las líneas que pasan de un lado a otro conservan su resaltado).
+    pub(super) fn rebuild_spans(&mut self) {
+        if self.span_cache.is_empty() {
+            self.spans_l.clear();
+            self.spans_r.clear();
+            return;
+        }
+        self.spans_l = self.lines_l.iter().map(|t| self.span_cache.get(t).cloned()).collect();
+        self.spans_r = self.lines_r.iter().map(|t| self.span_cache.get(t).cloned()).collect();
+    }
+
+    /// Contenido del lado indicado listo para escribir en disco.
+    pub fn bytes(&self, left: bool) -> Vec<u8> {
+        let (buf, eol) = if left {
+            (&self.buf_l, self.eol_l)
+        } else {
+            (&self.buf_r, self.eol_r)
+        };
+        if eol == "\n" {
+            buf.clone().into_bytes()
+        } else {
+            buf.replace('\n', eol).into_bytes()
+        }
+    }
+}
