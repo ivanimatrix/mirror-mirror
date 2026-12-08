@@ -14,7 +14,7 @@ pub enum Eol {
 }
 
 impl Eol {
-    pub fn from_str(s: &str) -> Eol {
+    pub fn from_style(s: &str) -> Eol {
         if s == "\r\n" {
             Eol::Crlf
         } else {

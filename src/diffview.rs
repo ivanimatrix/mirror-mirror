@@ -1678,7 +1678,7 @@ impl DiffView {
             (self.lines_r.len(), self.eol_r, self.trail_r)
         };
         let has_eol = n > 1 || (n == 1 && trail);
-        let new_eol = if has_eol { Eol::from_str(eol) } else { Eol::Sin };
+        let new_eol = if has_eol { Eol::from_style(eol) } else { Eol::Sin };
         let now = SystemTime::now();
         let slot = if left { &mut self.info_l } else { &mut self.info_r };
         match slot.as_mut() {
@@ -1774,7 +1774,7 @@ impl DiffView {
             let n = if left { self.lines_l.len() } else { self.lines_r.len() };
             let trail = if left { self.trail_l } else { self.trail_r };
             if n > 1 || (n == 1 && trail) {
-                return Some(Eol::from_str(if left { self.eol_l } else { self.eol_r }));
+                return Some(Eol::from_style(if left { self.eol_l } else { self.eol_r }));
             }
             return Some(Eol::Sin);
         }
@@ -1831,7 +1831,7 @@ impl DiffView {
         let cur = if left { self.eol_l } else { self.eol_r };
         let uniform = self
             .info(left)
-            .map_or(true, |i| i.eol == Eol::from_str(eol) || i.eol == Eol::Sin);
+            .map_or(true, |i| i.eol == Eol::from_style(eol) || i.eol == Eol::Sin);
         if cur == eol && uniform {
             return;
         }

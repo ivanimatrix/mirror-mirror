@@ -107,7 +107,7 @@ impl Iterator for EolIter<'_> {
 
 /// ¿El mismo texto ignorando el estilo de saltos de línea? Sin copias.
 fn eol_equal(a: &[u8], b: &[u8]) -> bool {
-    EolIter { b: a, i: 0 }.eq(EolIter { b: b, i: 0 })
+    EolIter { b: a, i: 0 }.eq(EolIter { b, i: 0 })
 }
 
 /// Lectura en streaming con los saltos de línea normalizados, para comparar

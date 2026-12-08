@@ -44,6 +44,10 @@ tokio-util = { version = "0.7", features = ["rt"] }
 ureq = { version = "2", default-features = false, features = ["native-tls", "gzip"] }
 native-tls = "0.2"
 
+[dev-dependencies]
+# Directorios temporales aislados para las pruebas de integración.
+tempfile = "3"
+
 # Llavero del sistema para las contraseñas de los perfiles
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
