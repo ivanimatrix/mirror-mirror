@@ -58,7 +58,7 @@ impl App {
             return;
         }
         for tag in ["izq", "der"] {
-            let _ = profiles::delete_secret(&format!("sesion:{name}:{tag}"));
+            let _ = profiles::delete_secret(&vault::session_key(&name, tag));
         }
         self.sessions.retain(|s| s.name != name);
         self.session_name.clear();

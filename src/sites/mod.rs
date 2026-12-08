@@ -48,6 +48,7 @@ enum MenuAct {
     SaveSession,
     SaveSessionAs,
     ManageSessions,
+    ManageConnections,
 }
 
 enum ManagerAct {

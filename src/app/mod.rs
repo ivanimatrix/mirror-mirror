@@ -19,6 +19,7 @@ mod status;
 mod sync;
 mod sync_plan;
 mod sync_window;
+mod vault_window;
 mod worker;
 #[cfg(test)]
 mod tests;

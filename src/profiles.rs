@@ -35,35 +35,17 @@ pub struct Profile {
     /// Último uso del sitio, como "AAAA-MM-DD HH:MM".
     #[serde(default)]
     pub last_used: Option<String>,
+    /// Grupo o carpeta lógica para organizar el gestor de conexiones.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    /// Color o etiqueta libre del perfil.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
-/// Carpeta de datos del programa. Conserva el nombre interno «cotejo» (el nombre
-/// original del programa) para no perder las sesiones y sitios ya guardados.
+/// Carpeta de datos del programa (definida en la bóveda común).
 pub(crate) fn config_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        // En Windows se usa siempre %APPDATA% (como indica el README), incluso
-        // si se abre desde Git Bash con XDG_CONFIG_HOME definido.
-        if let Some(a) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
-            return Some(PathBuf::from(a).join("cotejo"));
-        }
-        let h = std::env::var_os("USERPROFILE")
-            .or_else(|| std::env::var_os("HOME"))
-            .map(PathBuf::from)?;
-        return Some(h.join(".config").join("cotejo"));
-    }
-    #[cfg(not(windows))]
-    {
-        if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-            return Some(PathBuf::from(x).join("cotejo"));
-        }
-        let h = std::env::var_os("HOME").map(PathBuf::from)?;
-        Some(if cfg!(target_os = "macos") {
-            h.join("Library").join("Application Support").join("cotejo")
-        } else {
-            h.join(".config").join("cotejo")
-        })
-    }
+    crate::vault::config_dir()
 }
 
 // ───────────────────────────── Sesiones de comparación ─────────────────────────────
@@ -147,45 +129,64 @@ pub fn save_sites(sites: &[Profile]) -> Result<(), String> {
 
 // ───────────────────────────── Llavero del sistema ─────────────────────────────
 
-/// Nombre del servicio en el llavero. Se mantiene «cotejo» (nombre original del
-/// programa) para seguir leyendo las contraseñas ya guardadas.
-const SERVICE: &str = "cotejo";
-
 /// Nombre del almacén de secretos del sistema operativo, para mensajes claros.
 pub fn keyring_backend() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "el Administrador de credenciales de Windows"
-    } else if cfg!(target_os = "macos") {
-        "el Llavero de macOS"
-    } else {
-        "el llavero del sistema"
-    }
-}
-
-fn entry(profile: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(SERVICE, &format!("perfil:{profile}")).map_err(|e| e.to_string())
+    crate::vault::keyring_backend()
 }
 
 /// Guarda la contraseña de un perfil en el llavero del sistema.
 pub fn store_secret(profile: &str, secret: &str) -> Result<(), String> {
-    entry(profile)?
-        .set_password(secret)
+    crate::vault::SSH_SECRETS
+        .store(profile, secret)
         .map_err(|e| e.to_string())
 }
 
 /// Lee la contraseña de un perfil. `Ok(None)` si no hay ninguna guardada.
 pub fn load_secret(profile: &str) -> Result<Option<String>, String> {
-    match entry(profile)?.get_password() {
-        Ok(p) => Ok(Some(p)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
+    crate::vault::SSH_SECRETS
+        .load(profile)
+        .map_err(|e| e.to_string())
 }
 
 /// Borra la contraseña de un perfil (no falla si no existía).
 pub fn delete_secret(profile: &str) -> Result<(), String> {
-    match entry(profile)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(e.to_string()),
+    crate::vault::SSH_SECRETS
+        .delete(profile)
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn los_perfiles_antiguos_siguen_cargando() {
+        let json = r#"{
+            "name": "web",
+            "kind": "sftp",
+            "host": "example.com",
+            "port": "22",
+            "user": "ivan",
+            "auth": "password",
+            "remember_pw": true
+        }"#;
+        let profile: Profile = serde_json::from_str(json).expect("perfil antiguo");
+        assert_eq!(profile.name, "web");
+        assert!(profile.group.is_empty());
+        assert!(profile.color.is_none());
+    }
+
+    #[test]
+    fn los_sitios_y_sesiones_no_guardan_secretos() {
+        let profile = Profile {
+            name: "web".into(),
+            kind: "sftp".into(),
+            host: "example.com".into(),
+            remember_pw: true,
+            ..Profile::default()
+        };
+        let json = serde_json::to_string(&profile).expect("serializar perfil");
+        assert!(!json.contains("\"password\":"));
+        assert!(!json.contains("\"passphrase\":"));
     }
 }

@@ -8,8 +8,9 @@ mod gitinfo;
 mod help;
 pub use mirror_mirror::highlight;
 pub use mirror_mirror::icons;
+pub use mirror_mirror::vault;
 mod preferences;
-mod profiles;
+pub use mirror_mirror::profiles;
 mod remote;
 mod scan;
 pub mod sites;
@@ -195,6 +196,12 @@ struct App {
     site_testing: bool,
     site_test: Option<Result<String, String>>,
     site_test_rx: Option<Receiver<Result<String, String>>>,
+    /// Gestor unificado de conexiones y credenciales.
+    pub(crate) vault_open: bool,
+    pub(crate) vault_search: String,
+    pub(crate) vault_selected: Option<vault::VaultTarget>,
+    pub(crate) vault_confirm_delete: Option<vault::VaultTarget>,
+    pub(crate) vault_msg: Option<String>,
 }
 
 

@@ -118,6 +118,7 @@ impl eframe::App for App {
             self.db_compare_open = true;
         }
         self.site_windows(ctx);
+        self.vault_window(ctx);
         self.session_windows(ctx);
         self.updates.show(ctx);
     }

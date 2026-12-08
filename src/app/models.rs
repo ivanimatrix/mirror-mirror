@@ -132,6 +132,8 @@ impl SourceCfg {
             remote_path: self.remote_path.clone(),
             remember_pw: self.remember_pw,
             last_used: None,
+            group: String::new(),
+            color: None,
         }
     }
 

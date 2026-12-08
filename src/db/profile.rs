@@ -2,9 +2,9 @@
 //!
 //! Un perfil contiene únicamente datos no sensibles: motor, host, puerto,
 //! usuario, base de datos y configuración del túnel SSH. Las contraseñas y las
-//! frases de paso **nunca** se serializan; viven en el llavero del sistema
-//! (Secret Service en Linux, Llavero de acceso en macOS, Administrador de
-//! credenciales en Windows).
+//! frases de paso **nunca** se serializan; se guardan a través de
+//! [`crate::vault::SecretStore`] (el llavero del sistema, o un respaldo solo en
+//! memoria si el daemon de secretos no está disponible).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,8 +14,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::{DbEngine, DbError};
 
-/// Servicio usado en el llavero del sistema.
-const KEYRING_SERVICE: &str = "mirror-mirror-db";
 /// Archivo de perfiles (sin secretos).
 const PROFILES_FILE: &str = "db_profiles.json";
 /// Tiempo de conexión por defecto, en segundos.
@@ -109,6 +107,15 @@ pub struct DbProfile {
     /// Frase de paso de la clave SSH, solo en memoria.
     #[serde(skip)]
     pub ssh_passphrase: Option<String>,
+    /// Grupo o carpeta lógica para organizar el gestor de conexiones.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    /// Color o etiqueta libre del perfil.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Última conexión, como «AAAA-MM-DD HH:MM».
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used: Option<String>,
 }
 
 impl std::fmt::Debug for DbProfile {
@@ -133,6 +140,9 @@ impl std::fmt::Debug for DbProfile {
             .field("password", &redacted(&self.password))
             .field("ssh_password", &redacted(&self.ssh_password))
             .field("ssh_passphrase", &redacted(&self.ssh_passphrase))
+            .field("group", &self.group)
+            .field("color", &self.color)
+            .field("last_used", &self.last_used)
             .finish()
     }
 }
@@ -169,6 +179,9 @@ impl DbProfile {
             password: None,
             ssh_password: None,
             ssh_passphrase: None,
+            group: String::new(),
+            color: None,
+            last_used: None,
         }
     }
 
@@ -196,36 +209,29 @@ impl SecretKind {
     }
 }
 
-fn keyring_entry(profile_id: &str, kind: SecretKind) -> Result<keyring::Entry, DbError> {
-    keyring::Entry::new(
-        KEYRING_SERVICE,
-        &format!("db:{profile_id}:{}", kind.suffix()),
-    )
-    .map_err(|e| DbError::Keyring(e.to_string()))
+fn keyring_account(profile_id: &str, kind: SecretKind) -> String {
+    crate::vault::database_key(profile_id, kind.suffix())
 }
 
 /// Guarda un secreto en el llavero del sistema.
 pub fn store_secret(profile_id: &str, kind: SecretKind, secret: &str) -> Result<(), DbError> {
-    keyring_entry(profile_id, kind)?
-        .set_password(secret)
-        .map_err(|e| DbError::Keyring(e.to_string()))
+    crate::vault::DB_SECRETS
+        .store(&keyring_account(profile_id, kind), secret)
+        .map_err(|error| DbError::Keyring(error.to_string()))
 }
 
 /// Lee un secreto del llavero. `Ok(None)` si no existe.
 pub fn load_secret(profile_id: &str, kind: SecretKind) -> Result<Option<String>, DbError> {
-    match keyring_entry(profile_id, kind)?.get_password() {
-        Ok(secret) => Ok(Some(secret)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(DbError::Keyring(e.to_string())),
-    }
+    crate::vault::DB_SECRETS
+        .load(&keyring_account(profile_id, kind))
+        .map_err(|error| DbError::Keyring(error.to_string()))
 }
 
 /// Borra un secreto. No falla si no existía.
 pub fn delete_secret(profile_id: &str, kind: SecretKind) -> Result<(), DbError> {
-    match keyring_entry(profile_id, kind)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(DbError::Keyring(e.to_string())),
-    }
+    crate::vault::DB_SECRETS
+        .delete(&keyring_account(profile_id, kind))
+        .map_err(|error| DbError::Keyring(error.to_string()))
 }
 
 /// Borra todos los secretos asociados a un perfil.
@@ -240,27 +246,9 @@ pub fn delete_all_secrets(profile_id: &str) -> Result<(), DbError> {
     Ok(())
 }
 
-/// Carpeta de datos del programa. Conserva el nombre interno «cotejo» para
-/// compartir ubicación con las sesiones y sitios ya existentes.
+/// Carpeta de datos del programa (definida en la bóveda común).
 fn config_dir() -> Option<PathBuf> {
-    if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(x).join("cotejo"));
-    }
-    if cfg!(windows) {
-        if let Some(a) = std::env::var_os("APPDATA") {
-            return Some(PathBuf::from(a).join("cotejo"));
-        }
-    }
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)?;
-    Some(if cfg!(target_os = "macos") {
-        home.join("Library")
-            .join("Application Support")
-            .join("cotejo")
-    } else {
-        home.join(".config").join("cotejo")
-    })
+    crate::vault::config_dir()
 }
 
 fn profiles_file() -> Option<PathBuf> {
@@ -338,6 +326,24 @@ mod tests {
         let json = serde_json::to_string(&profile).expect("serializar perfil");
         let restored: DbProfile = serde_json::from_str(&json).expect("deserializar perfil");
         assert_eq!(restored, profile);
+    }
+
+    #[test]
+    fn los_perfiles_antiguos_siguen_cargando() {
+        let json = r#"{
+            "id": "perfil-1",
+            "name": "Ventas",
+            "engine": "Postgres",
+            "host": "db.example.com",
+            "port": 5432,
+            "user": "app",
+            "database": "ventas"
+        }"#;
+        let profile: DbProfile = serde_json::from_str(json).expect("perfil antiguo");
+        assert_eq!(profile.id, "perfil-1");
+        assert!(profile.group.is_empty());
+        assert!(profile.color.is_none());
+        assert!(profile.last_used.is_none());
     }
 
     #[test]

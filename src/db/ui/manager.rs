@@ -480,7 +480,7 @@ impl DbUiState {
         self.status = format!("Perfil '{}' cargado en {}.", profile.name, side.label());
     }
 
-    fn delete_manager_profile(&mut self, index: usize, ctx: &egui::Context) {
+    pub(super) fn delete_manager_profile(&mut self, index: usize, ctx: &egui::Context) {
         if index >= self.profiles.len() {
             return;
         }

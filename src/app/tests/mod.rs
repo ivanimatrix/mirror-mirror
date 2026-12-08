@@ -8,3 +8,4 @@ mod common;
 mod delete;
 mod ui;
 mod units;
+mod vault;

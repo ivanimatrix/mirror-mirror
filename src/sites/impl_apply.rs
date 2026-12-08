@@ -10,7 +10,7 @@ impl App {
             return;
         };
         let mut p = site.clone();
-        p.name = format!("sitio:{}", site.name);
+        p.name = crate::vault::site_key(&site.name);
         let cfg = if left {
             &mut self.cfg_l
         } else {
@@ -50,7 +50,7 @@ impl App {
         let mut name = String::new();
         if let Some(s) = index.and_then(|i| self.sites.get(i)) {
             let mut p = s.clone();
-            p.name = format!("sitio:{}", s.name);
+            p.name = crate::vault::site_key(&s.name);
             let _ = cfg.apply_profile(&p); // también rellena la contraseña guardada
             name = s.name.clone();
         }
@@ -91,7 +91,7 @@ impl App {
             return;
         }
 
-        let key = format!("sitio:{name}");
+        let key = crate::vault::site_key(&name);
         let old_name = ed
             .index
             .and_then(|i| self.sites.get(i))
@@ -118,7 +118,7 @@ impl App {
                     // Campo vacío: se conserva la contraseña que ya hubiera (también al renombrar).
                     let existing = profiles::load_secret(&key).ok().flatten().or_else(|| {
                         old_name.as_ref().filter(|o| **o != name).and_then(|o| {
-                            profiles::load_secret(&format!("sitio:{o}")).ok().flatten()
+                            profiles::load_secret(&crate::vault::site_key(o)).ok().flatten()
                         })
                     });
                     match existing {
@@ -137,7 +137,7 @@ impl App {
         }
         if let Some(o) = &old_name {
             if *o != name {
-                let _ = profiles::delete_secret(&format!("sitio:{o}"));
+                let _ = profiles::delete_secret(&crate::vault::site_key(o));
             }
         }
         p.remember_pw = remember;
@@ -155,12 +155,12 @@ impl App {
         };
     }
 
-    pub(super) fn delete_site(&mut self, i: usize) {
+    pub(crate) fn delete_site(&mut self, i: usize) {
         if i >= self.sites.len() {
             return;
         }
         let name = self.sites[i].name.clone();
-        let _ = profiles::delete_secret(&format!("sitio:{name}"));
+        let _ = profiles::delete_secret(&crate::vault::site_key(&name));
         self.sites.remove(i);
         self.msg = match profiles::save_sites(&self.sites) {
             Ok(()) => format!("Sitio «{name}» borrado"),
@@ -240,7 +240,7 @@ impl App {
         }
         let name = self.sessions[i].name.clone();
         for tag in ["izq", "der"] {
-            let _ = profiles::delete_secret(&format!("sesion:{name}:{tag}"));
+            let _ = profiles::delete_secret(&crate::vault::session_key(&name, tag));
         }
         self.sessions.remove(i);
         self.msg = match profiles::save_sessions(&self.sessions) {

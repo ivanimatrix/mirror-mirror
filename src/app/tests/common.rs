@@ -108,3 +108,15 @@ pub(super) fn ui_click(
         dialog,
     );
 }
+
+pub(super) fn ui_vault(app: &mut App, ctx: &egui::Context) {
+    install_fonts(ctx);
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1200.0, 900.0),
+        )),
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.vault_window(ctx));
+}

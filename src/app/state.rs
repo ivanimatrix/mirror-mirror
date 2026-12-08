@@ -177,6 +177,11 @@ impl App {
             site_testing: false,
             site_test: None,
             site_test_rx: None,
+            vault_open: false,
+            vault_search: String::new(),
+            vault_selected: None,
+            vault_confirm_delete: None,
+            vault_msg: None,
         }
     }
 
@@ -349,7 +354,7 @@ impl App {
         label: &str,
         warnings: &mut Vec<String>,
     ) -> Profile {
-        let key = format!("sesion:{session}:{tag}");
+        let key = vault::session_key(session, tag);
         let mut p = cfg.to_profile(&key);
         if cfg.kind == SrcKind::Local {
             p.remember_pw = false;

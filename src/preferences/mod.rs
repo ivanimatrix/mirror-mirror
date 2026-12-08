@@ -1,6 +1,5 @@
 //! Preferencias de la aplicación: tema, fuente del árbol y su persistencia.
 
-use crate::profiles;
 use crate::App;
 use eframe::egui::{
     self, vec2, Align, Align2, Color32, Frame, Layout, Margin, RichText, Slider, Stroke, Ui,
@@ -82,7 +81,7 @@ pub(crate) struct SystemFont {
 }
 
 fn preferences_file() -> Option<PathBuf> {
-    profiles::config_dir().map(|dir| dir.join("preferences.json"))
+    crate::vault::config_dir().map(|dir| dir.join("preferences.json"))
 }
 
 impl Preferences {

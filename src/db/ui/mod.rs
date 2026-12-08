@@ -153,6 +153,27 @@ impl DbUiState {
         self.apply_window(ctx);
     }
 
+    /// Perfiles guardados (sin secretos), para el gestor unificado.
+    pub fn profiles(&self) -> &[DbProfile] {
+        &self.profiles
+    }
+
+    /// Abre el administrador de conexiones en un perfil concreto.
+    pub fn open_manager_for(&mut self, id: &str) {
+        self.manager_open = true;
+        self.manager_delete = None;
+        if let Some(index) = self.profiles.iter().position(|profile| profile.id == id) {
+            self.manager_selected = Some(index);
+        }
+    }
+
+    /// Elimina un perfil y sus secretos desde fuera del administrador.
+    pub fn delete_profile_by_id(&mut self, id: &str, ctx: &egui::Context) {
+        if let Some(index) = self.profiles.iter().position(|profile| profile.id == id) {
+            self.delete_manager_profile(index, ctx);
+        }
+    }
+
     /// Abre el administrador de conexiones.
     pub fn open_manager(&mut self) {
         self.manager_open = true;
