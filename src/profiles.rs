@@ -39,7 +39,7 @@ pub struct Profile {
 
 /// Carpeta de datos del programa. Conserva el nombre interno «cotejo» (el nombre
 /// original del programa) para no perder las sesiones y sitios ya guardados.
-fn config_dir() -> Option<PathBuf> {
+pub(crate) fn config_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
         // En Windows se usa siempre %APPDATA% (como indica el README), incluso

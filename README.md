@@ -21,7 +21,7 @@ Comparador de carpetas y archivos, de código abierto y escrito en Rust, inspira
 - Comprobación automática de nuevas versiones al abrir el programa, con descarga e instalación desde el propio aviso cuando el sistema lo permite.
 - La lista de carpetas distingue con otro color y otro icono los archivos que **solo difieren en metadatos** (fecha o permisos) o **solo en saltos de línea**.
 - En la vista de archivo: **Buscar** e **Ir a línea** en cada lado (los dos archivos se desplazan juntos), y los controles de cada archivo están en su propio panel.
-- Tema claro y oscuro.
+- Tema claro y oscuro, configurable en **Archivo → Preferencias**.
 - **Carga optimizada**: las dos carpetas se listan en paralelo, los archivos locales se comparan en paralelo leyendo cada uno una sola vez, las conexiones a servidores se establecen a la vez y los dos archivos de una comparación se cargan simultáneamente sin calcular el resaltado. La escritura no bloquea la interfaz: el texto se actualiza al instante y las diferencias se recalculan al hacer una pausa.
 
 ## Descargar
@@ -106,6 +106,16 @@ mirror-mirror carpeta_izq carpeta_der # compara dos carpetas al abrir
 - En el texto, **doble clic** elige la palabra bajo el cursor. **Clic en el margen** (número de línea) o **Ctrl+clic** elige filas completas para pasarlas al otro lado, y **doble clic en el margen** elige el bloque entero. Los botones centrales **→ / ←** pasan el bloque completo.
 - **↑ Anterior / ↓ Siguiente** (o **F4** / **Mayús+F4**, **Alt+↓** / **Alt+↑**) recorren las diferencias de un archivo desplazando la vista; la diferencia actual se enmarca en naranja y el contador indica «Diferencia 3 de 12». Al llegar a la última, vuelve a la primera.
 - **Ver: Todo el código / Solo diferencias** cambia lo que se muestra. En «Solo diferencias» las líneas iguales se agrupan en una barra «⋯ N líneas iguales»; un clic la despliega. La edición funciona igual en ambos modos. Al pasar cambios, las líneas pasadas se marcan en turquesa y siguen visibles.
+
+## Preferencias
+
+**Archivo → Preferencias** abre una ventana fija centrada con un panel de secciones a la izquierda y las opciones de la sección a la derecha.
+
+- **General → Apariencia**: elige el tema **Claro** u **Oscuro**. El cambio se aplica al instante.
+- **Comparar Carpetas**: elige una **fuente instalada en el sistema** (o la predeterminada) y su **tamaño** entre 8 y 24 puntos. La fuente y el tamaño se aplican a las filas del árbol y de la tabla del comparador de carpetas, en los dos paneles, con una vista previa en la propia ventana. El peso y la fecha se recolocan automáticamente para seguir siendo legibles con fuentes grandes.
+- **Comparar archivos**: elige una **fuente monoespaciada** instalada en el sistema (o la predeterminada) y su **tamaño**. Se aplica al texto y a los números de línea de la vista de comparación de archivos.
+
+Los cambios se guardan en `preferences.json` dentro de la carpeta de configuración, por lo que se recuerdan al volver a abrir la aplicación.
 
 ## Actualizaciones
 

@@ -28,6 +28,8 @@ image = "0.25"
 # Expresiones regulares para patrones de exclusión glob
 regex = "1"
 ignore = "0.4.35"
+# Lectura del nombre de familia de las fuentes del sistema para el árbol.
+ttf-parser = "0.25"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "mysql", "sqlite", "sqlite-bundled", "chrono", "bigdecimal", "uuid", "json"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "net", "io-util", "macros", "time"] }
 async-trait = "0.1"

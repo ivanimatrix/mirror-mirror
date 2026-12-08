@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-const DIFF_ROW_H: f32 = 19.0;
+const DEFAULT_DIFF_ROW_H: f32 = 19.0;
 const GUTTER: f32 = 58.0;
 const HISTORY_MAX: usize = 50;
 /// Memoria máxima del historial de deshacer/rehacer por vista.
@@ -789,6 +789,12 @@ impl DiffView {
     pub fn current_hunk(&self) -> Option<usize> {
         self.nav_row
             .and_then(|r| self.hunks.iter().position(|h| r >= h.0 && r < h.1))
+    }
+
+    /// Invalida las alturas cacheadas del ajuste de líneas. Se usa al cambiar
+    /// la fuente o el tamaño de la vista de archivos.
+    pub fn invalidate_layout(&mut self) {
+        self.wrap_cache = None;
     }
 
     /// Calcula qué filas se dibujan. En «Solo diferencias» se conservan las filas con
@@ -1945,23 +1951,45 @@ enum Ev {
     Expand(usize, usize),
 }
 
+/// Dibuja la vista alineada editable con la fuente predeterminada.
+#[cfg(test)]
+pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> DiffAction {
+    let font = FontId::monospace(13.0);
+    paint_diff_with_font(ui, d, can_l, can_r, &font)
+}
+
 /// Dibuja la vista alineada editable: texto, cursor, selección de texto y de
 /// filas, flechas de fusión y búsqueda. También procesa el teclado cuando el
 /// editor tiene el foco.
-pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> DiffAction {
+pub fn paint_diff_with_font(
+    ui: &mut Ui,
+    d: &mut DiffView,
+    can_l: bool,
+    can_r: bool,
+    font: &FontId,
+) -> DiffAction {
     let dark = ui.visuals().dark_mode;
     let fg = ui.visuals().text_color();
     let dim = ui.visuals().weak_text_color();
     let acc = if dark { Color32::from_rgb(79, 134, 247) } else { Color32::from_rgb(45, 100, 220) };
-    let font = FontId::monospace(13.0);
+    let row_h = (DEFAULT_DIFF_ROW_H + (font.size - 13.0) * 1.5).max(DEFAULT_DIFF_ROW_H);
     let a = if dark { 58 } else { 55 };
     let red = Color32::from_rgba_unmultiplied(255, 80, 80, a);
     let green = Color32::from_rgba_unmultiplied(60, 190, 120, a);
     let empty = Color32::from_rgba_unmultiplied(128, 128, 128, 18);
     let selected = Color32::from_rgba_unmultiplied(79, 134, 247, if dark { 60 } else { 50 });
     let text_sel_bg = Color32::from_rgba_unmultiplied(79, 134, 247, if dark { 90 } else { 70 });
-    let gut = if d.editable { GUTTER } else { 2.0 };
-    let text_off = 48.0;
+    // La columna de números crece con la fuente para no invadir el texto.
+    let gut = if d.editable {
+        GUTTER.max(font.size * 3.4)
+    } else {
+        2.0
+    };
+    let text_off = if d.editable {
+        (gut - 10.0).max(38.0)
+    } else {
+        48.0
+    };
     let focus_id = ui.id().with("diff_editor_focus");
     // Hay que registrar el foco como un widget de este fotograma; si no, egui lo
     // descarta al final del pase y el teclado deja de llegar al editor.
@@ -2035,7 +2063,7 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                         match text {
                             Some(t) if !t.is_empty() => ui
                                 .fonts(|f| {
-                                    f.layout_job(wrapped_job(t, &font, Color32::WHITE, ww))
+                                    f.layout_job(wrapped_job(t, font, Color32::WHITE, ww))
                                 })
                                 .size()
                                 .y,
@@ -2061,9 +2089,9 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                                     .map(String::as_str)
                                     .map(|t| wrap_h(Some(t)))
                                     .unwrap_or(0.0);
-                                lh.max(rh).max(DIFF_ROW_H - 2.0) + 2.0
+                                lh.max(rh).max(row_h - 2.0) + 2.0
                             }
-                            Item::Gap { .. } => DIFF_ROW_H,
+                            Item::Gap { .. } => row_h,
                         };
                         acc += h;
                         prefix.push(acc);
@@ -2079,19 +2107,19 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
     let height_at = |vi: usize| -> f32 {
         match &wrap_prefix {
             Some(p) => p[vi + 1] - p[vi],
-            None => DIFF_ROW_H,
+            None => row_h,
         }
     };
     let total_h = || -> f32 {
         match &wrap_prefix {
             Some(p) => p.last().copied().unwrap_or(0.0),
-            None => d.items.len() as f32 * DIFF_ROW_H,
+            None => d.items.len() as f32 * row_h,
         }
     };
     let offset_at = |idx: usize| -> f32 {
         match &wrap_prefix {
             Some(p) => p[idx.min(p.len().saturating_sub(1))],
-            None => idx as f32 * DIFF_ROW_H,
+            None => idx as f32 * row_h,
         }
     };
 
@@ -2148,9 +2176,9 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                             (i, p[i])
                         }
                         None => {
-                            let i = ((viewport.min.y / DIFF_ROW_H).floor().max(0.0) as usize)
+                            let i = ((viewport.min.y / row_h).floor().max(0.0) as usize)
                                 .min(dv.items.len());
-                            (i, i as f32 * DIFF_ROW_H)
+                            (i, i as f32 * row_h)
                         }
                     };
                     ui.add_space(top);
@@ -2245,7 +2273,7 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                             if let Some(ww) = wrap_w {
                                 let galley = p.layout_job(wrapped_job(
                                     text,
-                                    &font,
+                                    font,
                                     Color32::WHITE,
                                     ww,
                                 ));
@@ -2276,8 +2304,8 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                                 );
                             }
                         }
-                        paint_line(&p, lr, lbg, lno.zip(ltxt), app_l, sp_l, dark, fg, dim, &font, wrap_w, x_off);
-                        paint_line(&p, rr, rbg, rno.zip(rtxt), app_r, sp_r, dark, fg, dim, &font, wrap_w, x_off);
+                        paint_line(&p, lr, lbg, lno.zip(ltxt), app_l, sp_l, dark, fg, dim, font, text_off, wrap_w, x_off);
+                        paint_line(&p, rr, rbg, rno.zip(rtxt), app_r, sp_r, dark, fg, dim, font, text_off, wrap_w, x_off);
                         // Coincidencias de la búsqueda (amarillo) y línea a la que se saltó (contorno)
                         let found = |s: &Search, row: usize| -> (bool, bool) {
                             if !s.open || s.query.is_empty() {
@@ -2333,7 +2361,7 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                                     if let Some(ww) = wrap_w {
                                         let galley = pc.layout_job(wrapped_job(
                                             text,
-                                            &font,
+                                            font,
                                             Color32::WHITE,
                                             ww,
                                         ));
@@ -2410,7 +2438,7 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
                                 let galley = ui.fonts(|f| {
                                     f.layout_job(wrapped_job(
                                         t,
-                                        &font,
+                                        font,
                                         Color32::WHITE,
                                         ww,
                                     ))
@@ -2496,8 +2524,8 @@ pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> Di
 
                         // Flechas para pasar el bloque completo
                         if let Ok(h) = dv.hunks.binary_search_by_key(&i, |h| h.0) {
-                            let b_right = Rect::from_min_size(pos2(gr.left() + 3.0, gr.top() + 1.0), vec2(24.0, DIFF_ROW_H - 2.0));
-                            let b_left = Rect::from_min_size(pos2(gr.left() + 31.0, gr.top() + 1.0), vec2(24.0, DIFF_ROW_H - 2.0));
+                            let b_right = Rect::from_min_size(pos2(gr.left() + 3.0, gr.top() + 1.0), vec2(24.0, row_h - 2.0));
+                            let b_left = Rect::from_min_size(pos2(gr.left() + 31.0, gr.top() + 1.0), vec2(24.0, row_h - 2.0));
                             let btns = [
                                 (b_right, Icon::ArrowR, true, can_r, "Pasar este bloque a la derecha"),
                                 (b_left, Icon::ArrowL, false, can_l, "Pasar este bloque a la izquierda"),
@@ -2699,6 +2727,7 @@ fn paint_line(
     fg: Color32,
     dim: Color32,
     font: &FontId,
+    text_off: f32,
     wrap: Option<f32>,
     x_off: f32,
 ) {
@@ -2708,14 +2737,15 @@ fn paint_line(
         p.rect_filled(Rect::from_min_size(r.min, vec2(3.0, r.height())), 0.0, Color32::from_rgb(0, 190, 200));
     }
     if let Some((n, s)) = line {
+        let num_right = r.left() + text_off - 8.0;
         let (num_pos, num_align) = if wrap.is_some() {
-            (pos2(r.left() + 40.0, r.top() + 2.0), Align2::RIGHT_TOP)
+            (pos2(num_right, r.top() + 2.0), Align2::RIGHT_TOP)
         } else {
-            (pos2(r.left() + 40.0, r.center().y), Align2::RIGHT_CENTER)
+            (pos2(num_right, r.center().y), Align2::RIGHT_CENTER)
         };
         p.text(num_pos, num_align, n.to_string(), font.clone(), dim);
-        let text_x = r.left() + 48.0 - x_off;
-        let clip = Rect::from_min_max(pos2(r.left() + 48.0, r.top()), r.right_bottom());
+        let text_x = r.left() + text_off - x_off;
+        let clip = Rect::from_min_max(pos2(r.left() + text_off, r.top()), r.right_bottom());
         let pc = p.with_clip_rect(clip);
         if let Some(ww) = wrap {
             let mut job = egui::text::LayoutJob::default();
@@ -3041,7 +3071,7 @@ mod tests {
         let (_, _, hs) = d.wrap_cache.as_ref().expect("sin caché de alturas");
         let primera = hs[1] - hs[0];
         assert!(
-            primera > DIFF_ROW_H * 2.0,
+            primera > DEFAULT_DIFF_ROW_H * 2.0,
             "la línea larga debe ocupar varias filas visuales: {primera}"
         );
         // Con ajuste activo no queda desplazamiento horizontal.

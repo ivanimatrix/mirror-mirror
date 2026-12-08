@@ -42,6 +42,7 @@ enum MenuAct {
     NewDatabaseConnection,
     ShowGeneralInfo,
     CheckUpdates,
+    Preferences,
     Load(usize, bool),
     // Sesiones
     SaveSession,
@@ -96,6 +97,11 @@ impl App {
                 }
                 if ui.button("Administrar sesiones…").clicked() {
                     act = Some(MenuAct::ManageSessions);
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui.button("Preferencias").clicked() {
+                    act = Some(MenuAct::Preferences);
                     ui.close_menu();
                 }
                 ui.separator();
@@ -158,17 +164,6 @@ impl App {
                     ui.close_menu();
                 }
             });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let label = if self.dark {
-                    "Tema claro"
-                } else {
-                    "Tema oscuro"
-                };
-                if ui.button(label).clicked() {
-                    self.dark = !self.dark;
-                    crate::apply_style(ui.ctx(), self.dark);
-                }
-            });
         });
 
         let ctx = ui.ctx().clone();
@@ -214,6 +209,10 @@ impl App {
             Some(MenuAct::NewDatabaseConnection) => self.db_ui.open_new_connection(),
             Some(MenuAct::ShowGeneralInfo) => self.show_help = true,
             Some(MenuAct::CheckUpdates) => self.updates.check(&ctx, true),
+            Some(MenuAct::Preferences) => {
+                self.show_preferences = true;
+                self.preferences_error = None;
+            }
             Some(MenuAct::Load(i, left)) => {
                 self.db_compare_open = false;
                 self.db_ui.leave();

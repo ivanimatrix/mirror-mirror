@@ -5,7 +5,7 @@
 //! cualquier archivo (local o remoto), no solo al que salió de la comparación de carpetas.
 
 use crate::analysis::FileInfo;
-use crate::diffview::{paint_diff, DiffAction, DiffView};
+use crate::diffview::{paint_diff_with_font, DiffAction, DiffView};
 use crate::highlight;
 use crate::icons::{icon_button, icon_only, Icon};
 use crate::profiles::Profile;
@@ -1317,6 +1317,7 @@ impl App {
         let (can_l, can_r) = (lref.spec.writable(), rref.spec.writable());
         let (lkey, rkey) = (lref.key(), rref.key());
         let diff_highlight = self.diff_highlight;
+        let file_font = self.file_font();
         let hl_pending = self.tabs[ti].hl_rx.is_some();
         // Con un diálogo encima no se edita el archivo que queda detrás.
         let modal_open = self.tab_confirm.is_some()
@@ -1331,6 +1332,7 @@ impl App {
             || self.show_shortcuts
             || self.show_about
             || self.show_help
+            || self.show_preferences
             || self.updates.is_open();
 
         // Último guardado de alguno de estos archivos que se puede deshacer.
@@ -1594,7 +1596,7 @@ impl App {
                     );
                     // La misma vista alineada sirve para ver las diferencias y editar.
                     if !modal_open {
-                        act = paint_diff(ui, d, can_l, can_r);
+                        act = paint_diff_with_font(ui, d, can_l, can_r, &file_font);
                     }
                 }
             }

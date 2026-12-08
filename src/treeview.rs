@@ -20,7 +20,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-const TREE_ROW_H: f32 = 27.0;
 const TREE_INDENT: f32 = 16.0;
 
 /// Carga el matcher de .gitignore desde la raíz del repositorio.
@@ -814,6 +813,8 @@ impl App {
         // Enlace entre paneles: cada lado pide desplazar al contraparte.
         let mut link_right: Option<PathBuf> = None;
         let mut link_left: Option<PathBuf> = None;
+        let tree_font = self.tree_font();
+        let tree_row_h = (27.0 + (tree_font.size - 13.0) * 1.9).max(24.0);
         ui.columns(2, |c| {
             tree_side(
                 &mut c[0],
@@ -834,6 +835,8 @@ impl App {
                 &mut actions,
                 only_diff,
                 &mut link_right,
+                &tree_font,
+                tree_row_h,
                 #[cfg(test)]
                 &mut self.dbg.rows,
             );
@@ -856,6 +859,8 @@ impl App {
                 &mut actions,
                 only_diff,
                 &mut link_left,
+                &tree_font,
+                tree_row_h,
                 #[cfg(test)]
                 &mut self.dbg.rows,
             );
@@ -992,6 +997,8 @@ fn tree_side(
     actions: &mut TreeActions,
     only_diff: bool,
     link: &mut Option<PathBuf>,
+    font: &FontId,
+    row_h: f32,
     #[cfg(test)]
     dbg_rows: &mut Vec<egui::Rect>,
 ) {
@@ -1158,7 +1165,7 @@ fn tree_side(
         visible
             .iter()
             .position(|&i| t.rows[i].rel == *rel)
-            .map(|row| (row as f32 * TREE_ROW_H - ui.available_height() / 2.0).max(0.0))
+            .map(|row| (row as f32 * row_h - ui.available_height() / 2.0).max(0.0))
     });
     if scroll_offset.is_some() {
         // Solo se consuma cuando la fila ya está cargada y visible.
@@ -1184,7 +1191,6 @@ fn tree_side(
     ui.push_id(id, |ui| {
         let fg = ui.visuals().text_color();
         let dim = ui.visuals().weak_text_color();
-        let font = FontId::proportional(13.0);
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let mut area = egui::ScrollArea::vertical()
@@ -1193,11 +1199,11 @@ fn tree_side(
             if let Some(off) = scroll_offset {
                 area = area.vertical_scroll_offset(off);
             }
-            area.show_rows(ui, TREE_ROW_H, visible.len(), |ui, range| {
+            area.show_rows(ui, row_h, visible.len(), |ui, range| {
                 for &i in &visible[range] {
                     let r = &t.rows[i];
                     let (rect, resp) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), TREE_ROW_H),
+                        vec2(ui.available_width(), row_h),
                         Sense::click_and_drag(),
                     );
                     #[cfg(test)]
@@ -1239,21 +1245,10 @@ fn tree_side(
                         _ if has_diff => status_text(Status::Different, dark),
                         _ => fg,
                     };
-                    paint_side(
+                    let meta_left = paint_side(
                         &p, rect, &name, r.depth, r.is_dir, open, &meta, false, has_diff, fg, dim,
-                        &font, name_col,
+                        font, name_col, true,
                     );
-                    // Las carpetas no tienen un tamaño propio: el hueco de la
-                    // columna de tamaño se marca con una raya, como en el mockup.
-                    if r.is_dir {
-                        p.text(
-                            egui::pos2(rect.right() - 120.0, rect.center().y),
-                            egui::Align2::RIGHT_CENTER,
-                            "—",
-                            font.clone(),
-                            dim,
-                        );
-                    }
                     // Galón de despliegue para las carpetas (el icono de carpeta
                     // también alterna, de modo que no se pierde el clic habitual).
                     if r.is_dir {
@@ -1301,7 +1296,7 @@ fn tree_side(
                         };
                         let col = name_col;
                         let icon_rect = egui::Rect::from_center_size(
-                            egui::pos2(rect.right() - 196.0, rect.center().y),
+                            egui::pos2(meta_left - 16.0, rect.center().y),
                             vec2(12.0, 12.0),
                         );
                         paint_icon(&p, icon_rect, glyph, col);

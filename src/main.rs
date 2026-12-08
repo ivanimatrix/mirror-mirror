@@ -14,6 +14,7 @@ pub mod sites;
 mod tabs;
 mod treeview;
 mod update;
+mod preferences;
 
 use chrono;
 use eframe::egui::{
@@ -37,7 +38,10 @@ use std::time::{Instant, SystemTime};
 use tabs::{ExtChange, FileRef, FileTab, PathPrompt, PendingSave, TabConfirm};
 use treeview::{SideTree, TreeMsg};
 
-const ROW_H: f32 = 27.0;
+/// Nombre de la familia de egui que se registra para la fuente del árbol.
+pub(crate) const TREE_FONT_FAMILY: &str = "tree-font";
+/// Nombre de la familia de egui que se registra para la fuente de archivos.
+pub(crate) const FILE_FONT_FAMILY: &str = "file-font";
 
 fn main() -> eframe::Result<()> {
     let icon = load_icon();
@@ -53,9 +57,36 @@ fn main() -> eframe::Result<()> {
         "Mirror Mirror",
         options,
         Box::new(|cc| {
-            install_fonts(&cc.egui_ctx);
-            apply_style(&cc.egui_ctx, true);
-            Ok(Box::new(App::new()))
+            let mut preferences = preferences::Preferences::load();
+            let (tree_loaded, file_loaded) = install_fonts_with(
+                &cc.egui_ctx,
+                preferences
+                    .tree_font_path
+                    .as_deref()
+                    .map(|path| (path, preferences.tree_font_index)),
+                preferences
+                    .file_font_path
+                    .as_deref()
+                    .map(|path| (path, preferences.file_font_index)),
+            );
+            let mut changed = false;
+            if preferences.tree_font_path.is_some() && !tree_loaded {
+                preferences.tree_font_path = None;
+                preferences.tree_font_name = None;
+                preferences.tree_font_index = 0;
+                changed = true;
+            }
+            if preferences.file_font_path.is_some() && !file_loaded {
+                preferences.file_font_path = None;
+                preferences.file_font_name = None;
+                preferences.file_font_index = 0;
+                changed = true;
+            }
+            if changed {
+                let _ = preferences.save();
+            }
+            apply_style(&cc.egui_ctx, preferences.dark);
+            Ok(Box::new(App::with_preferences(preferences)))
         }),
     )
 }
@@ -102,7 +133,18 @@ fn accent(dark: bool) -> Color32 {
 }
 
 /// Fuente negrita real para metadatos y jerarquía (egui no trae bold).
+#[cfg(test)]
 fn install_fonts(ctx: &egui::Context) {
+    let _ = install_fonts_with(ctx, None, None);
+}
+
+/// Instala las fuentes de la interfaz y las fuentes personalizadas del árbol y
+/// de la comparación de archivos. Devuelve si cada una se pudo cargar.
+fn install_fonts_with(
+    ctx: &egui::Context,
+    tree_font: Option<(&str, u32)>,
+    file_font: Option<(&str, u32)>,
+) -> (bool, bool) {
     let mut defs = egui::FontDefinitions::default();
     defs.font_data.insert(
         "ui-bold".to_owned(),
@@ -112,7 +154,43 @@ fn install_fonts(ctx: &egui::Context) {
         egui::FontFamily::Name("ui-bold".into()),
         vec!["ui-bold".to_owned(), "Ubuntu-Light".to_owned()],
     );
+
+    fn add_custom(
+        defs: &mut egui::FontDefinitions,
+        source: Option<(&str, u32)>,
+        slot: &str,
+        family: &str,
+        fallback: &str,
+    ) -> bool {
+        let Some((path, index)) = source else {
+            return false;
+        };
+        let Ok(bytes) = std::fs::read(path) else {
+            return false;
+        };
+        if ttf_parser::Face::parse(&bytes, index).is_err() {
+            return false;
+        }
+        let mut data = egui::FontData::from_owned(bytes);
+        data.index = index;
+        defs.font_data.insert(slot.to_owned(), data);
+        defs.families.insert(
+            egui::FontFamily::Name(family.into()),
+            vec![slot.to_owned(), fallback.to_owned()],
+        );
+        true
+    }
+
+    let tree_loaded = add_custom(
+        &mut defs,
+        tree_font,
+        "tree-font",
+        TREE_FONT_FAMILY,
+        "Ubuntu-Light",
+    );
+    let file_loaded = add_custom(&mut defs, file_font, "file-font", FILE_FONT_FAMILY, "Hack");
     ctx.set_fonts(defs);
+    (tree_loaded, file_loaded)
 }
 
 fn apply_style(ctx: &egui::Context, dark: bool) {
@@ -1794,6 +1872,28 @@ struct App {
     help_tab: usize,
     /// Comprobación y descarga de actualizaciones.
     updates: update::UpdateUi,
+    /// Ventana de preferencias y sección seleccionada.
+    show_preferences: bool,
+    preferences_section: usize,
+    preferences_error: Option<String>,
+    /// Fuente elegida para el árbol de carpetas.
+    tree_font_path: Option<String>,
+    tree_font_name: Option<String>,
+    tree_font_index: u32,
+    tree_font_size: f32,
+    tree_font_loaded: bool,
+    /// Fuente elegida para la comparación de archivos.
+    file_font_path: Option<String>,
+    file_font_name: Option<String>,
+    file_font_index: u32,
+    file_font_size: f32,
+    file_font_loaded: bool,
+    /// Fuentes detectadas en el sistema (se cargan al abrir la sección).
+    font_choices: Option<Vec<preferences::SystemFont>>,
+    font_scan_rx: Option<Receiver<Vec<preferences::SystemFont>>>,
+    font_scanning: bool,
+    /// Hay fuentes nuevas esperando a que egui las aplique en el próximo fotograma.
+    fonts_pending: bool,
     /// Filtro de la lista de sitios.
     site_search: String,
     /// Sitio seleccionado en el administrador.
@@ -1805,7 +1905,41 @@ struct App {
 }
 
 impl App {
+    #[cfg(test)]
     fn new() -> Self {
+        Self::with_preferences(preferences::Preferences::default())
+    }
+
+    fn with_preferences(preferences: preferences::Preferences) -> Self {
+        let preferences::Preferences {
+            dark,
+            tree_font_path,
+            tree_font_name,
+            tree_font_index,
+            tree_font_size,
+            file_font_path,
+            file_font_name,
+            file_font_index,
+            file_font_size,
+        } = preferences;
+        let tree_font_name = tree_font_name.or_else(|| {
+            tree_font_path.as_ref().and_then(|path| {
+                Path::new(path)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .map(str::to_string)
+            })
+        });
+        let file_font_name = file_font_name.or_else(|| {
+            file_font_path.as_ref().and_then(|path| {
+                Path::new(path)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .map(str::to_string)
+            })
+        });
+        let tree_font_loaded = tree_font_path.is_some();
+        let file_font_loaded = file_font_path.is_some();
         // Prepara el motor de resaltado mientras se abre la ventana: el primer
         // archivo con sintaxis ya no paga ese coste.
         crate::highlight::prewarm();
@@ -1897,7 +2031,7 @@ impl App {
             tree_rx,
             host_key_prompt: None,
             msg: "Listo".into(),
-            dark: true,
+            dark,
             autostart,
             show_shortcuts: false,
             show_about: false,
@@ -1906,11 +2040,80 @@ impl App {
             db_ui: mirror_mirror::db::ui::DbUiState::new(),
             help_tab: 0,
             updates: update::UpdateUi::new(),
+            show_preferences: false,
+            preferences_section: 0,
+            preferences_error: None,
+            tree_font_path,
+            tree_font_name,
+            tree_font_index,
+            tree_font_size: if tree_font_size.is_finite() {
+                tree_font_size.clamp(8.0, 24.0)
+            } else {
+                13.0
+            },
+            tree_font_loaded,
+            file_font_path,
+            file_font_name,
+            file_font_index,
+            file_font_size: if file_font_size.is_finite() {
+                file_font_size.clamp(8.0, 24.0)
+            } else {
+                13.0
+            },
+            file_font_loaded,
+            font_choices: None,
+            font_scan_rx: None,
+            font_scanning: false,
+            fonts_pending: false,
             site_search: String::new(),
             site_selected: None,
             site_testing: false,
             site_test: None,
             site_test_rx: None,
+        }
+    }
+
+    /// Activa las fuentes personalizadas cuando egui ya ha aplicado las nuevas
+    /// definiciones al comenzar el fotograma.
+    fn activate_pending_fonts(&mut self) {
+        if !std::mem::take(&mut self.fonts_pending) {
+            return;
+        }
+        self.tree_font_loaded = self.tree_font_path.is_some();
+        self.file_font_loaded = self.file_font_path.is_some();
+    }
+
+    /// Fuente y tamaño configurados para las filas del árbol de carpetas.
+    pub(crate) fn tree_font(&self) -> egui::FontId {
+        let size = if self.tree_font_size.is_finite() {
+            self.tree_font_size.clamp(8.0, 24.0)
+        } else {
+            13.0
+        };
+        if self.tree_font_loaded {
+            egui::FontId::new(
+                size,
+                egui::FontFamily::Name(crate::TREE_FONT_FAMILY.into()),
+            )
+        } else {
+            egui::FontId::proportional(size)
+        }
+    }
+
+    /// Fuente y tamaño configurados para la comparación de archivos.
+    pub(crate) fn file_font(&self) -> egui::FontId {
+        let size = if self.file_font_size.is_finite() {
+            self.file_font_size.clamp(8.0, 24.0)
+        } else {
+            13.0
+        };
+        if self.file_font_loaded {
+            egui::FontId::new(
+                size,
+                egui::FontFamily::Name(crate::FILE_FONT_FAMILY.into()),
+            )
+        } else {
+            egui::FontId::monospace(size)
         }
     }
 
@@ -5671,13 +5874,14 @@ impl App {
         let fg = ui.visuals().text_color();
         let dim = ui.visuals().weak_text_color();
         let acc = accent(dark);
-        let font = FontId::proportional(13.0);
+        let font = self.tree_font();
+        let row_h = (27.0 + (font.size - 13.0) * 1.9).max(24.0);
 
         let scroll_offset = self.scroll_to_entry.as_ref().and_then(|idx| {
             visible
                 .iter()
                 .position(|&v| v == *idx)
-                .map(|row| (row as f32 * ROW_H - ui.available_height() / 2.0).max(0.0))
+                .map(|row| (row as f32 * row_h - ui.available_height() / 2.0).max(0.0))
         });
         if scroll_offset.is_some() {
             self.scroll_to_entry = None;
@@ -5691,7 +5895,7 @@ impl App {
             if let Some(off) = scroll_offset {
                 area = area.vertical_scroll_offset(off);
             }
-            area.show_rows(ui, ROW_H, visible.len(), |ui, range| {
+            area.show_rows(ui, row_h, visible.len(), |ui, range| {
                 let row_w = ui.available_width();
                 let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
                 let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
@@ -5699,7 +5903,7 @@ impl App {
                     let e = &self.entries[i];
                     // Reserva la fila para avanzar el cursor (layout) sin capturar
                     // clics: las interacciones reales se hacen por lado más abajo.
-                    let (full_rect, _) = ui.allocate_exact_size(vec2(row_w, ROW_H), Sense::hover());
+                    let (full_rect, _) = ui.allocate_exact_size(vec2(row_w, row_h), Sense::hover());
                     #[cfg(test)]
                     self.dbg.rows.push(full_rect);
                     let p = ui.painter().clone();
@@ -5730,7 +5934,7 @@ impl App {
                             ),
                         );
                         p.rect_filled(
-                            Rect::from_min_size(full_rect.min, vec2(2.0, ROW_H)),
+                            Rect::from_min_size(full_rect.min, vec2(2.0, row_h)),
                             0.0,
                             acc,
                         );
@@ -5738,10 +5942,10 @@ impl App {
 
                     let mid = 40.0;
                     let half = (full_rect.width() - mid) / 2.0;
-                    let lr = Rect::from_min_size(full_rect.min, vec2(half, ROW_H));
+                    let lr = Rect::from_min_size(full_rect.min, vec2(half, row_h));
                     let rr = Rect::from_min_size(
                         pos2(full_rect.min.x + half + mid, full_rect.min.y),
-                        vec2(half, ROW_H),
+                        vec2(half, row_h),
                     );
                     let text_col = if folder_diff {
                         status_text(Status::Different, dark)
@@ -5777,6 +5981,7 @@ impl App {
                             dim,
                             &font,
                             text_col,
+                            false,
                         );
                         if e.is_dir {
                             let x = side.left() + 7.0 + e.depth as f32 * 16.0;
@@ -5815,7 +6020,7 @@ impl App {
                         );
                         ui.input(|inp| inp.pointer.interact_pos())
                             .is_some_and(|pp| {
-                                Rect::from_center_size(c, vec2(26.0, ROW_H)).contains(pp)
+                                Rect::from_center_size(c, vec2(26.0, row_h)).contains(pp)
                             })
                     };
 
@@ -6684,14 +6889,35 @@ fn paint_side(
     dim: Color32,
     font: &FontId,
     name_col: Color32,
-) {
+    reserve_icon: bool,
+) -> f32 {
     let cy = rect.center().y;
     // En tema claro los ámbar vivos se lavan: se usan tonos más profundos.
     let light = fg.r() < 128;
     if dirty {
         p.circle_filled(pos2(rect.left() + 7.0, cy), 3.0, warn_color(!light));
     }
-    let clip = Rect::from_min_max(rect.min, pos2(rect.right() - 200.0, rect.bottom()));
+
+    // Columnas de metadatos calculadas con el ancho real del texto. Así el
+    // peso y la fecha siguen legibles cuando el usuario aumenta la fuente.
+    let meta_col = fg.lerp_to_gamma(dim, 0.35);
+    let date_text = fmt_time(meta.modified);
+    let size_text = if is_dir {
+        "—".to_string()
+    } else {
+        human(meta.size)
+    };
+    let date_galley = p.layout_no_wrap(date_text, font.clone(), meta_col);
+    let size_galley = p.layout_no_wrap(size_text, font.clone(), meta_col);
+    let right = rect.right() - 8.0;
+    let gap = (font.size * 0.55).clamp(6.0, 16.0);
+    let date_left = right - date_galley.size().x;
+    let size_right = date_left - gap;
+    let size_left = size_right - size_galley.size().x;
+    let meta_left = size_left;
+    let icon_reserve = if reserve_icon { 28.0 } else { 4.0 };
+    let name_right = (meta_left - icon_reserve).max(rect.left() + 48.0);
+    let clip = Rect::from_min_max(rect.min, pos2(name_right, rect.bottom()));
     let x0 = rect.left() + 16.0 + depth as f32 * 16.0;
     let tx = x0 + 16.0;
     let icon_rect = Rect::from_center_size(pos2(x0 + 4.0, cy), vec2(13.0, 13.0));
@@ -6729,27 +6955,22 @@ fn paint_side(
     // Metadatos sin negrita, pero con contraste suficiente sobre el tinte de la
     // fila: un punto por debajo del texto principal y muy por encima del gris
     // apagado anterior.
-    let meta_col = fg.lerp_to_gamma(dim, 0.35);
-    if !is_dir {
-        p.text(
-            pos2(rect.right() - 120.0, cy),
-            Align2::RIGHT_CENTER,
-            human(meta.size),
-            font.clone(),
-            meta_col,
-        );
-    }
-    p.text(
-        pos2(rect.right() - 8.0, cy),
-        Align2::RIGHT_CENTER,
-        fmt_time(meta.modified),
-        font.clone(),
+    p.galley(
+        pos2(size_left, cy - size_galley.size().y / 2.0),
+        size_galley,
         meta_col,
     );
+    p.galley(
+        pos2(date_left, cy - date_galley.size().y / 2.0),
+        date_galley,
+        meta_col,
+    );
+    meta_left
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.activate_pending_fonts();
         self.poll(ctx);
         self.db_ui.poll(ctx);
         self.poll_trees();
@@ -6846,6 +7067,7 @@ impl eframe::App for App {
         self.poll_site_test();
         self.tab_windows(ctx);
         self.help_window(ctx);
+        self.preferences_window(ctx);
         self.updates.startup_check(ctx);
         self.db_compare_child_windows(ctx);
         self.db_ui.show_manager(ctx);
