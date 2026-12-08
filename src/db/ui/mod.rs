@@ -25,6 +25,8 @@ use tokio_util::sync::CancellationToken;
 use crate::db::diff::{DataDiffEvent, SyncDirection};
 use crate::db::profile::{self, DbProfile};
 use crate::highlight;
+use crate::vault::ConnectionProfile;
+use crate::workspace::{DatabaseSide, DatabaseWorkspace};
 
 use apply::{ApplyPrompt, ScriptViewer};
 use state::{DbTab, SideState, TableStatus, UiMsg};
@@ -156,6 +158,75 @@ impl DbUiState {
     /// Perfiles guardados (sin secretos), para el gestor unificado.
     pub fn profiles(&self) -> &[DbProfile] {
         &self.profiles
+    }
+
+    /// Instantánea de las dos conexiones configuradas para un workspace.
+    pub fn workspace_snapshot(&self) -> DatabaseWorkspace {
+        DatabaseWorkspace {
+            left: self.workspace_side(&self.left),
+            right: self.workspace_side(&self.right),
+        }
+    }
+
+    fn workspace_side(&self, state: &SideState) -> Option<DatabaseSide> {
+        let profile = state
+            .profile_index
+            .and_then(|index| self.profiles.get(index).cloned())
+            .or_else(|| state.form.to_profile().ok())?;
+        Some(DatabaseSide {
+            connection: ConnectionProfile::from_database(&profile),
+            schema: state.schema.clone(),
+        })
+    }
+
+    /// Restaura las dos conexiones de un workspace sin abrir conexiones de red.
+    /// Devuelve avisos para los perfiles que no se pudieron reconstruir.
+    pub fn restore_workspace_sides(&mut self, workspace: &DatabaseWorkspace) -> Vec<String> {
+        self.leave();
+        self.left = SideState::default();
+        self.right = SideState::default();
+        self.schema = None;
+        self.selected_table = None;
+        self.grid.clear(None);
+        self.tab = DbTab::Connections;
+        self.error = None;
+        let mut warnings = Vec::new();
+        self.restore_workspace_side(true, workspace.left.as_ref(), &mut warnings);
+        self.restore_workspace_side(false, workspace.right.as_ref(), &mut warnings);
+        self.status =
+            "Workspace restaurado: revisa las conexiones y pulsa «Conectar y comparar esquema»."
+                .to_string();
+        warnings
+    }
+
+    fn restore_workspace_side(
+        &mut self,
+        left: bool,
+        side: Option<&DatabaseSide>,
+        warnings: &mut Vec<String>,
+    ) {
+        let Some(side) = side else {
+            return;
+        };
+        let Some(profile) = side.connection.to_database() else {
+            warnings.push(format!(
+                "{}: el perfil del workspace no es una conexión de base de datos",
+                if left { "Izquierda" } else { "Derecha" }
+            ));
+            return;
+        };
+        let index = self.profiles.iter().position(|item| item.id == profile.id);
+        let label = if left { "Izquierda" } else { "Derecha" };
+        let state = self.side_mut(if left { Side::Left } else { Side::Right });
+        state.reset_connection();
+        state.form = ConnectionForm::from_profile(&profile);
+        state.profile_index = index;
+        state.schema = side.schema.clone();
+        state.status = if index.is_some() {
+            "Perfil guardado cargado desde el workspace.".to_string()
+        } else {
+            format!("{label}: perfil no encontrado en el gestor; se usan datos del workspace.")
+        };
     }
 
     /// Abre el administrador de conexiones en un perfil concreto.

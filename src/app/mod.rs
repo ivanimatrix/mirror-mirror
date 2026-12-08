@@ -21,6 +21,7 @@ mod sync_plan;
 mod sync_window;
 mod vault_window;
 mod worker;
+mod workspaces;
 #[cfg(test)]
 mod tests;
 pub(crate) use fonts::*;

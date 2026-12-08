@@ -9,6 +9,7 @@ mod help;
 pub use mirror_mirror::highlight;
 pub use mirror_mirror::icons;
 pub use mirror_mirror::vault;
+pub use mirror_mirror::workspace;
 mod preferences;
 pub use mirror_mirror::profiles;
 mod remote;
@@ -128,6 +129,9 @@ struct App {
     session_editor: Option<SessionEditor>,
     /// Confirmación de borrado de sesión (índice pendiente).
     session_delete_confirm: Option<usize>,
+    /// Archivo `.mmws` del workspace actual y lista de recientes.
+    workspace_path: Option<PathBuf>,
+    recent_workspaces: Vec<crate::workspace::RecentWorkspace>,
     /// Pestañas de archivos abiertas; la pestaña 0 (comparación de carpetas) siempre existe.
     tabs: Vec<FileTab>,
     active: usize,

@@ -41,6 +41,32 @@ impl App {
                     ui.close_menu();
                 }
                 ui.separator();
+                if ui.button("Guardar workspace…").clicked() {
+                    act = Some(MenuAct::SaveWorkspace);
+                    ui.close_menu();
+                }
+                if ui.button("Guardar workspace como…").clicked() {
+                    act = Some(MenuAct::SaveWorkspaceAs);
+                    ui.close_menu();
+                }
+                if ui.button("Abrir workspace…").clicked() {
+                    act = Some(MenuAct::OpenWorkspace);
+                    ui.close_menu();
+                }
+                ui.menu_button("Workspaces recientes", |ui| {
+                    if self.recent_workspaces.is_empty() {
+                        ui.label(RichText::new("(no hay workspaces recientes)").weak());
+                    } else {
+                        for (index, recent) in self.recent_workspaces.iter().enumerate() {
+                            let button = ui.button(&recent.name);
+                            if button.on_hover_text(&recent.path).clicked() {
+                                act = Some(MenuAct::OpenWorkspaceRecent(index));
+                                ui.close_menu();
+                            }
+                        }
+                    }
+                });
+                ui.separator();
                 if ui.button("Preferencias").clicked() {
                     act = Some(MenuAct::Preferences);
                     ui.close_menu();
@@ -222,6 +248,14 @@ impl App {
                 self.session_search.clear();
                 self.session_selected = None;
                 self.session_editor = None;
+            }
+            Some(MenuAct::SaveWorkspace) => self.save_workspace(),
+            Some(MenuAct::SaveWorkspaceAs) => self.save_workspace_as(),
+            Some(MenuAct::OpenWorkspace) => self.open_workspace_dialog(&ctx),
+            Some(MenuAct::OpenWorkspaceRecent(index)) => {
+                if let Some(recent) = self.recent_workspaces.get(index).cloned() {
+                    self.open_workspace_path(std::path::Path::new(&recent.path), &ctx);
+                }
             }
             None => {}
         }

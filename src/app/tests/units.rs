@@ -413,6 +413,58 @@ use std::path::PathBuf;
     }
 
     #[test]
+    fn abrir_workspace_restaura_pestanas_y_opciones() {
+        use crate::vault::{ConnectionProfile, ProfileMeta};
+        use crate::workspace::{
+            FileWorkspace, ViewOptions, WorkspaceEndpoint, WorkspaceFile,
+        };
+
+        let dir = tempfile::tempdir().expect("carpeta temporal");
+        std::fs::write(dir.path().join("a.txt"), "uno\n").expect("izquierda");
+        std::fs::write(dir.path().join("b.txt"), "dos\n").expect("derecha");
+        let endpoint = |name: &str, file: &str| {
+            WorkspaceEndpoint::file(
+                ConnectionProfile::LocalPath {
+                    meta: ProfileMeta::named(name),
+                    path: dir.path().display().to_string(),
+                },
+                file,
+                true,
+            )
+        };
+        let workspace = WorkspaceFile {
+            name: "Prueba".into(),
+            files: vec![FileWorkspace {
+                left: endpoint("izq", "a.txt"),
+                right: endpoint("der", "b.txt"),
+            }],
+            active_tab: 1,
+            view: ViewOptions {
+                only_diff: true,
+                tree_filter: "txt".into(),
+                diff_show_all: false,
+                diff_context: 5,
+                ..ViewOptions::default()
+            },
+            ..WorkspaceFile::default()
+        };
+
+        let ctx = egui::Context::default();
+        let mut app = super::App::new();
+        let warnings = app.restore_workspace(&workspace, &ctx);
+
+        assert!(warnings.is_empty(), "avisos: {warnings:?}");
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.active, 1);
+        assert_eq!(app.tabs[0].left.rel, PathBuf::from("a.txt"));
+        assert_eq!(app.tabs[0].right.rel, PathBuf::from("b.txt"));
+        assert!(app.only_diff);
+        assert_eq!(app.tree_filter, "txt");
+        assert!(!app.diff_show_all);
+        assert_eq!(app.diff_context, 5);
+    }
+
+    #[test]
     fn oculta_gitignore_por_lado() {
         let mut b = ignore::gitignore::GitignoreBuilder::new("/repo");
         b.add_line(None, "*.log").unwrap();

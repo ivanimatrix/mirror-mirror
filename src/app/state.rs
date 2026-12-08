@@ -120,6 +120,8 @@ impl App {
             session_selected: None,
             session_editor: None,
             session_delete_confirm: None,
+            workspace_path: None,
+            recent_workspaces: crate::workspace::load_recent(),
             tabs: Vec::new(),
             active: 0,
             next_tab_id: 0,

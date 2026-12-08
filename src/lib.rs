@@ -13,3 +13,4 @@ pub mod remote;
 pub mod scan;
 pub mod structured_diff;
 pub mod vault;
+pub mod workspace;
