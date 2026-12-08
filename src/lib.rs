@@ -11,4 +11,5 @@ pub mod icons;
 pub mod profiles;
 pub mod remote;
 pub mod scan;
+pub mod structured_diff;
 pub mod vault;

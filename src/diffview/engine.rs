@@ -76,6 +76,8 @@ impl DiffView {
             text_drag: false,
             history: vec![],
             future: vec![],
+            semantic: false,
+            semantic_backup: None,
         }
     }
 
@@ -397,6 +399,9 @@ impl DiffView {
     }
 
     pub fn undo(&mut self) {
+        if self.semantic {
+            return;
+        }
         if let Some(prev) = self.history.pop() {
             let cur = self.snap();
             self.future.push(cur);
@@ -406,6 +411,9 @@ impl DiffView {
     }
 
     pub fn redo(&mut self) {
+        if self.semantic {
+            return;
+        }
         if let Some(next) = self.future.pop() {
             let cur = self.snap();
             self.history.push(cur);

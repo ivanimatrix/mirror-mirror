@@ -66,6 +66,7 @@ impl App {
         let mut hl_stale = false;
         let mut new_hl: Option<bool> = None;
         let mut new_wrap: Option<bool> = None;
+        let mut new_semantic: Option<bool> = None;
         let mut nav: Option<bool> = None; // Some(true) = siguiente
         let mut meta_act: Option<MetaAct> = None;
         let mut act = DiffAction::default();
@@ -139,7 +140,7 @@ impl App {
                     undo_save = true;
                 }
                 ui.separator();
-                let both = d.editable && d.info_l.is_some() && d.info_r.is_some();
+                let both = d.editable_now() && d.info_l.is_some() && d.info_r.is_some();
                 ui.label("Igualar saltos de línea:");
                 if ui
                     .add_enabled(both && can_r, egui::Button::new("Derecha como la izquierda"))
@@ -191,6 +192,14 @@ impl App {
                     .changed()
                 {
                     new_wrap = Some(wrap);
+                }
+                let mut semantic = d.semantic;
+                if ui
+                    .checkbox(&mut semantic, "Diff semántico")
+                    .on_hover_text("Ordena las claves de JSON, YAML y TOML y alinea las columnas de CSV/TSV antes de comparar.\nAsí dos archivos equivalentes con distinto orden no se marcan como diferentes.\nLa vista normalizada es de solo lectura.")
+                    .changed()
+                {
+                    new_semantic = Some(semantic);
                 }
                 ui.separator();
                 ui.label(RichText::new("Ver:").strong());
@@ -249,7 +258,7 @@ impl App {
 
             // ───── Un panel por archivo, alineado con su columna ─────
             let total = ui.available_width();
-            let gut = if d.editable { 58.0 } else { 2.0 };
+            let gut = if d.editable_now() { 58.0 } else { 2.0 };
             let w = ((total - gut) / 2.0).max(220.0);
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -295,16 +304,27 @@ impl App {
                             .size(12.0),
                     );
                 } else {
-                    ui.label(
-                        RichText::new(
-                            "Haz clic en el texto para escribir directamente; el cursor y la selección funcionan como en un editor. Doble clic: palabra · Clic en el margen o Ctrl+clic: fila · Doble clic en el margen: bloque · Flechas ◀ ▶: pasar el bloque · En turquesa: lo que pasaste · Ctrl+F buscar · Ctrl+G ir a línea",
-                        )
-                        .weak()
-                        .size(12.0),
-                    );
+                    if d.semantic {
+                        ui.label(
+                            RichText::new(
+                                "Diff semántico: vista normalizada y de solo lectura. Desactiva la casilla para volver al texto original.",
+                            )
+                            .weak()
+                            .size(12.0),
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new(
+                                "Haz clic en el texto para escribir directamente; el cursor y la selección funcionan como en un editor. Doble clic: palabra · Clic en el margen o Ctrl+clic: fila · Doble clic en el margen: bloque · Flechas ◀ ▶: pasar el bloque · En turquesa: lo que pasaste · Ctrl+F buscar · Ctrl+G ir a línea",
+                            )
+                            .weak()
+                            .size(12.0),
+                        );
+                    }
                     // La misma vista alineada sirve para ver las diferencias y editar.
                     if !modal_open {
-                        act = paint_diff_with_font(ui, d, can_l, can_r, &file_font);
+                        let can_edit = d.editable_now();
+                        act = paint_diff_with_font(ui, d, can_l && can_edit, can_r && can_edit, &file_font);
                     }
                 }
             }
@@ -327,6 +347,14 @@ impl App {
             for t in self.tabs.iter_mut() {
                 if let Some(d) = t.diff.as_mut() {
                     d.wrap = w;
+                }
+            }
+        }
+        if let Some(semantic) = new_semantic {
+            self.diff_semantic = semantic;
+            for t in self.tabs.iter_mut() {
+                if let Some(d) = t.diff.as_mut() {
+                    d.set_semantic(semantic, &t.left.name(), &t.right.name());
                 }
             }
         }
@@ -387,7 +415,7 @@ impl App {
                 hl_stale = true;
             }
             // Ctrl+S: guarda el lado izquierdo si tiene cambios; si no, el derecho.
-            if keys.save && !busy {
+            if keys.save && !busy && d.editable_now() {
                 if d.dirty_l {
                     out_l.save = true;
                 } else if d.dirty_r {

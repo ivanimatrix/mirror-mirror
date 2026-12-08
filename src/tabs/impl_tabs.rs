@@ -105,7 +105,7 @@ impl App {
     /// Recibe los archivos que terminaron de cargarse y el resaltado en segundo plano.
     pub fn poll_tabs(&mut self, ctx: &egui::Context) {
         let (all, context, hl) = (self.diff_show_all, self.diff_context, self.diff_highlight);
-        let wrap = self.diff_wrap;
+        let (wrap, semantic) = (self.diff_wrap, self.diff_semantic);
         let mut repaint = false;
         for t in self.tabs.iter_mut() {
             match t.rx.as_ref().map(|rx| rx.try_recv()) {
@@ -113,6 +113,7 @@ impl App {
                     dv.set_view(all, context);
                     dv.highlight = hl;
                     dv.wrap = wrap;
+                    dv.set_semantic(semantic, &t.left.name(), &t.right.name());
                     t.diff = Some(dv);
                     t.rx = None;
                     t.hl_done = false;

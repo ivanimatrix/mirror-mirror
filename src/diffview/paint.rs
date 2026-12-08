@@ -26,6 +26,7 @@ pub fn paint_diff_with_font(
     font: &FontId,
 ) -> DiffAction {
     let dark = ui.visuals().dark_mode;
+    let editable = d.editable_now();
     let fg = ui.visuals().text_color();
     let dim = ui.visuals().weak_text_color();
     let acc = if dark { Color32::from_rgb(79, 134, 247) } else { Color32::from_rgb(45, 100, 220) };
@@ -37,12 +38,12 @@ pub fn paint_diff_with_font(
     let selected = Color32::from_rgba_unmultiplied(79, 134, 247, if dark { 60 } else { 50 });
     let text_sel_bg = Color32::from_rgba_unmultiplied(79, 134, 247, if dark { 90 } else { 70 });
     // La columna de números crece con la fuente para no invadir el texto.
-    let gut = if d.editable {
+    let gut = if editable {
         GUTTER.max(font.size * 3.4)
     } else {
         2.0
     };
-    let text_off = if d.editable {
+    let text_off = if editable {
         (gut - 10.0).max(38.0)
     } else {
         48.0
@@ -72,7 +73,7 @@ pub fn paint_diff_with_font(
             );
         });
     }
-    d.handle_editor_keys(ui, focused);
+    d.handle_editor_keys(ui, focused && editable);
     // Ancho real de una celda alineada al píxel. `glyph_width` devuelve el avance
     // sin redondear y acumulaba un desfase del cursor a lo largo de la línea.
     let cw = ui.fonts(|f| f.layout_no_wrap("0000".to_owned(), font.clone(), Color32::WHITE).size().x / 4.0);
@@ -271,7 +272,7 @@ pub fn paint_diff_with_font(
                             }
                         };
                         let row = &dv.rows[i];
-                        let sense = if dv.editable { Sense::click_and_drag() } else { Sense::hover() };
+                        let sense = if editable { Sense::click_and_drag() } else { Sense::hover() };
                         let (rect, resp) =
                             ui.allocate_exact_size(vec2(row_w, h), sense);
                         let p = ui.painter().clone();
@@ -452,7 +453,7 @@ pub fn paint_diff_with_font(
                                 }
                             }
                         }
-                        if !dv.editable {
+                        if !editable {
                             continue;
                         }
 

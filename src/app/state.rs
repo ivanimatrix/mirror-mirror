@@ -107,6 +107,7 @@ impl App {
             diff_context: 3,
             diff_highlight: true,
             diff_wrap: false,
+            diff_semantic: false,
             meta_check: true,
             collapsed: HashSet::new(),
             collapse_next: true,

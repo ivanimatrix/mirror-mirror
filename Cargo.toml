@@ -43,6 +43,9 @@ tokio-util = { version = "0.7", features = ["rt"] }
 # detrás de proxies corporativos.
 ureq = { version = "2", default-features = false, features = ["native-tls", "gzip"] }
 native-tls = "0.2"
+# Parseo de archivos estructurados para el diff semántico (JSON ya usa serde_json).
+serde_yaml = "0.9.34"
+toml = "1.2.3"
 
 [dev-dependencies]
 # Directorios temporales aislados para las pruebas de integración.

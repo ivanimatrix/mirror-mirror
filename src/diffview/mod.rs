@@ -318,6 +318,15 @@ pub struct DiffView {
     text_drag: bool,
     history: Vec<Snap>,
     future: Vec<Snap>,
+    /// Diff semántico: muestra la forma canónica de JSON, YAML, TOML o CSV.
+    pub semantic: bool,
+    /// Contenido original que se restaura al desactivar el modo semántico.
+    semantic_backup: Option<SemanticBackup>,
+}
+
+struct SemanticBackup {
+    lines_l: Vec<String>,
+    lines_r: Vec<String>,
 }
 
 // ───────────────────────────── Dibujo e interacción ─────────────────────────────

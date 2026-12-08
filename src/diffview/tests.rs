@@ -386,3 +386,43 @@ fn guardar_limpia_los_cambios() {        let mut d = DiffView::from_texts("a\n",
     assert!(!d.dirty_r);
     assert_eq!(d.total_lines(false), 2);
 }
+
+/// El diff semántico iguala archivos JSON con las mismas claves en otro orden.
+#[test]
+fn diff_semantico_json_ignora_el_orden_de_claves() {
+    let a = "{\n  \"z\": 1,\n  \"a\": 2\n}\n";
+    let b = "{\n  \"a\": 2,\n  \"z\": 1\n}\n";
+    let mut d = DiffView::from_texts(a, b, true, true, true);
+    assert!(d.added + d.removed > 0, "en texto crudo deben diferir");
+
+    assert!(d.set_semantic(true, "a.json", "b.json"));
+    assert!(d.semantic);
+    assert_eq!((d.added, d.removed), (0, 0));
+    assert!(!d.editable_now(), "la vista semántica es de solo lectura");
+
+    assert!(!d.set_semantic(false, "a.json", "b.json"));
+    assert!(!d.semantic);
+    assert!(d.added + d.removed > 0, "al volver al texto crudo vuelven a diferir");
+    assert_eq!(d.buf_l, a, "el contenido original se conserva intacto");
+    assert_eq!(d.buf_r, b);
+}
+
+/// Un tipo no soportado no activa el modo semántico.
+#[test]
+fn diff_semantico_rechaza_tipos_no_soportados() {
+    let mut d = DiffView::from_texts("uno\n", "dos\n", true, true, true);
+    assert!(!d.set_semantic(true, "a.txt", "b.txt"));
+    assert!(!d.semantic);
+    assert!(d.added + d.removed > 0);
+}
+
+/// El CSV semántico alinea las columnas aunque cambie su orden.
+#[test]
+fn diff_semantico_csv_alinea_columnas() {
+    let a = "id,nombre\n1,Ana\n2,Luis\n";
+    let b = "nombre,id\nAna,1\nLuis,2\n";
+    let mut d = DiffView::from_texts(a, b, true, true, true);
+    assert!(d.added + d.removed > 0);
+    assert!(d.set_semantic(true, "a.csv", "b.csv"));
+    assert_eq!((d.added, d.removed), (0, 0));
+}

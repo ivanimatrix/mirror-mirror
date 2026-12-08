@@ -1,9 +1,65 @@
-use super::{DiffView, SPAN_CACHE_MAX};
+use super::{Caret, DiffView, SemanticBackup, SPAN_CACHE_MAX};
 use crate::analysis::{Eol, FileInfo};
 use crate::highlight::Highlighted;
 use std::time::SystemTime;
 
 impl DiffView {
+    /// Se puede editar ahora mismo. El modo semántico es una vista normalizada
+    /// de solo lectura: los buffers originales se conservan para poder volver.
+    pub fn editable_now(&self) -> bool {
+        self.editable && !self.semantic
+    }
+
+    /// Activa o desactiva el diff semántico. Al activarlo, el contenido se
+    /// sustituye por su forma canónica (JSON/YAML/TOML ordenados, CSV/TSV
+    /// alineados) y la vista pasa a ser de solo lectura. Devuelve si el modo
+    /// quedó activo.
+    pub fn set_semantic(&mut self, enabled: bool, left_name: &str, right_name: &str) -> bool {
+        if enabled == self.semantic {
+            return self.semantic;
+        }
+        if enabled {
+            if self.note.is_some() {
+                return false;
+            }
+            self.sync_lines_all();
+            let Ok((left, right)) = crate::structured_diff::normalize_pair(
+                &self.buf_l,
+                &self.buf_r,
+                left_name,
+                right_name,
+            ) else {
+                return false;
+            };
+            self.semantic_backup = Some(SemanticBackup {
+                lines_l: std::mem::take(&mut self.lines_l),
+                lines_r: std::mem::take(&mut self.lines_r),
+            });
+            self.lines_l = Self::lines_of(&left);
+            self.lines_r = Self::lines_of(&right);
+            self.semantic = true;
+        } else {
+            if let Some(backup) = self.semantic_backup.take() {
+                self.lines_l = backup.lines_l;
+                self.lines_r = backup.lines_r;
+            }
+            self.semantic = false;
+        }
+        self.reset_after_semantic_toggle();
+        self.recompute();
+        self.semantic
+    }
+
+    fn reset_after_semantic_toggle(&mut self) {
+        self.sel.clear();
+        self.anchor = None;
+        self.row_sel = false;
+        self.nav_row = None;
+        self.caret = Caret::default();
+        self.focus_editor = false;
+        self.typing_time = f64::NEG_INFINITY;
+    }
+
     /// Se guardó un lado: ya no hay cambios pendientes en él.
     pub fn mark_saved(&mut self, left: bool) {
         self.sync_lines_all();
@@ -68,6 +124,9 @@ impl DiffView {
         info: Option<FileInfo>,
         utf8: bool,
     ) {
+        if self.semantic {
+            self.set_semantic(false, "", "");
+        }
         self.sync_lines_all();
         let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
         let trail = text.ends_with('\n');

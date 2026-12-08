@@ -52,11 +52,11 @@ pub(super) fn side_panel(
 
     let dirty_any = d.dirty_l || d.dirty_r;
     let has_text = d.note.is_none();
-    let has_sel = d.editable && d.selection_has_changes();
+    let has_sel = d.editable_now() && d.selection_has_changes();
     let toward = if left { Icon::ArrowL } else { Icon::ArrowR };
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(d.dirty(left) && !busy && can, egui::Button::new("Guardar cambios"))
+            .add_enabled(d.dirty(left) && !busy && can && d.editable_now(), egui::Button::new("Guardar cambios"))
             .on_hover_text("Guarda los cambios de este archivo (Ctrl+S). Se activa solo si hay cambios pendientes.")
             .clicked()
         {
@@ -87,7 +87,7 @@ pub(super) fn side_panel(
         {
             out.sel = true;
         }
-        if icon_button(ui, toward, "Copiar archivo completo", !dirty_any && !busy && can)
+        if icon_button(ui, toward, "Copiar archivo completo", !dirty_any && !busy && can && d.editable_now())
             .on_hover_text(format!("Reemplaza este archivo por el de {other}"))
             .clicked()
         {
@@ -364,7 +364,7 @@ pub(super) fn side_meta(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &
                             });
                     }
                 }
-                let ok = d.editable && can && d.info(left).is_some();
+                let ok = d.editable_now() && can && d.info(left).is_some();
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add_enabled(ok, egui::Button::new("Pasar a LF"))

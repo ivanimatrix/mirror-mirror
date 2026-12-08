@@ -10,6 +10,9 @@ impl DiffView {
     /// tiene línea ahí, la del destino desaparece); las demás filas no cambian.
     /// Las líneas pasadas quedan marcadas para poder ver el resultado.
     pub fn apply_rows(&mut self, chosen: &BTreeSet<usize>, to_right: bool) {
+        if self.semantic {
+            return;
+        }
         let old_applied = if to_right { &self.applied_r } else { &self.applied_l };
         let mut out: Vec<String> = Vec::new();
         let mut new_applied: BTreeSet<usize> = BTreeSet::new();

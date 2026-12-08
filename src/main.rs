@@ -14,6 +14,7 @@ pub use mirror_mirror::profiles;
 mod remote;
 mod scan;
 pub mod sites;
+mod structured_diff;
 mod tabs;
 mod treeview;
 mod update;
@@ -106,6 +107,8 @@ struct App {
     diff_highlight: bool,
     /// Ajuste de líneas largas (word wrap) en la comparación de archivos.
     diff_wrap: bool,
+    /// Diff semántico de archivos estructurados (JSON, YAML, TOML, CSV/TSV).
+    diff_semantic: bool,
     /// Detectar archivos que solo difieren en metadatos o saltos de línea.
     meta_check: bool,
     /// Carpetas contraídas en la tabla de comparación.

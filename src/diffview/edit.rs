@@ -158,7 +158,7 @@ impl DiffView {
 
     /// Inserta texto en el cursor, reemplazando la selección si la hay.
     pub fn insert_text(&mut self, text: &str, now: f64) {
-        if !self.editable {
+        if !self.editable_now() {
             return;
         }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -211,7 +211,7 @@ impl DiffView {
 
     /// Borra hacia atrás; al principio de una línea une con la anterior.
     pub fn backspace(&mut self, now: f64) {
-        if !self.editable {
+        if !self.editable_now() {
             return;
         }
         self.clamp_caret();
@@ -259,7 +259,7 @@ impl DiffView {
 
     /// Borra hacia delante; al final de una línea une con la siguiente.
     pub fn delete_forward(&mut self, now: f64) {
-        if !self.editable {
+        if !self.editable_now() {
             return;
         }
         self.clamp_caret();
@@ -302,7 +302,7 @@ impl DiffView {
 
     /// Coloca el cursor; `extend` mantiene el ancla para ampliar la selección.
     pub fn set_caret(&mut self, left: bool, line: usize, col: usize, extend: bool) {
-        if !self.editable {
+        if !self.editable_now() {
             return;
         }
         // No se puede ampliar una selección cambiando de archivo.
@@ -511,7 +511,7 @@ impl DiffView {
 
     /// Procesa teclado y portapapeles cuando el editor tiene el foco.
     pub fn handle_editor_keys(&mut self, ui: &Ui, focused: bool) {
-        if !focused || !self.editable {
+        if !focused || !self.editable_now() {
             return;
         }
         let now = ui.input(|i| i.time);
