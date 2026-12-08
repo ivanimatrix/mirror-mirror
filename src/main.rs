@@ -213,5 +213,9 @@ struct App {
 
 
 fn main() -> eframe::Result<()> {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if mirror_mirror::cli::has_cli_args(&args) {
+        std::process::exit(mirror_mirror::cli::run(args));
+    }
     app::run()
 }

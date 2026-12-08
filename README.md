@@ -107,6 +107,19 @@ mirror-mirror carpeta_izq carpeta_der # compara dos carpetas al abrir
 - **↑ Anterior / ↓ Siguiente** (o **F4** / **Mayús+F4**, **Alt+↓** / **Alt+↑**) recorren las diferencias de un archivo desplazando la vista; la diferencia actual se enmarca en naranja y el contador indica «Diferencia 3 de 12». Al llegar a la última, vuelve a la primera.
 - **Ver: Todo el código / Solo diferencias** cambia lo que se muestra. En «Solo diferencias» las líneas iguales se agrupan en una barra «⋯ N líneas iguales»; un clic la despliega. La edición funciona igual en ambos modos. Al pasar cambios, las líneas pasadas se marcan en turquesa y siguen visibles.
 
+## Línea de comandos (CLI)
+
+El mismo binario funciona sin abrir la ventana, por ejemplo en un servidor sin `DISPLAY` o en un pipeline de CI/CD:
+
+```bash
+mirror-mirror diff <IZQ> <DER> [--semantic] [--format text|json|html] [--output informe.html]
+mirror-mirror db-diff --left <PERFIL_O_URI> --right <PERFIL_O_URI> [--schema-only] [--export-sql patch.sql]
+```
+
+- `db-diff` acepta el **nombre o id de un perfil guardado** o una URI (`sqlite:///ruta.db`, `postgres://usuario:clave@host/base`, `mysql://usuario:clave@host/base`). Las contraseñas de los perfiles se leen del llavero.
+- `diff` compara carpetas o dos archivos; con `--semantic` aplica la normalización de JSON, YAML, TOML, CSV y TSV.
+- Códigos de salida: `0` sin diferencias, `1` con diferencias y `2` ante un error de ejecución o de conexión.
+
 ## Preferencias
 
 **Archivo → Preferencias** abre una ventana fija centrada con un panel de secciones a la izquierda y las opciones de la sección a la derecha.

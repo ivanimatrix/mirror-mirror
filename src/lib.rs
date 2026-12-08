@@ -5,6 +5,7 @@
 //! de conexión (`profiles`) y el resaltado de sintaxis compartido (`highlight`).
 
 pub mod analysis;
+pub mod cli;
 pub mod db;
 pub mod highlight;
 pub mod icons;
