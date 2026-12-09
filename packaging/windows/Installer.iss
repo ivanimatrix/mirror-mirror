@@ -7,8 +7,10 @@
   #define MyAppVersion "0.1.0"
 #endif
 #define MyAppPublisher "Ivan Imatrix"
-#define MyAppURL "https://github.com/ivanimatrix/espejito_espejito"
+#define MyAppURL "https://github.com/ivanimatrix/mirror-mirror"
 #define MyAppExeName "mirror-mirror.exe"
+; Inno Setup resuelve las rutas relativas desde la carpeta del .iss.
+#define ProjectRoot "..\.."
 
 [Setup]
 AppId={{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}
@@ -20,10 +22,10 @@ AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
 DefaultDirName={autopf}\{#MyAppName}
 DisableProgramGroupPage=yes
-LicenseFile=LICENSE
-OutputDir=target/release/installer
+LicenseFile={#ProjectRoot}\LICENSE
+OutputDir={#ProjectRoot}\target\release\installer
 OutputBaseFilename=MirrorMirror-{#MyAppVersion}-windows-setup
-SetupIconFile=assets/icon.ico
+SetupIconFile={#ProjectRoot}\assets\icon.ico
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
@@ -39,11 +41,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked; OnlyBelowVersion: 0,6.1
 
 [Files]
-Source: "target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "assets\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ProjectRoot}\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ProjectRoot}\assets\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ProjectRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 ; Si tienes DLLs de OpenSSL/libssh2 que distribuir:
-; Source: "target\release\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+; Source: "{#ProjectRoot}\target\release\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\icon.ico"
