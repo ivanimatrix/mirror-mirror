@@ -7,6 +7,12 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
 ## [Sin publicar]
 
+### Cambiado
+
+- Icono de aplicación renovado con diseño flat moderno de color azulado, más
+  llamativo y profesional. Se han actualizado todas las versiones PNG, el icono
+  Windows (.ico) y el iconset para macOS.
+
 ## [0.9.3] - 2026-12-09
 
 ### Añadido
