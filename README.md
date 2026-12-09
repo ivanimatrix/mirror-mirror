@@ -1,39 +1,53 @@
 <p align="center">
-  <img src="assets/icon-512.png" alt="Mirror Mirror Icon" width="128" height="128" style="border-radius: 16px;">
-  <br>
+  <img src="assets/icon.svg" alt="Mirror Mirror" width="128" height="128">
 </p>
 
-<div align="center">
+<h1 align="center">Mirror Mirror</h1>
 
-# Mirror Mirror
+<p align="center">
+  <strong>Comparador de carpetas y archivos de código abierto, escrito en Rust, inspirado en Beyond Compare.</strong>
+</p>
 
-Comparador de carpetas y archivos, de código abierto y escrito en Rust, inspirado en Beyond Compare.
+<p align="center">
+  <a href="https://github.com/ivanimatrix/mirror-mirror/releases/latest">
+    <img alt="Última versión" src="https://img.shields.io/github/v/release/ivanimatrix/mirror-mirror?label=Release&sort=semver">
+  </a>
+  <a href="https://github.com/ivanimatrix/mirror-mirror/blob/main/LICENSE">
+    <img alt="Licencia MIT" src="https://img.shields.io/badge/Licencia-MIT-blue.svg">
+  </a>
+  <a href="https://github.com/ivanimatrix/mirror-mirror/actions">
+    <img alt="CI" src="https://github.com/ivanimatrix/mirror-mirror/workflows/CI/badge.svg">
+  </a>
+  <a href="https://rust-lang.org">
+    <img alt="Rust" src="https://img.shields.io/badge/Rust-1.76%2B-orange.svg">
+  </a>
+</p>
 
-</div>
+---
 
-- Compara carpetas de forma recursiva y archivos línea por línea, lado a lado.
-- Funciona con carpetas **locales**, servidores **SFTP** y **FTP**, o con una **rama de git** en solo lectura.
-- Muestra la rama actual, los cambios sin confirmar y las demás ramas de los repositorios git en una **lista desplegable**; permite cargar otra rama (solo lectura o checkout).
-- Copia archivos y carpetas de un lado a otro (nuevos o reemplazando).
-- En un archivo, pasa bloques o **líneas seleccionadas** de un lado al otro, con deshacer/rehacer y **deshacer guardado**.
-- Vista de archivo con **todo el código** o **solo las diferencias** (con líneas de contexto a tu gusto); las líneas que pasas quedan marcadas en turquesa para ver el resultado.
-- **Sesiones**: guarda una comparación (las dos carpetas, locales o remotas, la rama abierta en cada lado y las opciones) y vuelve a abrirla con un clic.
-- La contraseña de un servidor, si quieres recordarla, va al **llavero del sistema** junto con la sesión.
-- **Pestañas**: la comparación de carpetas es la pestaña base y cada archivo que abres se compara en su propia pestaña, sin perder la lista de carpetas.
-- En cada pestaña puedes **cambiar cualquiera de los dos archivos** por otro (local, de un servidor o de un **sitio guardado**) con «Cambiar archivo».
-- **Una sola vista, como en Beyond Compare**: al comparar dos archivos ves la comparación alineada con números de línea y, a la vez, puedes escribir directamente en cualquiera de los dos lados. No hay que cambiar entre «Editor» y «Diferencias». El botón **«Guardar cambios»** de cada lado se activa solo si hay cambios pendientes y se desactiva al deshacerlos (Ctrl+Z).
-- **Metadatos y saltos de línea**: tamaño, fecha, permisos, tipo de saltos de línea (LF, CRLF, CR o mixtos), salto final y codificación de cada archivo, con lo que difiere resaltado; puedes convertir o igualar los saltos de línea al guardar.
-- **Resaltado de sintaxis** (Rust, Python, JavaScript, C/C++, Java, HTML, CSS, JSON, YAML, Markdown, SQL, shell y muchos más), activado por defecto pero calculado aparte: los archivos se abren al instante y los colores llegan después. La casilla **«Resaltar sintaxis»** lo activa o desactiva para los dos archivos a la vez. Mientras escribes se usa texto plano y el color se aplica en cuanto haces una pausa, para que cada tecla sea inmediata.
-- Al elegir una carpeta, su **estructura se lista al instante**, antes de comparar, como en un explorador: las carpetas se **expanden y contraen**, y las que contienen diferencias se **resaltan con un ámbar sobrio**.
-- **Administrar sitios** (menú superior): guarda servidores SFTP/FTP como en el gestor de sitios de FileZilla y cárgalos en cualquiera de los dos lados con un clic.
-- Menú **Ayuda** con **Información General** (atajos de teclado, versión y datos de la aplicación) y **Revisar actualizaciones…**.
-- Comprobación automática de nuevas versiones al abrir el programa, con descarga e instalación desde el propio aviso cuando el sistema lo permite.
-- La lista de carpetas distingue con otro color y otro icono los archivos que **solo difieren en metadatos** (fecha o permisos) o **solo en saltos de línea**.
-- En la vista de archivo: **Buscar** e **Ir a línea** en cada lado (los dos archivos se desplazan juntos), y los controles de cada archivo están en su propio panel.
-- Tema claro y oscuro, configurable en **Archivo → Preferencias**.
-- **Carga optimizada**: las dos carpetas se listan en paralelo, los archivos locales se comparan en paralelo leyendo cada uno una sola vez, las conexiones a servidores se establecen a la vez y los dos archivos de una comparación se cargan simultáneamente sin calcular el resaltado. La escritura no bloquea la interfaz: el texto se actualiza al instante y las diferencias se recalculan al hacer una pausa.
+Compara carpetas de forma recursiva y archivos línea por línea, lado a lado. Funciona con carpetas **locales**, servidores **SFTP** y **FTP**, o con una **rama de git** en solo lectura.
 
-## Descargar
+## ✨ Características principales
+
+- **Comparación de carpetas**: lista instantánea, expansión/contracción de carpetas, resaltado ámbar en carpetas con diferencias.
+- **Comparación de archivos**: vista alineada con números de línea, edición directa en ambos lados, deshacer/rehacer y **deshacer guardado** (Ctrl+Z tras guardar).
+- **Dos modos de vista**: *Todo el código* o *Solo diferencias* (con líneas de contexto configurables y barras desplegables «⋯ N líneas iguales»).
+- **Pestañas**: la comparación de carpetas es la pestaña base; cada archivo se abre en su propia pestaña sin perder la lista.
+- **Cambiar archivo** en cualquier pestaña: carga otro archivo local, remoto o de un **sitio guardado**.
+- **Soporte remoto**: SFTP (con verificación de `known_hosts`) y FTP; gestor de sitios al estilo FileZilla.
+- **Git**: muestra la rama actual, cambios sin confirmar y lista de ramas; permite cargar otra rama (solo lectura o checkout).
+- **Líneas y bloques**: selección por líneas (clic en margen), bloques (doble clic en margen) y paso bidireccional con botones centrales → / ←; las líneas pasadas se marcan en turquesa.
+- **Metadatos y saltos de línea**: tamaño, fecha, permisos, tipo de salto (LF/CRLF/CR/mixtos), salto final y codificación; conversión al guardar.
+- **Resaltado de sintaxis** diferido (Rust, Python, JS/TS, C/C++, Java, HTML, CSS, JSON, YAML, Markdown, SQL, shell…): abre al instante, colorea en pausa.
+- **Sesiones**: guarda la comparación completa (dos lados, ramas, opciones) y vuelve a abrirla con un clic; contraseñas en el llavero del sistema.
+- **Búsqueda e Ir a línea** por lado (Ctrl+F / Ctrl+G), con desplazamiento sincronizado.
+- **Navegación entre diferencias**: ↑/↓ (F4 / Mayús+F4, Alt+↓/↑), contador «Diferencia 3 de 12», enmarcado naranja.
+- **Tema claro/oscuro** configurable en *Archivo → Preferencias*.
+- **CLI** para servidores/CI: `mirror-mirror diff <IZQ> <DER> [--semantic] [--format text|json|html]` y `db-diff` para bases de datos.
+- **Actualizaciones automáticas**: comprobación al inicio, descarga e instalación desde el aviso (según permisos).
+- **Seguridad**: contraseñas solo en llavero del sistema; SFTP verifica `known_hosts`; FTP sin cifrado (prefiere SFTP).
+
+## 📦 Descargar
 
 Ve a la sección **Releases** del repositorio y descarga el archivo de tu sistema:
 
@@ -131,7 +145,7 @@ Descarga siempre los paquetes desde la sección **Releases** de este repositorio
 
 La firma elimina el aviso de «editor desconocido»; SmartScreen puede seguir avisando hasta que el certificado gane reputación. Para macOS y para los detalles de verificación, consulta `PACKAGING.md`.
 
-## Uso
+## 🚀 Uso
 
 ```bash
 mirror-mirror                         # abre la ventana
@@ -147,7 +161,7 @@ mirror-mirror carpeta_izq carpeta_der # compara dos carpetas al abrir
 - **↑ Anterior / ↓ Siguiente** (o **F4** / **Mayús+F4**, **Alt+↓** / **Alt+↑**) recorren las diferencias de un archivo desplazando la vista; la diferencia actual se enmarca en naranja y el contador indica «Diferencia 3 de 12». Al llegar a la última, vuelve a la primera.
 - **Ver: Todo el código / Solo diferencias** cambia lo que se muestra. En «Solo diferencias» las líneas iguales se agrupan en una barra «⋯ N líneas iguales»; un clic la despliega. La edición funciona igual en ambos modos. Al pasar cambios, las líneas pasadas se marcan en turquesa y siguen visibles.
 
-## Línea de comandos (CLI)
+## ⌨️ Línea de comandos (CLI)
 
 El mismo binario funciona sin abrir la ventana, por ejemplo en un servidor sin `DISPLAY` o en un pipeline de CI/CD:
 
@@ -160,7 +174,7 @@ mirror-mirror db-diff --left <PERFIL_O_URI> --right <PERFIL_O_URI> [--schema-onl
 - `diff` compara carpetas o dos archivos; con `--semantic` aplica la normalización de JSON, YAML, TOML, CSV y TSV.
 - Códigos de salida: `0` sin diferencias, `1` con diferencias y `2` ante un error de ejecución o de conexión.
 
-## Preferencias
+## ⚙️ Preferencias
 
 **Archivo → Preferencias** abre una ventana fija centrada con un panel de secciones a la izquierda y las opciones de la sección a la derecha.
 
@@ -170,7 +184,7 @@ mirror-mirror db-diff --left <PERFIL_O_URI> --right <PERFIL_O_URI> [--schema-onl
 
 Los cambios se guardan en `preferences.json` dentro de la carpeta de configuración, por lo que se recuerdan al volver a abrir la aplicación.
 
-## Actualizaciones
+## 🔄 Actualizaciones
 
 Al abrir la aplicación se consulta el último release publicado en `github.com/ivanimatrix/mirror-mirror`. Si hay una versión más nueva se muestra un aviso con las novedades y las opciones **Actualizar ahora** o **Más tarde**. También puedes comprobarlo manualmente desde **Ayuda → Revisar actualizaciones…**.
 
@@ -183,7 +197,7 @@ La actualización descarga el archivo correspondiente al sistema y a la instalac
 
 Si la carpeta de instalación está protegida (por ejemplo `/usr/bin` o `Program Files`), la aplicación no intenta saltarse los permisos: muestra el mensaje y el enlace al release para completar la instalación manualmente. La comprobación automática falla en silencio si no hay conexión; la comprobación manual sí muestra el error.
 
-## Sesiones
+## 💾 Sesiones
 
 Una **sesión** guarda la comparación completa: los dos lados (carpetas locales o servidores SFTP/FTP), la rama de git abierta en solo lectura en cada uno, y las opciones «Solo diferencias» y «Verificar contenido remoto».
 
@@ -193,7 +207,7 @@ Si un lado es remoto y marcaste «Recordar contraseña», esta se guarda en el l
 
 Los datos están en `~/.config/cotejo/sessions.json` (en Windows, `%APPDATA%\cotejo`; en macOS, `~/Library/Application Support/cotejo`) y no contienen contraseñas. La carpeta de datos conserva el nombre original `cotejo` para no perder las sesiones y contraseñas ya guardadas.
 
-## Sitios remotos
+## 🌐 Sitios remotos
 
 En el menú **Administrar sitios** → **Agregar sitio…** se guarda un servidor (nombre, protocolo SFTP o FTP, host, puerto, usuario, autenticación y carpeta remota). **Administrar sitios…** permite editarlos, borrarlos o cargarlos en el lado izquierdo o derecho; también se cargan desde el menú **Sitios** de cada lado. Al cargar un sitio se lista su contenido de inmediato (si falta la contraseña, escríbela y pulsa **Listar**).
 
@@ -203,7 +217,7 @@ Los sitios se guardan en `sites.json`, sin contraseñas. Si marcas «Guardar la 
 
 En SFTP, la primera conexión recuerda la clave del servidor en `~/.ssh/known_hosts`. Si el servidor se reinstaló o cambió su clave, la conexión se detiene y muestra **«Actualizar clave del host»**; úsalo solo si el cambio es legítimo. En Windows la ruta se resuelve con `%USERPROFILE%` (no con la ruta POSIX de Git Bash).
 
-## Estados en la lista de carpetas
+## 🏷️ Estados en la lista de carpetas
 
 | Icono | Color | Significado |
 |---|---|---|
@@ -217,7 +231,7 @@ La detección de metadatos se puede desactivar con la casilla **Detectar diferen
 
 Las carpetas se expanden y contraen con el icono de carpeta (cerrada/abierta) o con doble clic. Los archivos se distinguen con su propio icono de documento. En la tabla de comparación ambos lados se pliegan a la vez, porque las filas están alineadas; en el listado previo cada lado es independiente.
 
-## Pestañas de archivos
+## 📑 Pestañas de archivos
 
 - **Doble clic** en un archivo de la lista abre su comparación en una pestaña nueva; la pestaña **Carpetas** siempre queda disponible para seguir abriendo más. Cierra una pestaña con la **×** o con clic central. Si tiene cambios sin guardar, te avisa.
 - **Comparar archivos…** (junto a «Comparar») abre dos archivos cualesquiera sin comparar carpetas.
@@ -227,13 +241,13 @@ Las carpetas se expanden y contraen con el icono de carpeta (cerrada/abierta) o 
 - Los cambios de una pestaña no se pierden al volver a la lista, y al guardar desde una pestaña la comparación de carpetas se actualiza sola al volver a ella.
 - **Cambios externos**: si otro programa modifica un archivo local abierto, al volver a su pestaña se muestra un aviso que pregunta si quieres **recargarlo desde el disco** o **mantener lo que tienes**. Al recargar solo se relee el lado que cambió, así que las ediciones sin guardar del otro lado se conservan.
 
-## Seguridad
+## 🛡️ Seguridad
 
 - Las contraseñas nunca se guardan en el archivo de sesiones: solo en el llavero del sistema y únicamente si lo pides.
 - En SFTP se verifica la clave del servidor contra `~/.ssh/known_hosts` (los servidores nuevos se aceptan y se registran la primera vez).
 - FTP no cifra la conexión; usa SFTP cuando puedas.
 - Reemplazar archivos al copiar es definitivo; solo los guardados desde la vista de un archivo se pueden deshacer.
 
-## Licencia
+## 📄 Licencia
 
 MIT. Consulta el archivo `LICENSE`.

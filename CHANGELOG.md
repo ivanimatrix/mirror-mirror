@@ -16,7 +16,9 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
   espejo muestra un divisor central y detalles de cristal que simulan la reflexión.
   Se han actualizado todas las versiones PNG, el icono Windows (.ico) y el
   iconset para macOS.
-- README actualizado con el nuevo icono de aplicación al inicio.
+- README actualizado con el nuevo icono de aplicación al inicio, descripción
+  mejorada, tabla de características reorganizada y secciones de instalación
+  más claras.
 
 ## [0.9.3] - 2026-12-09
 
