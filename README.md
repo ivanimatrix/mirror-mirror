@@ -30,7 +30,7 @@ Ve a la sección **Releases** del repositorio y descarga el archivo de tu sistem
 
 | Sistema | Archivo |
 |---|---|
-| Linux (x86_64) | `mirror-mirror-linux-x86_64`, `.AppImage` o `.deb` |
+| Linux (x86_64) | `mirror-mirror-<versión>-linux-x86_64.tar.gz`, `mirror-mirror-linux-x86_64.AppImage` o `.deb` |
 | macOS (universal) | `MirrorMirror-macos-universal.dmg` o `.zip` |
 | Windows (x86_64) | `MirrorMirror-<versión>-windows-setup.exe` o `mirror-mirror-windows-x64.exe` |
 
@@ -44,21 +44,53 @@ sha256sum -c SHA256SUMS
 
 ### Linux
 
+La forma recomendada es el tarball, que incluye el binario, `install.sh`, el acceso de menú y los iconos:
+
 ```bash
-tar xzf mirror-mirror-*-linux-x86_64.tar.gz
-cd mirror-mirror-*-linux-x86_64
-./install.sh          # instala en ~/.local/bin y añade la entrada al menú
+tar xzf mirror-mirror-<versión>-linux-x86_64.tar.gz
+cd mirror-mirror-<versión>-linux-x86_64
+./install.sh                 # instala en ~/.local, sin sudo
 ```
 
-Requisitos del sistema: GTK 3, libdbus y un servicio de llavero (GNOME Keyring o KWallet) si quieres recordar contraseñas.
+Para instalarlo para todos los usuarios:
+
+```bash
+sudo ./install.sh            # instala en /usr/local
+# o
+./install.sh --prefix=/ruta
+```
+
+Si prefieres no instalarlo, el binario y el AppImage también funcionan directamente. GitHub no conserva el permiso de ejecución al descargar, así que hay que dárselo una vez:
+
+```bash
+chmod +x mirror-mirror-linux-x86_64
+./mirror-mirror-linux-x86_64
+
+chmod +x mirror-mirror-linux-x86_64.AppImage
+./mirror-mirror-linux-x86_64.AppImage
+```
+
+Si el AppImage muestra un error de FUSE, instala `libfuse2` o ejecútalo sin FUSE:
+
+```bash
+APPIMAGE_EXTRACT_AND_RUN=1 ./mirror-mirror-linux-x86_64.AppImage
+```
+
+En Debian/Ubuntu también puedes instalar el `.deb`:
+
+```bash
+sudo apt install ./mirror-mirror-linux-x86_64.deb
+```
+
+Requisitos: OpenSSL 3, libdbus, libsystemd, brotli, zstd y un servicio de llavero (GNOME Keyring o KWallet) si quieres recordar contraseñas.
 
 ```bash
 # Manjaro / Arch
-sudo pacman -S --needed gtk3 dbus gnome-keyring libsecret
+sudo pacman -S --needed openssl dbus systemd-libs brotli zstd gnome-keyring libsecret
 # Debian / Ubuntu
-sudo apt install libgtk-3-0 libdbus-1-3 gnome-keyring
+sudo apt install libssl3 libdbus-1-3 libsystemd0 libbrotli1 libzstd1 zlib1g gnome-keyring
 # Fedora
-sudo dnf install gtk3 dbus-libs gnome-keyring
+sudo dnf install openssl-libs dbus-libs systemd-libs brotli libzstd gnome-keyring
 ```
 
 ### macOS

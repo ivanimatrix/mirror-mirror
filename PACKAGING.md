@@ -25,24 +25,31 @@ iconutil -c icns assets/icon.iconset -o assets/mirror-mirror.icns
 ## Linux
 
 ### 1. Instalador simple (`install.sh`)
+En la release, el tarball `mirror-mirror-<versión>-linux-x86_64.tar.gz` ya incluye el binario, `install.sh`, el `.desktop` y los iconos:
+
 ```bash
-# Instala en /usr/local (requiere sudo)
-sudo ./install.sh
-
-# O en ~/.local (sin sudo)
-PREFIX=~/.local ./install.sh
-
-# Desinstalar
-sudo ./install.sh --uninstall
+tar xzf mirror-mirror-<versión>-linux-x86_64.tar.gz
+cd mirror-mirror-<versión>-linux-x86_64
+./install.sh                 # ~/.local, sin sudo
+sudo ./install.sh            # /usr/local, para todos los usuarios
+./install.sh --prefix=/ruta
+./install.sh --uninstall
 ```
-- Copia binario a `$PREFIX/bin/mirror-mirror`
-- Instala `.desktop` en `$PREFIX/share/applications/`
-- Instala iconos en `$PREFIX/share/icons/hicolor/<size>/apps/`
-- Actualiza cachés (`gtk-update-icon-cache`, `update-desktop-database`)
+- Copia el binario a `$PREFIX/bin/mirror-mirror` con permiso 755.
+- Instala `.desktop` en `$PREFIX/share/applications/` con `Exec` absoluto.
+- Instala iconos en `$PREFIX/share/icons/hicolor/<size>/apps/`.
+- Actualiza cachés (`gtk-update-icon-cache`, `update-desktop-database`).
 
 ### 2. Paquete Debian/Ubuntu (`.deb`)
+La release publica un `.deb` precompilado:
+
 ```bash
-# Desde la raíz del repo
+sudo apt install ./mirror-mirror-linux-x86_64.deb
+```
+
+También se puede generar desde el repositorio:
+
+```bash
 cd packaging/debian
 dpkg-buildpackage -us -uc -b
 # Genera ../mirror-mirror_0.1.0-1_amd64.deb
@@ -68,6 +75,13 @@ flatpak-builder build-dir packaging/flatpak/org.mirror_mirror.MirrorMirror.yml
 ### 5. AppImage (via cargo-bundle)
 ```bash
 cargo bundle --release --format appimage
+```
+La release también publica `mirror-mirror-linux-x86_64.AppImage`. Al descargarlo
+hay que darle permiso de ejecución. Si falla por FUSE:
+
+```bash
+chmod +x mirror-mirror-linux-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./mirror-mirror-linux-x86_64.AppImage
 ```
 
 ---
@@ -165,7 +179,7 @@ Al pushear una etiqueta `v*`:
 
 | Plataforma | Archivos generados |
 |------------|-------------------|
-| Linux | `mirror-mirror-linux-x86_64`, `mirror-mirror-linux-x86_64.AppImage`, `mirror-mirror-linux-x86_64.deb` |
+| Linux | `mirror-mirror-<versión>-linux-x86_64.tar.gz`, `mirror-mirror-linux-x86_64`, `.AppImage`, `.deb` |
 | macOS | `mirror-mirror-macos-universal`, `MirrorMirror-macos-universal.dmg`, `MirrorMirror-macos-universal.zip` |
 | Windows | `mirror-mirror-windows-x64.exe`, `MirrorMirror-<versión>-windows-setup.exe` |
 | Con firma GPG | `SHA256SUMS`, `SHA256SUMS.asc`, `<archivo>.asc`, `mirror-mirror-signing-key.asc` |

@@ -21,7 +21,9 @@ jobs:
   # ───────────────────────────── Linux ─────────────────────────────
   linux:
     name: Linux (x86_64)
-    runs-on: ubuntu-latest
+    # Se compila en Ubuntu 22.04 para que el binario funcione en distros con
+    # glibc 2.35 o posterior (Ubuntu 22.04+, Debian 12+, etc.).
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
@@ -30,8 +32,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake pkg-config libssl-dev libssh2-1-dev \
-            libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev libdbus-1-dev patchelf file desktop-file-utils squashfs-tools
+            libgtk-3-dev libdbus-1-dev patchelf file desktop-file-utils \
+            squashfs-tools
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -57,11 +59,23 @@ jobs:
           VERSION="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
           mkdir -p dist
 
-          # Binario portable
+          # Binario portable (lo usa también el actualizador automático)
           cp target/release/mirror-mirror dist/mirror-mirror-linux-x86_64
+
+          # Tarball instalable: binario ejecutable + install.sh + iconos.
+          STAGE="mirror-mirror-${VERSION}-linux-x86_64"
+          rm -rf package-root
+          mkdir -p "package-root/$STAGE"
+          cp target/release/mirror-mirror "package-root/$STAGE/mirror-mirror"
+          chmod 755 "package-root/$STAGE/mirror-mirror"
+          cp install.sh mirror-mirror.desktop LICENSE README.md "package-root/$STAGE/"
+          chmod 755 "package-root/$STAGE/install.sh"
+          cp -r assets "package-root/$STAGE/assets"
+          tar -C package-root -czf "dist/$STAGE.tar.gz" "$STAGE"
 
           # Paquete .deb (sin cargo-bundle: evita depender del icono .icns)
           DEB="deb-root/mirror-mirror_${VERSION}_amd64"
+          rm -rf deb-root
           mkdir -p "$DEB/DEBIAN" "$DEB/usr/bin" "$DEB/usr/share/applications"
           mkdir -p "$DEB/usr/share/icons/hicolor/scalable/apps"
           for S in 16 32 48 64 128 256 512; do
@@ -70,6 +84,7 @@ jobs:
           done
           cp assets/icon.svg "$DEB/usr/share/icons/hicolor/scalable/apps/mirror-mirror.svg"
           cp target/release/mirror-mirror "$DEB/usr/bin/"
+          chmod 755 "$DEB/usr/bin/mirror-mirror"
           cp mirror-mirror.desktop "$DEB/usr/share/applications/"
           cat > "$DEB/DEBIAN/control" <<EOF
           Package: mirror-mirror
@@ -78,12 +93,33 @@ jobs:
           Priority: optional
           Architecture: amd64
           Maintainer: Ivan Imatrix <ivan@example.com>
-          Depends: libssl3, libssh2-1, libgtk-3-0, libwebkit2gtk-4.1-0, libayatana-appindicator3-1
+          Depends: libc6, libssl3, libdbus-1-3, libsystemd0, libbrotli1, zlib1g, libzstd1, libgcc-s1
           Description: Folder and file comparison tool (local, SFTP, FTP, Git)
            Mirror Mirror compares folders and files side by side, including
            local folders, SFTP/FTP servers and read-only Git branches.
           EOF
-          dpkg-deb --build "$DEB" dist/mirror-mirror-linux-x86_64.deb
+          cat > "$DEB/DEBIAN/postinst" <<'DEB_POSTINST'
+          #!/bin/sh
+          set -e
+          if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+              gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+          fi
+          if command -v update-desktop-database >/dev/null 2>&1; then
+              update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+          fi
+          DEB_POSTINST
+          cat > "$DEB/DEBIAN/postrm" <<'DEB_POSTRM'
+          #!/bin/sh
+          set -e
+          if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+              gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+          fi
+          if command -v update-desktop-database >/dev/null 2>&1; then
+              update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+          fi
+          DEB_POSTRM
+          chmod 755 "$DEB/DEBIAN/postinst" "$DEB/DEBIAN/postrm"
+          dpkg-deb --build --root-owner-group "$DEB" dist/mirror-mirror-linux-x86_64.deb
 
           # AppImage: appimagetool busca el .desktop y el icono en la RAÍZ del AppDir
           APPDIR="$PWD/AppDir"
@@ -370,6 +406,7 @@ jobs:
           cp artifacts/mirror-mirror-linux/mirror-mirror-linux-x86_64 release/
           cp artifacts/mirror-mirror-linux/mirror-mirror-linux-x86_64.AppImage release/ 2>/dev/null || true
           cp artifacts/mirror-mirror-linux/mirror-mirror-linux-x86_64.deb release/ 2>/dev/null || true
+          cp artifacts/mirror-mirror-linux/mirror-mirror-*-linux-x86_64.tar.gz release/ 2>/dev/null || true
 
           # macOS
           cp artifacts/mirror-mirror-macos/mirror-mirror-macos-universal release/
