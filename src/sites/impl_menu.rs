@@ -83,24 +83,6 @@ impl App {
                     ui.close_menu();
                 }
             });
-            ui.menu_button("Conexiones", |ui| {
-                if ui
-                    .button("Gestor de conexiones y credenciales…")
-                    .clicked()
-                {
-                    act = Some(MenuAct::ManageConnections);
-                    ui.close_menu();
-                }
-                ui.separator();
-                if ui.button("Nuevo sitio SSH/FTP…").clicked() {
-                    act = Some(MenuAct::AddSite);
-                    ui.close_menu();
-                }
-                if ui.button("Nueva conexión de base de datos…").clicked() {
-                    act = Some(MenuAct::NewDatabaseConnection);
-                    ui.close_menu();
-                }
-            });
             ui.menu_button("Administrar sitios", |ui| {
                 if ui.button("Agregar sitio…").clicked() {
                     act = Some(MenuAct::AddSite);
@@ -235,13 +217,6 @@ impl App {
                     save_as: true,
                     error: None,
                 });
-            }
-            Some(MenuAct::ManageConnections) => {
-                self.vault_open = true;
-                self.vault_search.clear();
-                self.vault_selected = None;
-                self.vault_confirm_delete = None;
-                self.vault_msg = None;
             }
             Some(MenuAct::ManageSessions) => {
                 self.session_manager = true;

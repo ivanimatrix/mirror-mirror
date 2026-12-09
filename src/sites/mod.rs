@@ -48,7 +48,6 @@ enum MenuAct {
     SaveSession,
     SaveSessionAs,
     ManageSessions,
-    ManageConnections,
     // Workspaces
     SaveWorkspace,
     SaveWorkspaceAs,
