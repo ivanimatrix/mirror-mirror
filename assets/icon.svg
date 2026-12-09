@@ -1,65 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <!-- Definiciones de gradientes -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <radialGradient id="blueGradient" cx="30%" cy="30%" r="70%" fx="30%" fy="30%">
-      <stop offset="0%" stop-color="#4a90d9"/>
-      <stop offset="70%" stop-color="#2a66b8"/>
-      <stop offset="100%" stop-color="#1e4a7c"/>
-    </radialGradient>
-    <radialGradient id="greenGradient" cx="70%" cy="30%" r="70%" fx="70%" fy="30%">
-      <stop offset="0%" stop-color="#34c759"/>
-      <stop offset="70%" stop-color="#219653"/>
-      <stop offset="100%" stop-color="#14532d"/>
-    </radialGradient>
-    <linearGradient id="mirrorHighlight" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.5"/>
-      <stop offset="30%" stop-color="#ffffff" stop-opacity="0.2"/>
-      <stop offset="60%" stop-color="#ffffff" stop-opacity="0.1"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B" />
+      <stop offset="100%" stop-color="#090D16" />
     </linearGradient>
-    <linearGradient id="mirrorShadow" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#000000" stop-opacity="0.05"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0.15"/>
+
+    
+    <linearGradient id="mirrorAxis" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.1" />
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="1" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.1" />
+    </linearGradient>
+
+    
+    <linearGradient id="leftPanel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0.08" />
+    </linearGradient>
+
+    
+    <linearGradient id="rightPanel" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#4F46E5" stop-opacity="0.08" />
     </linearGradient>
   </defs>
+
   
-  <!-- Fondo de espejo circular -->
-  <circle cx="64" cy="64" r="52" fill="url(#mirrorGradient)" />
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="url(#bgGrad)" stroke="#334155" stroke-width="6" />
+
   
-  <!-- Contorno del espejo -->
-  <circle cx="64" cy="64" r="52" fill="none" stroke="#ffffff" stroke-opacity="0.3" stroke-width="2"/>
+  <rect x="68" y="96" width="164" height="320" rx="24" fill="url(#leftPanel)" stroke="#38BDF8" stroke-width="4" stroke-opacity="0.45" />
+
   
-  <!-- Mitad superior del espejo (parte visible) -->
-  <path d="M64 12 L36 38 L36 90 L64 116 L86 90 L86 38 Z" fill="#2a66b8"/>
+  <rect x="280" y="96" width="164" height="320" rx="24" fill="url(#rightPanel)" stroke="#818CF8" stroke-width="4" stroke-opacity="0.45" />
+
   
-  <!-- Mitad inferior del espejo (reflejo) -->
-  <path d="M64 116 L86 90 L86 38 L64 12 L36 38 L36 90 Z" fill="#34c759"/>
+  <rect x="96" y="136" width="108" height="22" rx="11" fill="#7DD3FC" />
+  <rect x="116" y="182" width="88" height="22" rx="11" fill="#38BDF8" fill-opacity="0.75" />
   
-  <!-- Reflejo central divisorio -->
-  <line x1="64" y1="12" x2="64" y2="116" stroke="#ffffff" stroke-opacity="0.4" stroke-width="2"/>
+  <rect x="96" y="245" width="108" height="26" rx="13" fill="#38BDF8" />
+  <rect x="124" y="308" width="80" height="22" rx="11" fill="#38BDF8" fill-opacity="0.75" />
+  <rect x="96" y="354" width="108" height="22" rx="11" fill="#7DD3FC" />
+
   
-  <!-- Brillo superior del espejo -->
-  <ellipse cx="64" cy="24" rx="22" ry="8" fill="url(#mirrorHighlight)" />
+  <rect x="308" y="136" width="108" height="22" rx="11" fill="#A5B4FC" />
+  <rect x="308" y="182" width="88" height="22" rx="11" fill="#818CF8" fill-opacity="0.75" />
   
-  <!-- Reflejo del borde superior izquierdo -->
-  <path d="M64 12 C50 12 38 24 38 64" fill="none" stroke="#ffffff" stroke-opacity="0.2" stroke-width="1.5"/>
+  <rect x="308" y="245" width="108" height="26" rx="13" fill="#F59E0B" />
+  <rect x="308" y="308" width="80" height="22" rx="11" fill="#818CF8" fill-opacity="0.75" />
+  <rect x="308" y="354" width="108" height="22" rx="11" fill="#A5B4FC" />
+
   
-  <!-- Reflejo del borde inferior derecho -->
-  <path d="M64 116 C64 92 86 86 86 64" fill="none" stroke="#ffffff" stroke-opacity="0.2" stroke-width="1.5"/>
+  <path d="M 226 244 L 244 258 L 226 272" fill="none" stroke="#38BDF8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 286 244 L 268 258 L 286 272" fill="none" stroke="#F59E0B" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+
   
-  <!-- Detalles de espejo - patrón de cristal -->
-  <g fill="#ffffff" fill-opacity="0.15">
-    <circle cx="52" cy="42" r="3"/>
-    <circle cx="76" cy="42" r="3"/>
-    <circle cx="44" cy="56" r="2.5"/>
-    <circle cx="84" cy="56" r="2.5"/>
-    <circle cx="60" cy="64" r="2"/>
-    <circle cx="68" cy="64" r="2"/>
-  </g>
-  
-  <!-- Sombra interna del espejo -->
-  <circle cx="64" cy="64" r="52" fill="url(#mirrorShadow)" />
-  
-  <!-- Efecto de lente -->
-  <circle cx="64" cy="64" r="32" fill="none" stroke="#ffffff" stroke-opacity="0.1" stroke-width="0.5"/>
+  <line x1="256" y1="64" x2="256" y2="448" stroke="url(#mirrorAxis)" stroke-width="8" stroke-linecap="round" />
 </svg>
