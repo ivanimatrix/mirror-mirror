@@ -35,7 +35,7 @@ mod tests {
         let mut run = || {
             let raw = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))),
-                events: vec![egui::Event::PointerMoved(pos2(220.0, 12.0))],
+                events: vec![egui::Event::PointerMoved(pos2(100.0, 12.0))],
                 ..Default::default()
             };
             ctx.run(raw, |ctx| {
@@ -204,6 +204,63 @@ mod tests {
         app.last_watch = None;
         app.poll_external_changes(&egui::Context::default());
         assert!(app.ext_prompt.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cambiar_a_base_de_datos_pide_confirmacion_si_hay_cambios() {
+        let dir = tmpdir("switch-sucio");
+        let mut dv = DiffView::from_texts("uno\n", "uno\n", true, true, true);
+        dv.set_caret(false, 0, 0, false);
+        dv.insert_text("editado ", 0.0);
+        let mut app = tab_with_files(&dir, dv);
+
+        app.request_view_switch(ViewTarget::Database, &egui::Context::default());
+        assert!(app.view_switch.is_some(), "debe pedir confirmación");
+        assert!(!app.db_compare_open, "no cambia de vista sin confirmar");
+        assert_eq!(app.tabs.len(), 1, "las pestañas siguen abiertas");
+        let dirty = app.dirty_tabs();
+        assert_eq!(dirty.len(), 1);
+        assert!(dirty[0].3, "el lado derecho tiene cambios");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cambiar_a_base_de_datos_sin_cambios_cierra_las_pestanas() {
+        let dir = tmpdir("switch-limpio");
+        let mut app = tab_with_files(
+            &dir,
+            DiffView::from_texts("uno\n", "uno\n", true, true, true),
+        );
+
+        app.request_view_switch(ViewTarget::Database, &egui::Context::default());
+        assert!(app.db_compare_open, "abre la vista de base de datos");
+        assert!(app.view_switch.is_none(), "no hay nada que confirmar");
+        assert!(app.tabs.is_empty(), "las pestañas de archivos se cierran");
+        assert_eq!(app.active, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn guardar_y_continuar_guarda_los_cambios_antes_de_cerrar() {
+        let dir = tmpdir("switch-guardar");
+        let pa = dir.join("a.txt");
+        let pb = dir.join("b.txt");
+        std::fs::write(&pa, "uno\n").unwrap();
+        std::fs::write(&pb, "uno\n").unwrap();
+        let mut dv = DiffView::from_texts("uno\n", "uno\n", true, true, true);
+        dv.set_caret(false, 0, 0, false);
+        dv.insert_text("editado ", 0.0);
+        let mut app = tab_with_files(&dir, dv);
+
+        let saved = app.save_dirty_tabs_blocking().expect("debe guardar");
+        assert_eq!(saved, 1);
+        let texto = std::fs::read_to_string(&pb).unwrap();
+        assert!(texto.contains("editado"), "el archivo guardado tiene la edición");
+
+        app.apply_view_switch(ViewTarget::Database, &egui::Context::default());
+        assert!(app.db_compare_open);
+        assert!(app.tabs.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

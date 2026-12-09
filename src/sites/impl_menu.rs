@@ -136,6 +136,9 @@ impl App {
         let ctx = ui.ctx().clone();
         match act {
             Some(MenuAct::NewFolder) => {
+                if self.db_compare_open {
+                    self.request_view_switch(crate::tabs::ViewTarget::Folders, &ctx);
+                }
                 self.db_compare_open = false;
                 self.db_ui.leave();
                 self.cfg_l = SourceCfg::new();
@@ -158,13 +161,13 @@ impl App {
                 self.msg = "Nueva comparación: elige una carpeta a cada lado".into();
             }
             Some(MenuAct::NewFiles) => {
-                self.db_compare_open = false;
-                self.db_ui.leave();
+                if self.db_compare_open {
+                    self.request_view_switch(crate::tabs::ViewTarget::Folders, &ctx);
+                }
                 self.pick_two_files(&ctx);
             }
             Some(MenuAct::NewDatabase) => {
-                self.db_compare_open = true;
-                self.msg = "Comparación de bases de datos".into();
+                self.request_view_switch(crate::tabs::ViewTarget::Database, &ctx);
             }
             Some(MenuAct::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Some(MenuAct::AddSite) => {
@@ -181,8 +184,9 @@ impl App {
                 self.preferences_error = None;
             }
             Some(MenuAct::Load(i, left)) => {
-                self.db_compare_open = false;
-                self.db_ui.leave();
+                if self.db_compare_open {
+                    self.request_view_switch(crate::tabs::ViewTarget::Folders, &ctx);
+                }
                 self.apply_site(left, i, &ctx);
             }
             // Sesiones

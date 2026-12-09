@@ -160,6 +160,18 @@ pub enum TabConfirm {
     Change { id: u64, left: bool, new: FileRef },
 }
 
+/// Vista principal a la que se quiere cambiar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ViewTarget {
+    Folders,
+    Database,
+}
+
+/// Cambio de vista pendiente de confirmar porque hay pestañas con cambios sin guardar.
+pub struct ViewSwitch {
+    pub target: ViewTarget,
+}
+
 /// Ventana para escribir la ruta de un archivo del servidor.
 pub struct PathPrompt {
     pub tab_id: u64,
@@ -300,6 +312,7 @@ fn spawn_highlight(
 mod impl_bar;
 mod impl_file;
 mod impl_save;
+mod impl_switch;
 mod impl_tabs;
 mod render;
 #[cfg(test)]

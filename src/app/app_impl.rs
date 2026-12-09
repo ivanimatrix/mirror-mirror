@@ -115,7 +115,7 @@ impl eframe::App for App {
         self.db_compare_child_windows(ctx);
         self.db_ui.show_manager(ctx);
         if self.db_ui.take_open_request() {
-            self.db_compare_open = true;
+            self.request_view_switch(crate::tabs::ViewTarget::Database, ctx);
         }
         self.site_windows(ctx);
         self.vault_window(ctx);

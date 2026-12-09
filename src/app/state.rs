@@ -126,6 +126,7 @@ impl App {
             active: 0,
             next_tab_id: 0,
             tab_confirm: None,
+            view_switch: None,
             path_prompt: None,
             ext_prompt: None,
             last_watch: None,

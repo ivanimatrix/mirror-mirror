@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::Instant;
-use tabs::{ExtChange, FileRef, FileTab, PathPrompt, PendingSave, TabConfirm};
+use tabs::{ExtChange, FileRef, FileTab, PathPrompt, PendingSave, TabConfirm, ViewSwitch};
 use treeview::{SideTree, TreeMsg};
 
 pub(crate) use app::*;
@@ -137,6 +137,8 @@ struct App {
     active: usize,
     next_tab_id: u64,
     tab_confirm: Option<TabConfirm>,
+    /// Cambio de vista pendiente de confirmar por pestañas con cambios sin guardar.
+    view_switch: Option<ViewSwitch>,
     path_prompt: Option<PathPrompt>,
     /// Archivo abierto que cambió en disco y espera respuesta del usuario.
     ext_prompt: Option<ExtChange>,

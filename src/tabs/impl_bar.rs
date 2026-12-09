@@ -3,18 +3,86 @@ impl App {
     // ───────────── Barra de pestañas ─────────────
 
     pub fn tab_bar(&mut self, ui: &mut Ui) {
+        // En la comparación de bases de datos no hay pestañas: el botón de
+        // Carpetas también desaparece para dejar solo la vista de base de datos.
+        if self.db_compare_open {
+            return;
+        }
         let mut activate: Option<usize> = None;
         let mut close: Option<u64> = None;
         let mut leave_db = false;
         ui.horizontal(|ui| {
-            let view_label = if self.db_compare_open {
-                "Comparación: Base de datos"
-            } else if self.active == 0 {
-                "Comparación: Carpetas"
-            } else {
-                "Comparación: Archivos"
-            };
-            ui.label(RichText::new(view_label).strong());
+            // ── Pestaña de comparación de carpetas (índice 0) ──
+            // Solo icono, sin texto
+            let btn_size = 18.0f32;
+            let title_pad = 8.0f32;
+            let tab_h = ui.spacing().interact_size.y.max(24.0);
+            let folder_tab_w = title_pad * 2.0 + btn_size;
+
+            // Medir el ancho de la pestaña de carpetas
+            let (folder_tab_rect, folder_tab_resp) =
+                ui.allocate_exact_size(vec2(folder_tab_w, tab_h), Sense::click());
+            folder_tab_resp.widget_info(|| {
+                WidgetInfo::selected(
+                    WidgetType::SelectableLabel,
+                    ui.is_enabled(),
+                    self.active == 0 && !self.db_compare_open,
+                    "Carpetas".to_string(),
+                )
+            });
+
+            // Tooltip con las carpetas actualmente comparadas
+            if self.spec_l.is_some() && self.spec_r.is_some() {
+                let tip = format!(
+                    "{}\n{}",
+                    self.spec_l.as_ref().unwrap().describe(),
+                    self.spec_r.as_ref().unwrap().describe()
+                );
+                if folder_tab_resp.hovered() {
+                    folder_tab_resp.clone().on_hover_text(tip);
+                }
+            }
+
+            // Mostrar puntero (mano) al pasar por la pestaña
+            if folder_tab_resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+
+            // Detectar clic en la pestaña de carpetas
+            if folder_tab_resp.clicked() {
+                leave_db = true;
+                activate = Some(0);
+            }
+
+            // Dibujar fondo de la pestaña (seleccionada / hover)
+            let p = ui.painter();
+            let folder_selected = self.active == 0 && !self.db_compare_open;
+            let folder_visuals = ui.style().interact_selectable(&folder_tab_resp, folder_selected);
+            let folder_bg_rect = folder_tab_rect.expand(folder_visuals.expansion);
+            if folder_selected || folder_tab_resp.hovered() || folder_tab_resp.highlighted() || folder_tab_resp.has_focus()
+            {
+                p.rect(
+                    folder_bg_rect,
+                    folder_visuals.rounding,
+                    folder_visuals.weak_bg_fill,
+                    folder_visuals.bg_stroke,
+                );
+            }
+
+            // Dibujar solo el icono de carpeta centrado
+            let cy = folder_tab_rect.center().y;
+            let icon_sz = tab_h;
+            // Centrar el icono horizontalmente
+            let icon_x = folder_tab_rect.center().x - icon_sz / 2.0;
+            let icon_rect = Rect::from_min_size(pos2(icon_x, cy - icon_sz / 2.0), vec2(icon_sz, icon_sz));
+            
+            // Icono de carpeta abierta
+            let icon_color = folder_visuals.text_color();
+            crate::icons::paint_icon(p, icon_rect, crate::icons::Icon::FolderOpen, icon_color);
+
+            ui.separator();
+
+            // ── Pestañas de archivos ──
             for (i, t) in self.tabs.iter().enumerate() {
                 let idx = i + 1;
                 ui.separator();
@@ -25,7 +93,6 @@ impl App {
                 let btn_size = 18.0;
                 let btn_margin = 4.0;
                 let btn_gap = 4.0;
-                let title_pad = 8.0;
 
                 // Medir el ancho del texto del título
                 let font_id = TextStyle::Button.resolve(ui.style());
@@ -294,6 +361,9 @@ impl App {
                 None => {}
             }
         }
+
+        // Cambio de vista con pestañas que tienen cambios sin guardar.
+        self.view_switch_window(ctx);
 
         // Ruta de un archivo del servidor
         if let Some(p) = self.path_prompt.as_mut() {

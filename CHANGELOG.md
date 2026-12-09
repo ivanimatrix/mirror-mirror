@@ -1,0 +1,33 @@
+# Changelog
+
+Todos los cambios relevantes de Mirror Mirror se documentan en este archivo.
+
+El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/)
+y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
+
+## [Sin publicar]
+
+### Añadido
+
+- Botón con icono de carpeta en la barra de pestañas para volver a la
+  comparación de carpetas desde una comparación de archivos.
+- Diálogo de confirmación al cambiar de vista cuando hay pestañas con cambios
+  sin guardar: muestra los archivos afectados y en qué lado están modificados,
+  y permite **Guardar y continuar**, **Descartar y continuar** o **Cancelar**.
+
+### Cambiado
+
+- Al cambiar a la comparación de bases de datos se cierran todas las pestañas
+  de comparación de archivos y se ocultan la barra de pestañas y el botón de
+  Carpetas, dejando únicamente la vista de base de datos.
+- El cambio inverso, de la comparación de bases de datos a la de carpetas,
+  aplica el mismo cierre de pestañas y restaura la vista de carpetas.
+- La pestaña de Carpetas muestra solo el icono centrado, sin texto, para evitar
+  que el nombre se superponga con el icono.
+
+### Corregido
+
+- Es posible regresar a la comparación de carpetas después de abrir una
+  comparación de archivos en su propia pestaña.
+- Guardar cambios antes de cambiar de vista conserva el respaldo de cada
+  escritura para poder deshacerla con «Deshacer guardado».
