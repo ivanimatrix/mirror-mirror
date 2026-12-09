@@ -3,7 +3,9 @@
 ; Requiere Inno Setup 6+ (https://jrsoftware.org/isinfo.php)
 
 #define MyAppName "Mirror Mirror"
-#define MyAppVersion "0.1.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "0.1.0"
+#endif
 #define MyAppPublisher "Ivan Imatrix"
 #define MyAppURL "https://github.com/ivanimatrix/espejito_espejito"
 #define MyAppExeName "mirror-mirror.exe"

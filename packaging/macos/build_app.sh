@@ -35,13 +35,9 @@ if [[ -d "$APP_PATH" ]]; then
     echo ""
     echo "✅ Bundle creado en: $APP_PATH"
     echo ""
-    echo "Para crear un .dmg instalable:"
-    echo "  hdiutil create -volname \"Mirror Mirror\" -srcfolder \"$APP_PATH\" -ov -format UDZO \"MirrorMirror-0.1.0-macos.dmg\""
-    echo ""
-    echo "Para firmar y notarizar (requiere cuenta de desarrollador Apple):"
-    echo "  codesign --deep --force --verify --verbose --sign \"Developer ID Application: Tu Nombre\" \"$APP_PATH\""
-    echo "  xcrun notarytool submit \"MirrorMirror-0.1.0-macos.dmg\" --apple-id \"tu@email.com\" --team-id \"TEAMID\" --wait"
-    echo "  xcrun stapler staple \"$APP_PATH\""
+    echo "Para firmar, notarizar y crear el .dmg (requiere Developer ID):"
+    echo "  packaging/macos/sign_and_notarize.sh \\"
+    echo "    \"$APP_PATH\" \"MirrorMirror-0.1.0-macos.dmg\" \"target/release/mirror-mirror\""
 else
     echo "Error: no se generó el .app" >&2
     exit 1

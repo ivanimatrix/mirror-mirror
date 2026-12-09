@@ -30,12 +30,17 @@ Ve a la sección **Releases** del repositorio y descarga el archivo de tu sistem
 
 | Sistema | Archivo |
 |---|---|
-| Linux (x86_64) | `mirror-mirror-<versión>-linux-x86_64.tar.gz` |
-| macOS (Apple Silicon: M1, M2…) | `mirror-mirror-<versión>-macos-arm64.tar.gz` |
-| macOS (Intel) | `mirror-mirror-<versión>-macos-x86_64.tar.gz` |
-| Windows (x86_64) | `mirror-mirror-<versión>-windows-x86_64.zip` |
+| Linux (x86_64) | `mirror-mirror-linux-x86_64`, `.AppImage` o `.deb` |
+| macOS (universal) | `MirrorMirror-macos-universal.dmg` o `.zip` |
+| Windows (x86_64) | `MirrorMirror-<versión>-windows-setup.exe` o `mirror-mirror-windows-x64.exe` |
 
-Cada archivo trae su `.sha256` para verificar la descarga.
+Cada release incluye `SHA256SUMS`, `SHA256SUMS.asc` y una firma `.asc` por archivo. En Linux puedes verificar la descarga con:
+
+```bash
+gpg --import mirror-mirror-signing-key.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum -c SHA256SUMS
+```
 
 ### Linux
 
@@ -58,38 +63,32 @@ sudo dnf install gtk3 dbus-libs gnome-keyring
 
 ### macOS
 
-Descomprime y ejecuta `mirror-mirror`. Los binarios **no están firmados**, así que macOS puede bloquearlos la primera vez:
-
-```bash
-xattr -d com.apple.quarantine ./mirror-mirror
-```
-
-o abre con clic derecho → **Abrir**.
+Descarga el `.dmg` (o el `.zip`) y arrastra **Mirror Mirror** a Aplicaciones. El `.app` y el `.dmg` están firmados con **Developer ID** y notarizados por Apple, así que Gatekeeper los abre sin pedir permisos especiales.
 
 ### Windows
 
-Descomprime el `.zip` y ejecuta `mirror-mirror.exe`. El ejecutable se compila con el runtime de C estático, así que **no hace falta instalar Visual C++ Redistributable ni ningún instalador**.
+Descarga y ejecuta el instalador `MirrorMirror-<versión>-windows-setup.exe`. El ejecutable portable también funciona sin instalador. Ambos están firmados con Authenticode y llevan sello de tiempo.
 
 #### Si aparece SmartScreen
 
-Es probable que la primera vez Windows muestre **«Windows protegió tu PC»** (o **«Aplicación no reconocida»**). Ocurre con ejecutables que aún no tienen firma de código o que todavía no tienen reputación; no significa por sí solo que el archivo sea peligroso.
+El instalador está firmado, pero SmartScreen puede seguir mostrando **«Windows protegió tu PC»** mientras el certificado no tenga suficiente reputación. No significa por sí solo que el archivo sea peligroso.
 
-1. **Comprueba primero la descarga.** En la página del release de GitHub descarga también el archivo `.sha256` y compara el hash en PowerShell:
+1. **Comprueba primero la descarga.** En la página del release descarga `SHA256SUMS` y compara el hash en PowerShell:
    ```powershell
-   Get-FileHash .\mirror-mirror-*-windows-x86_64.zip -Algorithm SHA256
-   Get-Content .\mirror-mirror-*-windows-x86_64.zip.sha256
+   Get-FileHash .\MirrorMirror-*-windows-setup.exe -Algorithm SHA256
+   Select-String -Path .\SHA256SUMS -Pattern 'windows-setup'
    ```
    Los dos valores deben coincidir. Si no coinciden, **no ejecutes el archivo** y vuelve a descargarlo desde la página oficial del release.
-2. Descomprime el `.zip`.
-3. Ejecuta `mirror-mirror.exe`. En el aviso de SmartScreen pulsa **Más información** y luego **Ejecutar de todos modos** (*More info → Run anyway*).
-4. Si el release está firmado, en las propiedades del `.exe` aparecerá un fabricante reconocido. Puedes comprobarlo con:
+2. Ejecuta el instalador. En el aviso de SmartScreen pulsa **Más información** y luego **Ejecutar de todos modos** (*More info → Run anyway*).
+3. Comprueba la firma del ejecutable:
    ```powershell
-   Get-AuthenticodeSignature .\mirror-mirror.exe | Format-List Status, SignerCertificate
+   Get-AuthenticodeSignature .\MirrorMirror-*-windows-setup.exe | Format-List Status, SignerCertificate
    ```
+   Debe aparecer `Status: Valid` y el fabricante reconocido.
 
-Descarga siempre los binarios desde la sección **Releases** de este repositorio. No ejecutes copias recibidas por otros medios. Si el hash no coincide, no continúes.
+Descarga siempre los paquetes desde la sección **Releases** de este repositorio. No ejecutes copias recibidas por otros medios. Si el hash no coincide, no continúes.
 
-Los releases pueden ir firmados o sin firmar. Si están firmados, Windows muestra un fabricante reconocido; la firma elimina el «editor desconocido», aunque SmartScreen puede seguir avisando hasta que el certificado gane reputación.
+La firma elimina el aviso de «editor desconocido»; SmartScreen puede seguir avisando hasta que el certificado gane reputación. Para macOS y para los detalles de verificación, consulta `PACKAGING.md`.
 
 ## Uso
 

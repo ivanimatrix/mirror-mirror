@@ -91,17 +91,27 @@ hdiutil create -volname "Mirror Mirror" \
 ```
 
 ### Firmar y notarizar (requiere Apple Developer Program)
+El script firma el binario portable, firma el `.app` con *hardened runtime*,
+notariza el `.app`, crea el `.dmg`, lo firma, lo notariza y engrapa el ticket:
+
 ```bash
-codesign --deep --force --verify --verbose \
-  --sign "Developer ID Application: Tu Nombre" \
-  --options runtime \
-  "target/release/bundle/macos/MirrorMirror.app"
+export APPLE_CERTIFICATE_P12_BASE64="$(base64 -w0 DeveloperID.p12)"
+export APPLE_CERTIFICATE_PASSWORD="contraseña-del-p12"
+export APPLE_TEAM_ID="TEAMID"
+export APPLE_ID="tu@email.com"
+export APPLE_APP_SPECIFIC_PASSWORD="xxxx-xxxx-xxxx-xxxx"
 
-xcrun notarytool submit "MirrorMirror-0.1.0-macos.dmg" \
-  --apple-id "tu@email.com" --team-id "TEAMID" --wait
-
-xcrun stapler staple "target/release/bundle/macos/MirrorMirror.app"
+packaging/macos/sign_and_notarize.sh \
+  "target/release/bundle/macos/MirrorMirror.app" \
+  "MirrorMirror-0.1.0-macos.dmg" \
+  "target/release/mirror-mirror"
 ```
+
+También se puede usar una clave de App Store Connect en lugar del Apple ID:
+`APPLE_NOTARY_KEY_BASE64`, `APPLE_NOTARY_KEY_ID` y `APPLE_NOTARY_ISSUER`.
+
+Sin firma ni notarización, macOS muestra el aviso de que la app es de un
+desarrollador no identificado y Gatekeeper puede bloquear su apertura.
 
 ---
 
@@ -124,11 +134,17 @@ cargo bundle --release --format msi
 El binario `target/release/mirror-mirror.exe` es standalone (runtime C estático).
 
 ### Firmar el instalador/ejecutable
+Requiere un certificado de firma de código (OV/EV) en formato PFX:
+
 ```powershell
-signtool sign /f cert.pfx /p password \
-  /tr http://timestamp.digicert.com /td sha256 /fd sha256 \
-  target/release/installer/MirrorMirror-0.1.0-windows-setup.exe
+$env:WINDOWS_CERT_PFX_PATH = "C:\ruta\certificado.pfx"
+$env:WINDOWS_CERT_PASSWORD = "contraseña"
+.\packaging\windows\sign_artifacts.ps1 -Paths target\release, target\release\installer
 ```
+
+El script firma con Authenticode (SHA-256 y sello de tiempo RFC 3161) y
+verifica cada `.exe`, `.msi` y `.dll`. Sin esta firma, Windows SmartScreen
+muestra “Editor desconocido” y puede impedir la instalación.
 
 ---
 
@@ -139,17 +155,79 @@ Al pushear una etiqueta `v*`:
 2. Ejecuta tests
 3. Genera artefactos:
    - Linux: binario, `.AppImage`, `.deb`
-   - macOS: binario universal, `.app`, `.dmg`
-   - Windows: `.exe`, `.msi`
-4. Crea **GitHub Release** automática con todos los archivos
+   - macOS: binario universal firmado y notarizado, `.dmg` firmado y notarizado, `.zip` del `.app`
+   - Windows: `.exe` firmado, instalador Inno Setup firmado
+4. Firma con GPG `SHA256SUMS` y cada artefacto (`.asc`) para verificar la descarga
+5. Crea **GitHub Release** automática con todos los archivos
 
 ### Artefactos por plataforma
 
 | Plataforma | Archivos generados |
 |------------|-------------------|
 | Linux | `mirror-mirror-linux-x86_64`, `mirror-mirror-linux-x86_64.AppImage`, `mirror-mirror-linux-x86_64.deb` |
-| macOS | `mirror-mirror-macos-universal`, `MirrorMirror.app`, `MirrorMirror-macos-universal.dmg` |
-| Windows | `mirror-mirror-windows-x64.exe`, `MirrorMirror-0.1.0-windows-setup.exe`, `MirrorMirror-0.1.0.msi` |
+| macOS | `mirror-mirror-macos-universal`, `MirrorMirror-macos-universal.dmg`, `MirrorMirror-macos-universal.zip` |
+| Windows | `mirror-mirror-windows-x64.exe`, `MirrorMirror-<versión>-windows-setup.exe` |
+| Todas | `SHA256SUMS`, `SHA256SUMS.asc`, `<archivo>.asc`, `mirror-mirror-signing-key.asc` |
+
+---
+
+## Firma de los paquetes
+
+La release falla si falta cualquier credencial de firma: nunca se publican
+paquetes sin firmar en una etiqueta `v*`.
+
+### Secrets de GitHub Actions
+
+| Secret | Plataforma | Contenido |
+|--------|------------|-----------|
+| `WINDOWS_CERT_PFX_BASE64` | Windows | certificado PFX en base64 |
+| `WINDOWS_CERT_PASSWORD` | Windows | contraseña del PFX |
+| `APPLE_CERTIFICATE_P12_BASE64` | macOS | certificado Developer ID Application `.p12` en base64 |
+| `APPLE_CERTIFICATE_PASSWORD` | macOS | contraseña del `.p12` |
+| `APPLE_SIGNING_IDENTITY` | macOS | opcional; identidad exacta si hay varias |
+| `APPLE_TEAM_ID` | macOS | Team ID de Apple Developer |
+| `APPLE_ID` | macOS | Apple ID para notarización |
+| `APPLE_APP_SPECIFIC_PASSWORD` | macOS | contraseña específica de app |
+| `APPLE_NOTARY_KEY_BASE64` | macOS | alternativa: clave `.p8` de App Store Connect |
+| `APPLE_NOTARY_KEY_ID` | macOS | id de la clave de App Store Connect |
+| `APPLE_NOTARY_ISSUER` | macOS | issuer de App Store Connect |
+| `LINUX_GPG_PRIVATE_KEY_BASE64` | Linux | clave privada GPG blindada exportada en ASCII y codificada en base64 |
+| `LINUX_GPG_PASSPHRASE` | Linux | contraseña de la clave GPG, si tiene |
+| `LINUX_GPG_KEY_ID` | Linux | opcional; clave a usar si hay varias |
+
+Generar los valores en local:
+
+```bash
+base64 -w0 certificado-windows.pfx
+base64 -w0 DeveloperID.p12
+base64 -w0 AuthKey_XXXXXXXXXX.p8
+gpg --armor --export-secret-keys TU_KEY_ID | base64 -w0
+```
+
+En PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("certificado.pfx"))`.
+
+### Verificación
+
+```bash
+# Linux (descarga del release)
+gpg --import mirror-mirror-signing-key.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum -c SHA256SUMS
+
+# macOS
+codesign --verify --deep --strict --verbose=2 "Mirror Mirror.app"
+xcrun stapler validate MirrorMirror-macos-universal.dmg
+spctl --assess --type execute --verbose=4 "Mirror Mirror.app"
+
+# Windows
+signtool verify /pa /v mirror-mirror-windows-x64.exe
+signtool verify /pa /v MirrorMirror-<versión>-windows-setup.exe
+```
+
+> En Linux no existe una firma exigida por `dpkg` al instalar un `.deb` local.
+> La release publica `SHA256SUMS.asc` y una firma `.asc` por archivo. Si más
+> adelante se publica un repositorio APT, su archivo `Release`/`InRelease`
+> también debe firmarse con la misma clave GPG.
 
 ---
 
@@ -159,10 +237,10 @@ Al pushear una etiqueta `v*`:
 - [ ] Actualizar `packaging/arch/PKGBUILD` (pkgver, sha256sums)
 - [ ] Actualizar `packaging/debian/changelog`
 - [ ] Generar `assets/mirror-mirror.icns` en macOS
+- [ ] Configurar todos los secrets de firma en GitHub Actions
 - [ ] Tag: `git tag v0.1.0 && git push origin v0.1.0`
-- [ ] Verificar GitHub Actions
+- [ ] Verificar GitHub Actions y que las firmas se validen
 - [ ] Probar instaladores en VMs limpias
-- [ ] (Opcional) Firmar binarios/instaladores
 - [ ] Publicar en Flathub, AUR, Homebrew, Chocolatey, Scoop, Winget
 
 ---
@@ -193,8 +271,9 @@ Al pushear una etiqueta `v*`:
 │   ├── debian/                    # .deb (control, rules, install, changelog)
 │   ├── arch/                      # PKGBUILD
 │   ├── flatpak/                   # org.mirror_mirror.MirrorMirror.yml
-│   ├── macos/                     # build_app.sh
-│   └── windows/                   # Installer.iss, build_installer.ps1
+│   ├── linux/sign_release.sh      # firma GPG de artefactos
+│   ├── macos/                     # build_app.sh, sign_and_notarize.sh
+│   └── windows/                   # Installer.iss, build_installer.ps1, sign_artifacts.ps1
 ├── .github/workflows/release.yml  # CI/CD multiplataforma
 ├── Cargo.toml                     # metadata.bundle para cargo-bundle
 └── LICENSE

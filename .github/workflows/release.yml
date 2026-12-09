@@ -1,5 +1,8 @@
 name: Release
 
+# La firma es obligatoria: si faltan los secrets descritos en PACKAGING.md,
+# el job correspondiente falla y no se publica la release.
+
 on:
   push:
     tags:
@@ -169,6 +172,9 @@ jobs:
       - name: Generate .icns
         run: iconutil -c icns assets/icon.iconset -o assets/mirror-mirror.icns
 
+      - name: Compute version
+        run: echo "VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
+
       - name: Create universal binary
         run: |
           lipo -create \
@@ -178,14 +184,14 @@ jobs:
           chmod +x mirror-mirror-universal
           lipo -info mirror-mirror-universal
 
-      - name: Create .app and .dmg
+      - name: Create .app
         run: |
           set -euo pipefail
           APP="Mirror Mirror.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp mirror-mirror-universal "$APP/Contents/MacOS/mirror-mirror"
           cp assets/mirror-mirror.icns "$APP/Contents/Resources/mirror-mirror.icns"
-          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -203,23 +209,40 @@ jobs:
             <key>CFBundlePackageType</key>
             <string>APPL</string>
             <key>CFBundleVersion</key>
-            <string>0.1.0</string>
+            <string>${VERSION}</string>
             <key>CFBundleShortVersionString</key>
-            <string>0.1.0</string>
+            <string>${VERSION}</string>
             <key>LSMinimumSystemVersion</key>
             <string>10.15</string>
           </dict>
           </plist>
           PLIST
-          hdiutil create -volname "Mirror Mirror" -srcfolder "$APP" \
-            -ov -format UDZO "MirrorMirror-macos-universal.dmg"
+
+      - name: Sign and notarize
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: |
+          chmod +x packaging/macos/sign_and_notarize.sh
+          packaging/macos/sign_and_notarize.sh \
+            "Mirror Mirror.app" \
+            "MirrorMirror-macos-universal.dmg" \
+            "mirror-mirror-universal"
 
       - name: Package artifacts
         run: |
           mkdir -p dist
           cp mirror-mirror-universal dist/mirror-mirror-macos-universal
-          cp -R "Mirror Mirror.app" dist/
           cp MirrorMirror-macos-universal.dmg dist/
+          # El ZIP conserva el bundle firmado y el ticket de notarización.
+          ditto -c -k --keepParent "Mirror Mirror.app" dist/MirrorMirror-macos-universal.zip
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
@@ -250,28 +273,49 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
-      # El MSI es opcional: cargo-bundle necesita WiX y no todas las versiones
-      # del toolset son compatibles. Si falla, el workflow sigue adelante y el
-      # release incluye el ejecutable portable.
-      - name: Build MSI (optional)
-        continue-on-error: true
+      - name: Compute version
         run: |
-          choco install wixtoolset -y --no-progress
-          $wix = (Get-ChildItem 'C:\Program Files (x86)\WiX Toolset*' -Directory |
-                  Select-Object -First 1).FullName + '\bin'
-          $env:PATH = "$wix;$env:PATH"
-          "$wix" >> $env:GITHUB_PATH
-          cargo install cargo-bundle --locked
-          cargo bundle --release --format msi
+          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
+            Select-Object -First 1
+          if ($null -eq $match) { throw "No se pudo leer la versión de Cargo.toml" }
+          "VERSION=$($match.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
+
+      # Se firma el .exe antes de empaquetarlo: el instalador de Inno Setup
+      # incrusta una copia que también debe estar firmada.
+      - name: Sign executable
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
+        run: .\packaging\windows\sign_artifacts.ps1 -Paths target\release
+
+      - name: Build installer (Inno Setup)
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $found = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*" -Directory -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+            if ($null -ne $found) { $iscc = Join-Path $found.FullName "ISCC.exe" }
+          }
+          if (-not (Test-Path $iscc)) { throw "No se encontró Inno Setup (ISCC.exe)" }
+          & $iscc "/DMyAppVersion=$env:VERSION" "packaging\windows\Installer.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup falló con código $LASTEXITCODE" }
 
       - name: Package artifacts
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target\release\mirror-mirror.exe dist\mirror-mirror-windows-x64.exe
-          Get-ChildItem target\release\bundle -Filter *.msi -Recurse -ErrorAction SilentlyContinue |
-            Copy-Item -Destination dist\ -ErrorAction SilentlyContinue
+          Copy-Item "target\release\installer\MirrorMirror-$env:VERSION-windows-setup.exe" dist\
           Copy-Item mirror-mirror.desktop dist\
           Copy-Item assets -Destination dist\ -Recurse
+
+      - name: Sign installer and verify all artifacts
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
+        run: .\packaging\windows\sign_artifacts.ps1 -Paths dist
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -287,6 +331,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -304,15 +350,22 @@ jobs:
           # macOS
           cp artifacts/mirror-mirror-macos/mirror-mirror-macos-universal release/
           cp artifacts/mirror-mirror-macos/MirrorMirror-macos-universal.dmg release/ 2>/dev/null || true
-          find artifacts/mirror-mirror-macos -maxdepth 3 -name '*.app' \
-            -exec cp -R "{}" release/ \; 2>/dev/null || true
+          cp artifacts/mirror-mirror-macos/MirrorMirror-macos-universal.zip release/ 2>/dev/null || true
 
           # Windows
           cp artifacts/mirror-mirror-windows/mirror-mirror-windows-x64.exe release/
-          find artifacts/mirror-mirror-windows -name '*.msi' \
-            -exec cp "{}" release/ \; 2>/dev/null || true
+          cp artifacts/mirror-mirror-windows/MirrorMirror-*-windows-setup.exe release/ 2>/dev/null || true
 
           ls -lh release/
+
+      - name: Sign release artifacts (GPG)
+        env:
+          LINUX_GPG_PRIVATE_KEY_BASE64: ${{ secrets.LINUX_GPG_PRIVATE_KEY_BASE64 }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+        run: |
+          chmod +x packaging/linux/sign_release.sh
+          packaging/linux/sign_release.sh release
 
       - name: Create Release
         uses: softprops/action-gh-release@v2

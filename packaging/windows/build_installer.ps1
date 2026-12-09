@@ -1,14 +1,28 @@
-<# 
+<#
 Mirror Mirror - Build Windows Installer
 Requiere: Inno Setup 6+ (https://jrsoftware.org/isinfo.php)
 Ejecuta en PowerShell desde la raíz del repo.
+
+La firma Authenticode se hace después con:
+  .\packaging\windows\sign_artifacts.ps1 -Paths target\release\installer
 #>
 
 param(
-    [string]$InnoSetupPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+    [string]$InnoSetupPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+    [string]$Version = ""
 )
 
 $ErrorActionPreference = "Stop"
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $match = Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' |
+        Select-Object -First 1
+    if ($null -eq $match) {
+        Write-Error "No se pudo leer la versión de Cargo.toml"
+        exit 1
+    }
+    $Version = $match.Matches[0].Groups[1].Value
+}
 
 Write-Host "Compilando release..." -ForegroundColor Green
 cargo build --release --locked
@@ -26,16 +40,20 @@ if (-not (Test-Path $InnoSetupPath)) {
     exit 1
 }
 
-Write-Host "Creando instalador..." -ForegroundColor Green
-& $InnoSetupPath "packaging\windows\Installer.iss"
+Write-Host "Creando instalador $Version..." -ForegroundColor Green
+& $InnoSetupPath "/DMyAppVersion=$Version" "packaging\windows\Installer.iss"
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Inno Setup falló con código $LASTEXITCODE"
+    exit 1
+}
 
-$output = "target\release\installer\MirrorMirror-0.1.0-windows-setup.exe"
+$output = "target\release\installer\MirrorMirror-$Version-windows-setup.exe"
 if (Test-Path $output) {
     Write-Host ""
     Write-Host "✅ Instalador creado: $output" -ForegroundColor Green
     Write-Host ""
-    Write-Host "Para firmar (requiere certificado):"
-    Write-Host "  signtool sign /f cert.pfx /p password /tr http://timestamp.digicert.com /td sha256 /fd sha256 $output"
+    Write-Host "Firma el ejecutable y el instalador con:"
+    Write-Host "  .\packaging\windows\sign_artifacts.ps1 -Paths target\release, target\release\installer"
 } else {
     Write-Error "No se generó el instalador"
     exit 1
