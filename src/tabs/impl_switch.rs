@@ -135,7 +135,9 @@ impl App {
         let mut decision: Option<SwitchDecision> = None;
         egui::Window::new("Cambios sin guardar")
             .collapsible(false)
-            .resizable(false)
+            .fixed_size([480.0, 320.0])
+            .vscroll(true)
+            .fade_in(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_max_width(460.0);

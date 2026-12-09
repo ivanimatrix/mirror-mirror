@@ -63,13 +63,8 @@ impl App {
         egui::Window::new("Sincronización")
             .open(&mut open)
             .collapsible(false)
-            .resizable(true)
-            .default_size([w, h])
+            .fixed_size([w, h])
             .fade_in(false)
-            .min_width(580.0)
-            .min_height(520.0)
-            .max_width((screen.x * 0.62).max(620.0))
-            .max_height(screen.y * 0.94)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 // El contenido fija el tamaño: evita que la ventana se encoja o

@@ -26,13 +26,8 @@ impl App {
         egui::Window::new("Administrar sesiones")
             .open(&mut open)
             .collapsible(false)
-            .resizable(true)
+            .fixed_size([w, h])
             .fade_in(false)
-            .default_size([w, h])
-            .min_width(600.0)
-            .min_height(500.0)
-            .max_width((screen.x * 0.62).max(640.0))
-            .max_height(screen.y * 0.92)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_min_size(vec2((w - 26.0).max(560.0), (h - 56.0).max(440.0)));
@@ -436,7 +431,8 @@ impl App {
                 let name = self.sessions[idx].name.clone();
                 egui::Window::new("Borrar sesión")
                     .collapsible(false)
-                    .resizable(false)
+                    .fixed_size([400.0, 190.0])
+                    .vscroll(true)
                     .fade_in(false)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                     .show(ctx, |ui| {

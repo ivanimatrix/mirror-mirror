@@ -87,8 +87,8 @@ impl App {
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
-            .resizable(true)
-            .default_size([880.0, 560.0])
+            .fixed_size([880.0, 560.0])
+            .fade_in(false)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Conexiones guardadas").strong().size(15.0));

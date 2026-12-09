@@ -69,12 +69,8 @@ impl App {
         egui::Window::new("Información General")
             .open(&mut open)
             .collapsible(false)
-            .resizable(true)
-            .default_size([w, h])
-            .min_width(540.0)
-            .min_height(340.0)
-            .max_width((screen.x * 0.92).max(560.0))
-            .max_height((screen.y * 0.90).max(360.0))
+            .fixed_size([w, h])
+            .fade_in(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 if draw_help(ui, &mut tab) {

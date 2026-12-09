@@ -190,9 +190,10 @@ impl UpdateUi {
         egui::Window::new("Actualizaciones")
             .open(&mut open)
             .collapsible(false)
-            .resizable(false)
+            .fixed_size([570.0, 440.0])
+            .vscroll(true)
+            .fade_in(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .default_width(570.0)
             .show(ctx, |ui| {
                 let dark = ui.visuals().dark_mode;
                 let accent = if dark {

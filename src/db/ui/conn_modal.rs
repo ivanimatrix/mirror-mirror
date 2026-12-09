@@ -412,9 +412,8 @@ impl ConnModal {
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
-            .resizable(true)
-            .default_width(620.0)
-            .max_height(720.0)
+            .fixed_size([620.0, 620.0])
+            .fade_in(false)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .max_height(620.0)

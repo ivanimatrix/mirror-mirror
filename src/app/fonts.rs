@@ -78,6 +78,9 @@ pub(crate) fn apply_style(ctx: &egui::Context, dark: bool) {
         Visuals::light()
     });
     ctx.style_mut(|s| {
+        // Las ventanas se abren con tamaño fijo: sin animaciones de aparición,
+        // cierre, cambio de tamaño ni transiciones internas.
+        s.animation_time = 0.0;
         s.spacing.item_spacing = vec2(8.0, 4.0);
         s.spacing.button_padding = vec2(10.0, 4.0);
         // Estilo plano de la propuesta minimalista: sin esquinas redondeadas.

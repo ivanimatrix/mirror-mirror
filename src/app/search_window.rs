@@ -76,13 +76,8 @@ impl App {
         egui::Window::new("Buscar carpetas y archivos")
             .open(&mut open)
             .collapsible(false)
-            .resizable(false)
+            .fixed_size([w, h])
             .fade_in(false)
-            .default_size([w, h])
-            .min_width(w)
-            .max_width(w)
-            .min_height(420.0)
-            .max_height((screen.y * 0.86).max(460.0))
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 // Ancho interno exacto: evita el ensanchamiento al buscar.

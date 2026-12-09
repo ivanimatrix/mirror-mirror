@@ -17,6 +17,7 @@ impl App {
             .collapsible(false)
             .resizable(false)
             .fixed_size([720.0, 500.0])
+            .fade_in(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 let body_height = (ui.available_height() - 38.0).max(220.0);

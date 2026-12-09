@@ -156,7 +156,9 @@ impl App {
         let side = if p.left { "izquierda" } else { "derecha" };
         egui::Window::new(title)
             .collapsible(false)
-            .resizable(false)
+            .fixed_size([480.0, 240.0])
+            .vscroll(true)
+            .fade_in(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_max_width(460.0);
@@ -252,7 +254,9 @@ impl App {
         let mut go = false;
         egui::Window::new("Borrar selección")
             .collapsible(false)
-            .resizable(false)
+            .fixed_size([480.0, 380.0])
+            .vscroll(true)
+            .fade_in(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_min_width(460.0);

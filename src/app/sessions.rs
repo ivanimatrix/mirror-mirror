@@ -196,7 +196,9 @@ impl App {
         let mut close = false;
         egui::Window::new(format!("Rama «{}»", p.branch))
             .collapsible(false)
-            .resizable(false)
+            .fixed_size([450.0, 280.0])
+            .vscroll(true)
+            .fade_in(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_max_width(420.0);
@@ -271,7 +273,8 @@ impl App {
 
         egui::Window::new(title)
             .collapsible(false)
-            .resizable(false)
+            .fixed_size([420.0, 240.0])
+            .vscroll(true)
             .fade_in(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {

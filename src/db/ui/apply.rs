@@ -63,9 +63,8 @@ impl ScriptViewer {
         egui::Window::new("Script SQL de sincronización")
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .default_size([940.0, 660.0])
-            .min_size([620.0, 420.0])
-            .resizable(true)
+            .fixed_size([940.0, 660.0])
+            .fade_in(false)
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Copiar al portapapeles").clicked() {
@@ -208,6 +207,7 @@ impl ApplyPrompt {
             .collapsible(false)
             .fixed_size([820.0, 600.0])
             .resizable(false)
+            .fade_in(false)
             .scroll(true)
             .show(ctx, |ui| {
                 ui.colored_label(

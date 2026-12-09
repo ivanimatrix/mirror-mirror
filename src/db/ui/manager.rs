@@ -23,8 +23,8 @@ impl DbUiState {
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
-            .resizable(true)
-            .default_size([920.0, 600.0])
+            .fixed_size([920.0, 600.0])
+            .fade_in(false)
             .show(ctx, |ui| self.manager_ui(ui, &mut close));
         if !open || close {
             self.manager_open = false;

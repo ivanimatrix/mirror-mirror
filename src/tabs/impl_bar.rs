@@ -227,7 +227,12 @@ impl App {
             let mut close = false;
             egui::Window::new("Atajos de teclado")
                 .collapsible(false)
-                .resizable(false)
+                .fixed_size([
+                    520.0,
+                    (ctx.screen_rect().height() * 0.82).clamp(380.0, 680.0),
+                ])
+                .vscroll(true)
+                .fade_in(false)
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.set_max_width(460.0);
@@ -300,7 +305,9 @@ impl App {
             let mut close = false;
             egui::Window::new("Acerca de Mirror Mirror")
                 .collapsible(false)
-                .resizable(false)
+                .fixed_size([450.0, 280.0])
+                .vscroll(true)
+                .fade_in(false)
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.set_max_width(420.0);
@@ -333,7 +340,9 @@ impl App {
             let mut decision: Option<bool> = None;
             egui::Window::new("Cambios sin guardar")
                 .collapsible(false)
-                .resizable(false)
+                .fixed_size([480.0, 190.0])
+                .vscroll(true)
+                .fade_in(false)
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.label(msg);
@@ -370,7 +379,9 @@ impl App {
             let (mut ok, mut cancel) = (false, false);
             egui::Window::new("Archivo del servidor")
                 .collapsible(false)
-                .resizable(false)
+                .fixed_size([480.0, 200.0])
+                .vscroll(true)
+                .fade_in(false)
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.set_max_width(440.0);
@@ -446,7 +457,9 @@ impl App {
                 let mut decision: Option<bool> = None;
                 egui::Window::new("Archivo modificado por otro programa")
                     .collapsible(false)
-                    .resizable(false)
+                    .fixed_size([500.0, 280.0])
+                    .vscroll(true)
+                    .fade_in(false)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                     .show(ctx, |ui| {
                         ui.set_max_width(480.0);

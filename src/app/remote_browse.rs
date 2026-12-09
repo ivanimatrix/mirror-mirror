@@ -86,8 +86,8 @@ impl App {
 
         egui::Window::new(title)
             .collapsible(false)
-            .resizable(true)
-            .default_size([640.0, 540.0])
+            .fixed_size([640.0, 540.0])
+            .fade_in(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_min_size(vec2(600.0, 500.0));
@@ -272,7 +272,9 @@ impl App {
         let mut close = false;
         egui::Window::new(format!("Propiedades — {} ({})", type_str, side_str))
             .collapsible(false)
-            .resizable(false)
+            .fixed_size([460.0, 300.0])
+            .vscroll(true)
+            .fade_in(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);

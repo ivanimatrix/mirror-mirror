@@ -24,6 +24,8 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
   aplica el mismo cierre de pestañas y restaura la vista de carpetas.
 - La pestaña de Carpetas muestra solo el icono centrado, sin texto, para evitar
   que el nombre se superponga con el icono.
+- Todas las ventanas y diálogos se abren con un tamaño fijo y sin animación de
+  aparición, cierre ni cambio de tamaño.
 
 ### Corregido
 
@@ -31,3 +33,5 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
   comparación de archivos en su propia pestaña.
 - Guardar cambios antes de cambiar de vista conserva el respaldo de cada
   escritura para poder deshacerla con «Deshacer guardado».
+- «Administrar sesiones» ya no se anima al abrirse: el tamaño es fijo y las
+  animaciones de egui quedan desactivadas.

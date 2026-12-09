@@ -160,7 +160,9 @@ impl App {
         let (mut go, mut close) = (false, false);
         egui::Window::new("Copiar")
             .collapsible(false)
-            .resizable(false)
+            .fixed_size([500.0, 240.0])
+            .vscroll(true)
+            .fade_in(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_max_width(480.0);
