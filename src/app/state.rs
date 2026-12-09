@@ -58,6 +58,7 @@ impl App {
         cfg_l.path = args.first().cloned().unwrap_or_default();
         cfg_r.path = args.get(1).cloned().unwrap_or_default();
         let (tree_tx, tree_rx) = channel();
+        let (entry_tx, entry_rx) = channel();
         Self {
             cfg_l,
             cfg_r,
@@ -140,6 +141,8 @@ impl App {
             tree_only_diff: false,
             tree_tx,
             tree_rx,
+            entry_tx,
+            entry_rx,
             host_key_prompt: None,
             msg: "Listo".into(),
             dark,
@@ -403,5 +406,226 @@ impl App {
             .map(|e| e.rel.clone())
             .collect();
         self.fill_trees_from_entries();
+    }
+
+    /// Recalcula en segundo plano la fila de la comparación de carpetas que
+    /// corresponde a un archivo recién guardado. Solo lista su carpeta
+    /// contenedora en cada lado, sin relanzar la comparación completa.
+    pub(crate) fn spawn_entry_refresh_for(
+        &mut self,
+        file: &crate::tabs::FileRef,
+        ctx: &egui::Context,
+    ) {
+        let spec = &file.spec;
+        let entry_side = if self.spec_l.as_ref() == Some(spec) {
+            Some(true)
+        } else if self.spec_r.as_ref() == Some(spec) {
+            Some(false)
+        } else {
+            None
+        };
+        // El listado manual del árbol puede mostrar otra carpeta que la
+        // comparación; solo se toca si coincide exactamente con el lado guardado.
+        let tree_side = if self.cfg_l.to_spec().ok().as_ref() == Some(spec) {
+            Some(true)
+        } else if self.cfg_r.to_spec().ok().as_ref() == Some(spec) {
+            Some(false)
+        } else {
+            None
+        };
+
+        let has_entry = entry_side.is_some() && self.entries.iter().any(|e| e.rel == file.rel);
+        let tree_has_row = self.tree_mode
+            && tree_side.is_some_and(|left| {
+                let tree = if left { &self.tree_l } else { &self.tree_r };
+                tree.rows.iter().any(|r| r.rel == file.rel)
+            });
+
+        if !has_entry && !tree_has_row {
+            // Un archivo nuevo (o fuera de la comparación) no tiene fila que
+            // actualizar: se deja el refresco completo para cuando haga falta.
+            let inside_compared = entry_side.is_some()
+                && self
+                    .entries
+                    .iter()
+                    .any(|e| e.is_dir && file.rel.starts_with(&e.rel));
+            if inside_compared {
+                self.stale = true;
+            }
+            return;
+        }
+
+        let rel = file.rel.clone();
+        let saved_spec = file.spec.clone();
+        let version = self.entries_version;
+        let deep = self.deep;
+        let meta_check = self.meta_check;
+        let tx = self.entry_tx.clone();
+        let ctx = ctx.clone();
+
+        // Qué lado y qué comparación usar para recalcular la fila.
+        let (side, other) = if has_entry {
+            let side = entry_side.unwrap_or(true);
+            let other = if side { &self.spec_r } else { &self.spec_l };
+            let Some(other) = other.clone() else {
+                return;
+            };
+            (side, Some(other))
+        } else {
+            (tree_side.unwrap_or(true), None)
+        };
+
+        std::thread::spawn(move || {
+            let update = if let Some(other) = other {
+                // Fila de la comparación: se coteja el archivo con el otro lado.
+                (|| -> Result<crate::EntryUpdate, String> {
+                    let mut saved = crate::remote::connect(&saved_spec)?;
+                    let mut other = crate::remote::connect(&other)?;
+                    let entry = if side {
+                        crate::scan::compare_entry(
+                            &mut *saved,
+                            &mut *other,
+                            &rel,
+                            true,
+                            deep,
+                            meta_check,
+                        )?
+                    } else {
+                        crate::scan::compare_entry(
+                            &mut *other,
+                            &mut *saved,
+                            &rel,
+                            false,
+                            deep,
+                            meta_check,
+                        )?
+                    };
+                    Ok(crate::EntryUpdate::Compared(entry))
+                })()
+            } else {
+                // Fila del listado de árbol: basta con los metadatos del archivo.
+                (|| -> Result<crate::EntryUpdate, String> {
+                    let mut saved = crate::remote::connect(&saved_spec)?;
+                    let st = saved.stat(&rel);
+                    let meta = if st.size == 0 && st.modified.is_none() {
+                        None
+                    } else {
+                        Some(crate::scan::Meta {
+                            size: st.size,
+                            modified: st.modified,
+                            mode: st.mode,
+                        })
+                    };
+                    Ok(crate::EntryUpdate::TreeRow { rel, meta })
+                })()
+            };
+            let _ = tx.send(crate::EntryMsg {
+                side,
+                version,
+                update,
+            });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Aplica las filas recalculadas en segundo plano tras un guardado.
+    pub(crate) fn poll_entry_updates(&mut self) {
+        while let Ok(msg) = self.entry_rx.try_recv() {
+            match msg.update {
+                Ok(crate::EntryUpdate::Compared(entry)) => {
+                    // Un escaneo completo pudo reemplazar la lista entretanto.
+                    if msg.version != self.entries_version {
+                        continue;
+                    }
+                    if let Some(entry) = entry {
+                        self.apply_entry_update(msg.side, entry);
+                    }
+                }
+                Ok(crate::EntryUpdate::TreeRow { rel, meta }) => {
+                    self.apply_tree_row_update(msg.side, &rel, meta);
+                }
+                // Si no se pudo recalcular, la próxima vista de carpetas hará
+                // una comparación completa.
+                Err(_) => self.stale = true,
+            }
+        }
+    }
+
+    /// Actualiza en el sitio la fila del listado de árbol del lado indicado.
+    fn apply_tree_row_update(
+        &mut self,
+        side: bool,
+        rel: &std::path::Path,
+        meta: Option<crate::scan::Meta>,
+    ) {
+        let tree = if side {
+            &mut self.tree_l
+        } else {
+            &mut self.tree_r
+        };
+        if let Some(row) = tree.rows.iter_mut().find(|r| r.rel == rel) {
+            if let Some(m) = meta {
+                row.size = m.size;
+                row.modified = m.modified;
+            }
+        }
+    }
+
+    /// Sustituye una sola entrada de la comparación y recalcula el estado
+    /// «contiene diferencias» de sus carpetas padre.
+    pub(crate) fn apply_entry_update(&mut self, side: bool, entry: crate::scan::Entry) {
+        let Some(idx) = self.entries.iter().position(|e| e.rel == entry.rel) else {
+            return;
+        };
+        let rel = entry.rel.clone();
+        let is_dir = entry.is_dir;
+        let status = entry.status;
+        let meta = if side {
+            entry.left.clone()
+        } else {
+            entry.right.clone()
+        };
+        self.entries[idx].left = entry.left;
+        self.entries[idx].right = entry.right;
+        self.entries[idx].is_dir = is_dir;
+        self.entries[idx].status = status;
+        let children_diff = is_dir
+            && self.entries.iter().any(|e| {
+                e.rel != rel && e.rel.starts_with(&rel) && e.status != Status::Same
+            });
+        self.entries[idx].has_diff = status != Status::Same || children_diff;
+
+        let mut parent = rel.parent();
+        while let Some(p) = parent {
+            if p.as_os_str().is_empty() {
+                break;
+            }
+            if let Some(i) = self.entries.iter().position(|e| e.rel == p) {
+                let has = self.entries[i].status != Status::Same
+                    || self
+                        .entries
+                        .iter()
+                        .any(|e| e.rel != p && e.rel.starts_with(p) && e.status != Status::Same);
+                self.entries[i].has_diff = has;
+            }
+            parent = p.parent();
+        }
+
+        // Si el árbol de ese lado ya tiene cargada la fila, se actualiza en el
+        // sitio (sin reconstruir ni perder las carpetas desplegadas).
+        if let Some(m) = meta {
+            let tree = if side {
+                &mut self.tree_l
+            } else {
+                &mut self.tree_r
+            };
+            if let Some(row) = tree.rows.iter_mut().find(|r| r.rel == rel) {
+                row.size = m.size;
+                row.modified = m.modified;
+                row.is_dir = is_dir;
+            }
+        }
+        // El filtro «Solo contenido» se recalcula de forma perezosa en memoria.
+        self.content_cache = None;
     }
 }

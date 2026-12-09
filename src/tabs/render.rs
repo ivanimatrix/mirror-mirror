@@ -101,9 +101,6 @@ pub(super) fn side_panel(
     if d.search(left).goto_open {
         goto_bar(ui, d, left);
     }
-    if has_text {
-        side_meta(ui, d, left, can, out);
-    }
 }
 
 /// Barra de búsqueda de un lado.
@@ -329,69 +326,92 @@ pub(super) fn meta_fields(d: &DiffView, left: bool) -> Option<[String; 7]> {
     ])
 }
 
-/// Metadatos de UN archivo (lo que difiere del otro, en naranja) y botones para convertir
-/// sus saltos de línea.
-pub(super) fn side_meta(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &mut SideOut) {
-    let (mine, other) = (meta_fields(d, left), meta_fields(d, !left));
-    let id = if left { "meta_izq" } else { "meta_der" };
-    ui.push_id(id, |ui| {
-        egui::CollapsingHeader::new("Metadatos y saltos de línea")
-            .default_open(true)
-            .show(ui, |ui| {
-                let normal = ui.visuals().text_color();
-                match &mine {
-                    None => {
-                        ui.label(RichText::new("El archivo no existe todavía.").weak());
-                    }
-                    Some(vals) => {
-                        egui::Grid::new(id)
-                            .num_columns(2)
-                            .spacing([20.0, 3.0])
-                            .striped(true)
-                            .show(ui, |ui| {
-                                for (k, name) in META_LABELS.iter().enumerate() {
-                                    let differs =
-                                        other.as_ref().is_some_and(|o| o[k] != vals[k]) && k != 6;
-                                    let color = if differs {
-                                        warn_color(ui.visuals().dark_mode)
-                                    } else {
-                                        normal
-                                    };
-                                    ui.label(*name);
-                                    ui.label(RichText::new(&vals[k]).color(color));
-                                    ui.end_row();
-                                }
-                            });
-                    }
-                }
-                let ok = d.editable_now() && can && d.info(left).is_some();
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(ok, egui::Button::new("Pasar a LF"))
-                        .on_hover_text(
-                            "Convierte los saltos de línea a LF (Unix y macOS) al guardar",
-                        )
-                        .clicked()
-                    {
-                        out.meta = Some(MetaAct::Eol(left, "\n"));
-                    }
-                    if ui
-                        .add_enabled(ok, egui::Button::new("Pasar a CRLF"))
-                        .on_hover_text("Convierte los saltos de línea a CRLF (Windows) al guardar")
-                        .clicked()
-                    {
-                        out.meta = Some(MetaAct::Eol(left, "\r\n"));
-                    }
-                    let trailing = d.final_newline_now(left).unwrap_or(true);
-                    let text = if trailing {
-                        "Quitar salto final"
-                    } else {
-                        "Poner salto final"
-                    };
-                    if ui.add_enabled(ok, egui::Button::new(text)).clicked() {
-                        out.meta = Some(MetaAct::Trail(left, !trailing));
-                    }
+/// Sección única para los metadatos de los dos archivos. Una sola cabecera
+/// despliega o colapsa las dos tablas a la vez.
+pub(super) fn meta_section(
+    ui: &mut Ui,
+    d: &DiffView,
+    can_l: bool,
+    can_r: bool,
+    out_l: &mut SideOut,
+    out_r: &mut SideOut,
+) {
+    egui::CollapsingHeader::new("Metadatos y saltos de línea")
+        .default_open(true)
+        .show(ui, |ui| {
+            let total = ui.available_width();
+            let gut = if d.editable_now() { 58.0 } else { 2.0 };
+            let w = ((total - gut) / 2.0).max(220.0);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(w);
+                    side_meta_body(ui, d, true, can_l, out_l);
+                });
+                ui.add_space(gut);
+                ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(w);
+                    side_meta_body(ui, d, false, can_r, out_r);
                 });
             });
+        });
+}
+
+/// Metadatos de UN archivo (lo que difiere del otro, en naranja) y botones para
+/// convertir sus saltos de línea. Se dibuja dentro de [`meta_section`], que es
+/// la que controla el despliegue de ambos lados.
+fn side_meta_body(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &mut SideOut) {
+    let (mine, other) = (meta_fields(d, left), meta_fields(d, !left));
+    let gid = if left { "meta_grid_izq" } else { "meta_grid_der" };
+    let normal = ui.visuals().text_color();
+    match &mine {
+        None => {
+            ui.label(RichText::new("El archivo no existe todavía.").weak());
+        }
+        Some(vals) => {
+            egui::Grid::new(gid)
+                .num_columns(2)
+                .spacing([20.0, 3.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for (k, name) in META_LABELS.iter().enumerate() {
+                        let differs =
+                            other.as_ref().is_some_and(|o| o[k] != vals[k]) && k != 6;
+                        let color = if differs {
+                            warn_color(ui.visuals().dark_mode)
+                        } else {
+                            normal
+                        };
+                        ui.label(*name);
+                        ui.label(RichText::new(&vals[k]).color(color));
+                        ui.end_row();
+                    }
+                });
+        }
+    }
+    let ok = d.editable_now() && can && d.info(left).is_some();
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(ok, egui::Button::new("Pasar a LF"))
+            .on_hover_text("Convierte los saltos de línea a LF (Unix y macOS) al guardar")
+            .clicked()
+        {
+            out.meta = Some(MetaAct::Eol(left, "\n"));
+        }
+        if ui
+            .add_enabled(ok, egui::Button::new("Pasar a CRLF"))
+            .on_hover_text("Convierte los saltos de línea a CRLF (Windows) al guardar")
+            .clicked()
+        {
+            out.meta = Some(MetaAct::Eol(left, "\r\n"));
+        }
+        let trailing = d.final_newline_now(left).unwrap_or(true);
+        let text = if trailing {
+            "Quitar salto final"
+        } else {
+            "Poner salto final"
+        };
+        if ui.add_enabled(ok, egui::Button::new(text)).clicked() {
+            out.meta = Some(MetaAct::Trail(left, !trailing));
+        }
     });
 }

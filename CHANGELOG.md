@@ -26,6 +26,12 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
   que el nombre se superponga con el icono.
 - Todas las ventanas y diálogos se abren con un tamaño fijo y sin animación de
   aparición, cierre ni cambio de tamaño.
+- Al guardar cambios de una comparación de archivos, la comparación de carpetas
+  actualiza en segundo plano solo la fila del archivo afectado (y el estado de
+  sus carpetas), sin volver a escanear ambos lados.
+- La metadata de ambos archivos queda dentro de una única sección «Metadatos y
+  saltos de línea», con una sola acción para desplegar o colapsar los dos
+  lados a la vez.
 
 ### Corregido
 

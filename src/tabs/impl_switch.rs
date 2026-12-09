@@ -64,8 +64,12 @@ impl App {
 
     /// Guarda de forma síncrona todos los lados con cambios de todas las pestañas.
     /// Se usa antes de cerrarlas al cambiar de vista. Devuelve cuántos lados guardó.
-    pub(super) fn save_dirty_tabs_blocking(&mut self) -> Result<usize, String> {
+    pub(super) fn save_dirty_tabs_blocking(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> Result<usize, String> {
         let mut saved = 0;
+        let mut changed_files: Vec<crate::tabs::FileRef> = Vec::new();
         for i in 0..self.tabs.len() {
             let (dl, dr) = match self.tabs[i].diff.as_ref() {
                 Some(d) => (d.dirty_l, d.dirty_r),
@@ -115,9 +119,13 @@ impl App {
                     d.mark_saved(left);
                 }
                 self.tabs[i].reset_stamp(left);
+                changed_files.push(file);
                 saved += 1;
-                self.stale = true;
             }
+        }
+        // Solo se recalcula en segundo plano cada archivo guardado.
+        for file in &changed_files {
+            self.spawn_entry_refresh_for(file, ctx);
         }
         Ok(saved)
     }
@@ -176,7 +184,7 @@ impl App {
                         "Espera a que termine la operación en curso antes de guardar y cambiar de vista"
                             .into();
                 } else if let Some(vs) = self.view_switch.take() {
-                    match self.save_dirty_tabs_blocking() {
+                    match self.save_dirty_tabs_blocking(ctx) {
                         Ok(_) => self.apply_view_switch(vs.target, ctx),
                         Err(e) => {
                             self.msg = format!("No se pudieron guardar todos los cambios: {e}");

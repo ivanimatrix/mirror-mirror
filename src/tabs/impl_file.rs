@@ -274,6 +274,11 @@ impl App {
                     });
                 });
             });
+            // Una sola sección para la metadata de ambos archivos: se despliega
+            // y colapsa con una única acción.
+            if d.note.is_none() {
+                meta_section(ui, d, can_l, can_r, &mut out_l, &mut out_r);
+            }
             ui.add_space(4.0);
 
             let has_marks = !d.applied_l.is_empty() || !d.applied_r.is_empty();

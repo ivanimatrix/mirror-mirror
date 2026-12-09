@@ -452,6 +452,79 @@ pub fn compare(
     Ok(out)
 }
 
+/// Recalcula una sola entrada de la comparación sin recorrer los dos árboles.
+///
+/// Solo lista la carpeta contenedora de `rel` en cada lado y clasifica ese
+/// archivo. Se usa tras guardar una comparación de archivos para refrescar
+/// únicamente el elemento afectado en la comparación de carpetas.
+pub fn compare_entry(
+    left: &mut dyn Fs,
+    right: &mut dyn Fs,
+    rel: &Path,
+    saved_left: bool,
+    deep: bool,
+    meta_check: bool,
+) -> Result<Option<Entry>, String> {
+    let cancel = AtomicBool::new(false);
+    let parent = rel.parent().unwrap_or_else(|| Path::new(""));
+    let name = rel
+        .file_name()
+        .ok_or_else(|| "ruta de archivo vacía".to_string())?;
+
+    // Basta con listar la carpeta que lo contiene. Si el lado guardado no se
+    // puede listar, se propaga el error (se refrescará todo); si falta la
+    // carpeta en el otro lado, el archivo simplemente no existe allí.
+    let children = |fs: &mut dyn Fs| -> Result<Vec<(PathBuf, bool, Meta)>, String> {
+        fs.list_children(parent, &cancel).map_err(|e| e.to_string())
+    };
+    let left_items = match children(left) {
+        Ok(items) => items,
+        Err(e) if saved_left => return Err(e),
+        Err(_) => Vec::new(),
+    };
+    let right_items = match children(right) {
+        Ok(items) => items,
+        Err(e) if !saved_left => return Err(e),
+        Err(_) => Vec::new(),
+    };
+    let find = |items: &[(PathBuf, bool, Meta)]| -> Option<(bool, Meta)> {
+        items
+            .iter()
+            .find(|(p, _, _)| p == rel || p.file_name() == Some(name))
+            .map(|(_, is_dir, meta)| (*is_dir, meta.clone()))
+    };
+    let la = find(&left_items);
+    let rb = find(&right_items);
+
+    let (is_dir, status) = match (&la, &rb) {
+        (None, None) => return Ok(None),
+        (Some((d1, _)), None) => (*d1, Status::LeftOnly),
+        (None, Some((d2, _))) => (*d2, Status::RightOnly),
+        (Some((d1, m1)), Some((d2, m2))) => {
+            let status = if d1 != d2 {
+                Status::Different
+            } else if *d1 {
+                Status::Same
+            } else if let (Some(pa), Some(pb)) = (left.local_path(rel), right.local_path(rel)) {
+                classify_local(&pa, &pb, m1, m2, meta_check)
+            } else {
+                classify_file(left, right, rel, m1, m2, deep, meta_check)
+            };
+            (*d1, status)
+        }
+    };
+
+    Ok(Some(Entry {
+        rel: rel.to_path_buf(),
+        is_dir,
+        depth: rel.components().count().saturating_sub(1),
+        left: la.map(|(_, meta)| meta),
+        right: rb.map(|(_, meta)| meta),
+        status,
+        has_diff: status != Status::Same,
+    }))
+}
+
 /// Ordena las entradas como un explorador de archivos: en cada nivel las
 /// carpetas van antes que los archivos y, dentro de cada grupo, por nombre sin
 /// distinguir mayúsculas. Así un archivo oculto (p. ej. «.gitignore») no
@@ -560,6 +633,51 @@ mod tests {
         let mut otro = base.clone();
         otro.push('x');
         assert_eq!(classify(base.as_bytes(), otro.as_bytes(), false), Status::Different);
+    }
+
+    #[test]
+    fn recalcula_una_sola_entrada_sin_escanear_todo() {
+        use crate::remote::{self, Spec};
+        use std::path::Path;
+
+        let base = std::env::temp_dir().join(format!(
+            "mirror_mirror_entry_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let (l, r) = (base.join("l"), base.join("r"));
+        std::fs::create_dir_all(&l).unwrap();
+        std::fs::create_dir_all(&r).unwrap();
+        std::fs::write(l.join("a.txt"), b"uno\n").unwrap();
+        std::fs::write(r.join("a.txt"), b"uno\n").unwrap();
+        std::fs::write(l.join("solo.txt"), b"x").unwrap();
+
+        let mut fl = remote::connect(&Spec::Local(l.clone())).unwrap();
+        let mut fr = remote::connect(&Spec::Local(r.clone())).unwrap();
+
+        let e = super::compare_entry(&mut *fl, &mut *fr, Path::new("a.txt"), true, false, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(e.status, Status::Same);
+
+        // Cambia solo un archivo: la entrada puntual lo detecta sin reescanear.
+        std::fs::write(l.join("a.txt"), b"dos\n").unwrap();
+        let e = super::compare_entry(&mut *fl, &mut *fr, Path::new("a.txt"), true, false, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(e.status, Status::Different);
+
+        let e = super::compare_entry(&mut *fl, &mut *fr, Path::new("solo.txt"), true, false, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(e.status, Status::LeftOnly);
+        assert_eq!(e.left.as_ref().map(|m| m.size), Some(1));
+        assert!(e.right.is_none());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

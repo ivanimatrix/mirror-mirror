@@ -253,7 +253,9 @@ mod tests {
         dv.insert_text("editado ", 0.0);
         let mut app = tab_with_files(&dir, dv);
 
-        let saved = app.save_dirty_tabs_blocking().expect("debe guardar");
+        let saved = app
+            .save_dirty_tabs_blocking(&egui::Context::default())
+            .expect("debe guardar");
         assert_eq!(saved, 1);
         let texto = std::fs::read_to_string(&pb).unwrap();
         assert!(texto.contains("editado"), "el archivo guardado tiene la edición");

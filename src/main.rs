@@ -98,7 +98,8 @@ struct App {
     copying: bool,
     progress: Arc<AtomicUsize>,
     total: usize,
-    /// Se guardó un archivo y la lista de carpetas quedó desactualizada.
+    /// La lista de carpetas necesita un refresco completo (p. ej. al deshacer
+    /// un guardado). Guardar un archivo actualiza solo su fila.
     stale: bool,
     carry_msg: String,
     /// Vista de archivo: todo el código (true) o solo diferencias (false).
@@ -158,6 +159,9 @@ struct App {
     tree_only_diff: bool,
     tree_tx: Sender<TreeMsg>,
     tree_rx: Receiver<TreeMsg>,
+    /// Actualizaciones puntuales de filas tras guardar un archivo.
+    entry_tx: Sender<EntryMsg>,
+    entry_rx: Receiver<EntryMsg>,
     /// Host cuya clave SSH cambió y el usuario puede actualizar.
     host_key_prompt: Option<(String, u16)>,
     msg: String,

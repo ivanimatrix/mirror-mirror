@@ -221,6 +221,83 @@ use std::path::PathBuf;
     }
 
     #[test]
+    fn actualizar_una_entrada_recalcula_solo_su_fila_y_sus_padres() {
+        let m = || Some(Meta::default());
+        let mut app = super::App::new();
+        app.entries = vec![
+            entry("src", true, m(), m(), Status::Same),
+            entry("src/a.txt", false, m(), m(), Status::Different),
+            entry("src/b.txt", false, m(), m(), Status::Same),
+        ];
+        app.entries[0].has_diff = true;
+
+        // El archivo guardado pasa a ser igual: la carpeta deja de tener diferencias.
+        app.apply_entry_update(true, entry("src/a.txt", false, m(), m(), Status::Same));
+        assert_eq!(app.entries.len(), 3, "no se añaden ni se quitan filas");
+        assert_eq!(app.entries[1].status, Status::Same);
+        assert!(!app.entries[0].has_diff);
+
+        // Si otro hermano sigue difiriendo, la carpeta debe seguir marcada.
+        app.entries[2].status = Status::Different;
+        app.apply_entry_update(true, entry("src/a.txt", false, m(), m(), Status::Same));
+        assert!(app.entries[0].has_diff);
+
+        // Y al resolver el último hermano, el padre vuelve a quedar limpio.
+        app.apply_entry_update(true, entry("src/b.txt", false, m(), m(), Status::Same));
+        assert!(!app.entries[0].has_diff);
+    }
+
+    #[test]
+    fn guardar_refresca_solo_la_fila_afectada_en_segundo_plano() {
+        use crate::remote::Spec;
+        use crate::tabs::FileRef;
+        use std::time::{Duration, Instant};
+
+        let base = std::env::temp_dir().join(format!(
+            "mirror_mirror_row_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let (l, r) = (base.join("l"), base.join("r"));
+        std::fs::create_dir_all(&l).unwrap();
+        std::fs::create_dir_all(&r).unwrap();
+        std::fs::write(l.join("a.txt"), b"uno\n").unwrap();
+        std::fs::write(r.join("a.txt"), b"uno\n").unwrap();
+
+        let mut app = super::App::new();
+        app.spec_l = Some(Spec::Local(l.clone()));
+        app.spec_r = Some(Spec::Local(r.clone()));
+        let m = || Some(Meta::default());
+        app.entries = vec![entry("a.txt", false, m(), m(), Status::Different)];
+
+        // Se guarda el contenido del lado izquierdo: ahora coincide con el derecho.
+        std::fs::write(l.join("a.txt"), b"uno\n").unwrap();
+        let file = FileRef {
+            spec: Spec::Local(l.clone()),
+            rel: PathBuf::from("a.txt"),
+            exists: true,
+        };
+        let ctx = egui::Context::default();
+        app.spawn_entry_refresh_for(&file, &ctx);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            app.poll_entry_updates();
+            if app.entries[0].status == Status::Same {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(app.entries[0].status, Status::Same);
+        assert_eq!(app.entries.len(), 1, "no se recalcula la comparación entera");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn boton_buscar_abre_el_modal() {
         use super::egui;
         use egui::Modifiers;

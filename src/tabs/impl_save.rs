@@ -186,7 +186,9 @@ impl App {
             self.reload_tab(ps.tab_id, ctx);
         }
         self.reload_matching(&ps.file, Some(ps.tab_id), ctx);
-        self.stale = true;
+        // En vez de repetir la comparación completa, se recalcula en segundo
+        // plano únicamente la fila de la carpeta afectada.
+        self.spawn_entry_refresh_for(&ps.file, ctx);
         self.msg = "Archivo guardado. Puedes revertirlo con «Deshacer guardado».".into();
     }
 
@@ -206,9 +208,10 @@ impl App {
                     }
                 }
                 self.reload_matching(&rec.file, None, ctx);
+                // Igual que al guardar: se actualiza solo la fila afectada.
+                self.spawn_entry_refresh_for(&rec.file, ctx);
             }
         }
-        self.stale = true;
         self.msg = "Guardado deshecho: el archivo volvió a su contenido anterior".into();
     }
 

@@ -634,6 +634,28 @@ pub(crate) enum OpOutcome {
     /// Crear, renombrar o borrar terminó; lleva el mensaje para la barra de estado.
     Managed(String),
 }
+/// Datos recalculados en segundo plano para un archivo recién guardado.
+pub(crate) enum EntryUpdate {
+    /// Fila de la comparación recalculada (o `None` si ya no existe).
+    Compared(Option<Entry>),
+    /// Metadatos de la fila del listado de árbol de un lado.
+    TreeRow {
+        rel: PathBuf,
+        meta: Option<Meta>,
+    },
+}
+
+/// Resultado de recalcular en segundo plano una sola fila de la comparación
+/// de carpetas tras guardar un archivo.
+pub(crate) struct EntryMsg {
+    /// Lado guardado: `true` = izquierda, `false` = derecha.
+    pub(crate) side: bool,
+    /// Versión de `entries` con la que se calculó, para descartar resultados
+    /// viejos si entretanto terminó un escaneo completo.
+    pub(crate) version: u64,
+    pub(crate) update: Result<EntryUpdate, String>,
+}
+
 /// Un guardado que se puede deshacer: contiene lo que había antes en el destino.
 pub(crate) struct SaveRecord {
     pub(crate) file: FileRef,

@@ -62,6 +62,7 @@ impl App {
     }
 
     pub(crate) fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_entry_updates();
         let got = self.rx.as_ref().and_then(|rx| rx.try_recv().ok());
         if let Some(res) = got {
             self.scanning = false;
