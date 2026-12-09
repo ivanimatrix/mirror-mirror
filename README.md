@@ -1,6 +1,15 @@
+<p align="center">
+  <img src="assets/icon-512.png" alt="Mirror Mirror Icon" width="128" height="128" style="border-radius: 16px;">
+  <br>
+</p>
+
+<div align="center">
+
 # Mirror Mirror
 
 Comparador de carpetas y archivos, de código abierto y escrito en Rust, inspirado en Beyond Compare.
+
+</div>
 
 - Compara carpetas de forma recursiva y archivos línea por línea, lado a lado.
 - Funciona con carpetas **locales**, servidores **SFTP** y **FTP**, o con una **rama de git** en solo lectura.
@@ -217,42 +226,6 @@ Las carpetas se expanden y contraen con el icono de carpeta (cerrada/abierta) o 
 - Las opciones comunes (deshacer/rehacer, ver, navegar entre diferencias, igualar saltos de línea) están arriba; las de cada archivo (guardar, buscar, ir a línea, pasar las líneas elegidas, copiar el otro archivo, metadatos) en su panel.
 - Los cambios de una pestaña no se pierden al volver a la lista, y al guardar desde una pestaña la comparación de carpetas se actualiza sola al volver a ella.
 - **Cambios externos**: si otro programa modifica un archivo local abierto, al volver a su pestaña se muestra un aviso que pregunta si quieres **recargarlo desde el disco** o **mantener lo que tienes**. Al recargar solo se relee el lado que cambió, así que las ediciones sin guardar del otro lado se conservan.
-
-## Compilar desde el código fuente
-
-Necesitas [Rust](https://rustup.rs) 1.76 o superior.
-
-```bash
-git clone https://github.com/USUARIO/mirror-mirror.git
-cd mirror-mirror
-cargo run --release
-```
-
-Dependencias de sistema en Linux (Debian/Ubuntu):
-
-```bash
-sudo apt install build-essential pkg-config cmake libgtk-3-dev libxkbcommon-dev \
-  libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libssl-dev libdbus-1-dev
-```
-
-En Manjaro/Arch:
-
-```bash
-sudo pacman -S --needed base-devel git rust gtk3 libxkbcommon wayland libx11 \
-  libxcursor libxrandr libxi mesa openssl dbus
-```
-
-Para un binario independiente de la versión de OpenSSL del sistema: `cargo build --release --features vendored`.
-
-En **macOS** OpenSSL no viene instalado con el sistema; compila con el runtime incluido:
-
-```bash
-cargo build --release --features vendored
-```
-
-O instala OpenSSL con Homebrew y define `OPENSSL_DIR` si prefieres enlazarlo dinámicamente.
-
-Si eres mantenedor y vas a publicar una release, las instrucciones de publicación y firma están en [`docs/PUBLICAR.md`](docs/PUBLICAR.md).
 
 ## Seguridad
 

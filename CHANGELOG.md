@@ -7,6 +7,8 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
 ## [Sin publicar]
 
+## [0.9.3.1] - 2026-12-09
+
 ### Cambiado
 
 - Icono de aplicación renovado con diseño flat moderno: ahora es un espejo
@@ -14,6 +16,7 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
   espejo muestra un divisor central y detalles de cristal que simulan la reflexión.
   Se han actualizado todas las versiones PNG, el icono Windows (.ico) y el
   iconset para macOS.
+- README actualizado con el nuevo icono de aplicación al inicio.
 
 ## [0.9.3] - 2026-12-09
 
