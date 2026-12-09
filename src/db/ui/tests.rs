@@ -131,6 +131,45 @@ fn sqlite_file(dir: &std::path::Path, name: &str, sql: &str) -> std::path::PathB
 }
 
 #[test]
+fn la_comparacion_muestra_la_version_del_motor() {
+    let dir = std::env::temp_dir().join(format!(
+        "mirror-mirror-db-version-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).expect("carpeta temporal");
+    let left = sqlite_file(&dir, "left.sqlite", "CREATE TABLE a (id INTEGER);");
+    let right = sqlite_file(&dir, "right.sqlite", "CREATE TABLE a (id INTEGER);");
+
+    let ctx = egui::Context::default();
+    let mut state = DbUiState::with_profiles(Vec::new());
+    state.left.form = sqlite_form(&left);
+    state.right.form = sqlite_form(&right);
+    state.start_introspection(&ctx);
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while std::time::Instant::now() < deadline {
+        state.poll(&ctx);
+        if !state.running && state.schema.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(state.schema.is_some(), "la introspección no terminó: {}", state.status);
+    for version in [&state.left.version, &state.right.version] {
+        let version = version.as_deref().unwrap_or("");
+        assert!(
+            version.starts_with("SQLite "),
+            "versión inesperada: {version:?}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn aplicar_ddl_sqlite_de_izquierda_a_derecha() {
     let dir = std::env::temp_dir().join(format!(
         "mirror-mirror-db-apply-{}-{}",

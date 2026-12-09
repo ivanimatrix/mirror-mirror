@@ -165,6 +165,7 @@ impl DbUiState {
                 let Some(profile) = self.profiles.get(index).cloned() else {
                     return;
                 };
+                let known_version = self.profile_versions.get(&profile.id).cloned();
 
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&profile.name).strong().size(15.0));
@@ -186,9 +187,10 @@ impl DbUiState {
                                     .num_columns(2)
                                     .spacing([14.0, 5.0])
                                     .show(ui, |ui| {
-                                        for (label, value) in
-                                            DbUiState::profile_detail_rows(&profile)
-                                        {
+                                        for (label, value) in DbUiState::profile_detail_rows(
+                                            &profile,
+                                            known_version.as_deref(),
+                                        ) {
                                             ui.label(RichText::new(label).weak().size(11.0));
                                             ui.label(RichText::new(value).size(11.0));
                                             ui.end_row();
@@ -461,11 +463,14 @@ impl DbUiState {
         let Some(profile) = self.profiles.get(index).cloned() else {
             return;
         };
+        let version = self.profile_versions.get(&profile.id).cloned();
         let state = self.side_mut(side);
         state.cancel_test();
         state.reset_connection();
         state.form = ConnectionForm::from_profile(&profile);
         state.profile_index = Some(index);
+        // Si ya se probó antes, la versión se muestra desde el principio.
+        state.version = version;
         state.status = "Perfil cargado desde el administrador.".to_string();
         if self
             .modal
@@ -485,6 +490,7 @@ impl DbUiState {
             return;
         }
         let profile = self.profiles.remove(index);
+        self.profile_versions.remove(&profile.id);
         self.manager_delete = None;
         self.manager_test_result = None;
         self.manager_testing = false;
@@ -525,10 +531,17 @@ impl DbUiState {
         self.status = format!("Perfil '{}' eliminado.", profile.name);
     }
 
-    fn profile_detail_rows(profile: &DbProfile) -> Vec<(&'static str, String)> {
+    fn profile_detail_rows(
+        profile: &DbProfile,
+        version: Option<&str>,
+    ) -> Vec<(&'static str, String)> {
         let mut rows = vec![
             ("Nombre", profile.name.clone()),
             ("Motor", profile.engine.name().to_string()),
+            (
+                "Versión",
+                version.map_or_else(|| "— (sin comprobar)".to_string(), str::to_string),
+            ),
         ];
         match profile.engine {
             DbEngine::Sqlite => {

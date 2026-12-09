@@ -73,6 +73,8 @@ pub struct DbUiState {
     manager_test_profile: Option<String>,
     manager_test_task: Option<u64>,
     manager_delete: Option<usize>,
+    /// Última versión conocida de cada perfil guardado, por identificador.
+    profile_versions: std::collections::HashMap<String, String>,
     open_requested: bool,
     #[cfg(test)]
     row_rects: Vec<(String, egui::Rect)>,
@@ -131,6 +133,7 @@ impl DbUiState {
             manager_test_profile: None,
             manager_test_task: None,
             manager_delete: None,
+            profile_versions: std::collections::HashMap::new(),
             open_requested: false,
             #[cfg(test)]
             row_rects: Vec::new(),
@@ -216,11 +219,13 @@ impl DbUiState {
             return;
         };
         let index = self.profiles.iter().position(|item| item.id == profile.id);
+        let version = self.profile_versions.get(&profile.id).cloned();
         let label = if left { "Izquierda" } else { "Derecha" };
         let state = self.side_mut(if left { Side::Left } else { Side::Right });
         state.reset_connection();
         state.form = ConnectionForm::from_profile(&profile);
         state.profile_index = index;
+        state.version = version;
         state.schema = side.schema.clone();
         state.status = if index.is_some() {
             "Perfil guardado cargado desde el workspace.".to_string()

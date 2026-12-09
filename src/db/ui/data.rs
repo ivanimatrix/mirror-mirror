@@ -13,6 +13,7 @@ use crate::db::model::TableKind;
 use crate::db::profile::DbProfile;
 use crate::db::{DataSide, DbError};
 
+use super::conn_modal::Side;
 use super::state::UiMsg;
 use super::DbUiState;
 
@@ -82,6 +83,22 @@ impl DbUiState {
                     .size(11.0),
             );
         }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("IZQ: {}", self.side_connection_label(Side::Left)))
+                    .weak()
+                    .size(10.5),
+            );
+            ui.separator();
+            ui.label(
+                RichText::new(format!(
+                    "DER: {}",
+                    self.side_connection_label(Side::Right)
+                ))
+                .weak()
+                .size(10.5),
+            );
+        });
         ui.separator();
         let action = self.grid.show(ui);
         if action.generate_script {

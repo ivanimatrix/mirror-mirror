@@ -28,6 +28,8 @@ pub(super) struct SideState {
     pub(super) profile_index: Option<usize>,
     pub(super) schemas: Vec<String>,
     pub(super) schema: String,
+    /// Versión del servidor obtenida al probar o comparar la conexión.
+    pub(super) version: Option<String>,
     pub(super) meta: Option<SchemaMeta>,
     pub(super) tables: Vec<TableRow>,
     pub(super) status: String,
@@ -53,6 +55,7 @@ impl SideState {
         self.meta = None;
         self.schemas.clear();
         self.schema.clear();
+        self.version = None;
         self.tables.clear();
         self.status.clear();
         self.error = None;
@@ -112,6 +115,8 @@ pub(super) struct Introspection {
     pub(super) right_introspector: Arc<DbIntrospector>,
     pub(super) left_schemas: Vec<String>,
     pub(super) right_schemas: Vec<String>,
+    pub(super) left_version: Option<String>,
+    pub(super) right_version: Option<String>,
     pub(super) left_meta: SchemaMeta,
     pub(super) right_meta: SchemaMeta,
     pub(super) result: SchemaDiffResult,
@@ -119,12 +124,19 @@ pub(super) struct Introspection {
     pub(super) right_schema: String,
 }
 
+/// Resultado de probar una conexión: esquemas disponibles y versión del motor.
+#[derive(Clone)]
+pub(super) struct ConnectionProbe {
+    pub(super) schemas: Vec<String>,
+    pub(super) version: Option<String>,
+}
+
 /// Mensajes que llegan desde las tareas de fondo.
 pub(super) enum UiMsg {
     Tested {
         side: Side,
         task: u64,
-        result: Result<Vec<String>, String>,
+        result: Result<ConnectionProbe, String>,
     },
     Introspected {
         task: u64,
@@ -144,7 +156,7 @@ pub(super) enum UiMsg {
     },
     ManagerTested {
         task: u64,
-        result: Result<Vec<String>, String>,
+        result: Result<ConnectionProbe, String>,
     },
     Saved(Result<PathBuf, String>),
     ProfilesSaved(Result<(), String>),
@@ -187,6 +199,20 @@ impl DbUiState {
         }
     }
 
+    /// Conexión de un lado con la versión del motor si ya se conoce.
+    pub(super) fn side_connection_label(&self, side: Side) -> String {
+        let state = self.side_ref(side);
+        let profile = if state.form.name.trim().is_empty() {
+            state.form.summary()
+        } else {
+            format!("{} | {}", state.form.name.trim(), state.form.summary())
+        };
+        match &state.version {
+            Some(version) => format!("{profile} · {version}"),
+            None => profile,
+        }
+    }
+
     pub(super) fn side_definition_label(&self, side: Side) -> String {
         let state = self.side_ref(side);
         let profile = if state.form.name.trim().is_empty() {
@@ -200,10 +226,14 @@ impl DbUiState {
             state.schema.trim()
         };
         let table = self.selected_table.as_deref().unwrap_or("");
-        if schema.is_empty() {
+        let base = if schema.is_empty() {
             format!("{profile} | {table}")
         } else {
             format!("{profile} | {schema}.{table}")
+        };
+        match &state.version {
+            Some(version) => format!("{base} · {version}"),
+            None => base,
         }
     }
 

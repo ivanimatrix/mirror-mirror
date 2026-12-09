@@ -7,6 +7,8 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
 ## [Sin publicar]
 
+## [0.9.3] - 2026-12-09
+
 ### Añadido
 
 - Botón con icono de carpeta en la barra de pestañas para volver a la
@@ -14,6 +16,9 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 - Diálogo de confirmación al cambiar de vista cuando hay pestañas con cambios
   sin guardar: muestra los archivos afectados y en qué lado están modificados,
   y permite **Guardar y continuar**, **Descartar y continuar** o **Cancelar**.
+- La versión del motor de base de datos se muestra al probar una conexión, en
+  la ficha de cada conexión guardada y en la cabecera de la comparación de
+  esquemas y de datos, junto a cada lado.
 
 ### Cambiado
 

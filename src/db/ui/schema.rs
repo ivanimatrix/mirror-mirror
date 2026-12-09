@@ -15,7 +15,9 @@ use crate::icons::paint_icon;
 
 use super::conn_modal::{ConnModal, ConnTarget, ConnectionForm, Side};
 use super::schema_view::SchemaViewState;
-use super::state::{DbTab, Introspection, SideAction, TableRow, TableStatus, UiMsg};
+use super::state::{
+    ConnectionProbe, DbTab, Introspection, SideAction, TableRow, TableStatus, UiMsg,
+};
 use super::DbUiState;
 
 impl DbUiState {
@@ -108,6 +110,9 @@ impl DbUiState {
                     connection_changed = true;
                 }
                 ui.label(RichText::new(state.form.summary()).size(11.0).weak());
+                if let Some(version) = &state.version {
+                    ui.label(RichText::new(format!("Versión: {version}")).size(10.5).weak());
+                }
                 if !state.schemas.is_empty() {
                     let previous_schema = state.schema.clone();
                     ui.horizontal(|ui| {
@@ -698,9 +703,16 @@ fn pick_schema(
 pub(super) async fn test_connection(
     profile: DbProfile,
     cancel: CancellationToken,
-) -> Result<Vec<String>, DbError> {
+) -> Result<ConnectionProbe, DbError> {
     let introspector = DbIntrospector::connect(&profile, &cancel).await?;
-    introspector.list_schemas().await
+    let (schemas, version) = tokio::join!(
+        introspector.list_schemas(),
+        introspector.server_version()
+    );
+    Ok(ConnectionProbe {
+        schemas: schemas?,
+        version: version.ok(),
+    })
 }
 
 async fn introspect_both(
@@ -725,10 +737,14 @@ async fn introspect_both(
         }
     };
     let (left_introspector, right_introspector) = tokio::try_join!(left_future, right_future)?;
-    let (left_schemas, right_schemas) = tokio::try_join!(
+    let (left_schemas, right_schemas, left_version, right_version) = tokio::join!(
         left_introspector.list_schemas(),
-        right_introspector.list_schemas()
-    )?;
+        right_introspector.list_schemas(),
+        left_introspector.server_version(),
+        right_introspector.server_version()
+    );
+    let (left_schemas, right_schemas) = (left_schemas?, right_schemas?);
+    let (left_version, right_version) = (left_version.ok(), right_version.ok());
     let left_schema = pick_schema(&left, &left_schemas, &left_schema)?;
     let right_schema = pick_schema(&right, &right_schemas, &right_schema)?;
     let (left_meta, right_meta) = tokio::try_join!(
@@ -741,6 +757,8 @@ async fn introspect_both(
         right_introspector,
         left_schemas,
         right_schemas,
+        left_version,
+        right_version,
         left_meta,
         right_meta,
         result,

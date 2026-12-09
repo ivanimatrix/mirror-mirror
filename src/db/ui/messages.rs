@@ -95,15 +95,25 @@ impl DbUiState {
                     if modal.target == ConnTarget::Side(side) {
                         modal.testing = false;
                         modal.test_result = Some(match &result {
-                            Ok(schemas) => Ok(format!("{} esquema(s) disponibles.", schemas.len())),
+                            Ok(probe) => {
+                                let version = probe
+                                    .version
+                                    .as_deref()
+                                    .unwrap_or("versión desconocida");
+                                Ok(format!(
+                                    "Conexión correcta · {version} · {} esquema(s).",
+                                    probe.schemas.len()
+                                ))
+                            }
                             Err(error) => Err(error.clone()),
                         });
                     }
                 }
                 match result {
-                    Ok(schemas) => {
+                    Ok(probe) => {
                         let state = self.side_mut(side);
-                        state.schemas = schemas;
+                        state.schemas = probe.schemas;
+                        state.version = probe.version;
                         if state.schema.is_empty() {
                             state.schema = default_schema(
                                 state.form.engine,
@@ -112,8 +122,14 @@ impl DbUiState {
                             );
                         }
                         state.error = None;
-                        state.status =
-                            format!("Conexión correcta - {} esquema(s)", state.schemas.len());
+                        let version = state
+                            .version
+                            .as_deref()
+                            .unwrap_or("versión desconocida");
+                        state.status = format!(
+                            "Conexión correcta - {version} - {} esquema(s)",
+                            state.schemas.len()
+                        );
                         self.status = format!("{}: conexión correcta.", side.label());
                         self.error = None;
                     }
@@ -139,6 +155,20 @@ impl DbUiState {
                         self.right.introspector = Some(introspection.right_introspector);
                         self.left.schemas = introspection.left_schemas;
                         self.right.schemas = introspection.right_schemas;
+                        self.left.version = introspection.left_version;
+                        self.right.version = introspection.right_version;
+                        // La versión también queda asociada al perfil guardado.
+                        let versioned = [
+                            (self.left.profile_index, self.left.version.clone()),
+                            (self.right.profile_index, self.right.version.clone()),
+                        ];
+                        for (index, version) in versioned {
+                            if let (Some(index), Some(version)) = (index, version) {
+                                if let Some(id) = self.profiles.get(index).map(|p| p.id.clone()) {
+                                    self.profile_versions.insert(id, version);
+                                }
+                            }
+                        }
                         self.left.schema = introspection.left_schema;
                         self.right.schema = introspection.right_schema;
                         self.left.meta = Some(introspection.left_meta.clone());
@@ -239,17 +269,30 @@ impl DbUiState {
                 self.running = false;
                 self.cancel = None;
                 let message = match &result {
-                    Ok(schemas) => Ok(format!("{} esquema(s) disponibles.", schemas.len())),
+                    Ok(probe) => {
+                        let version = probe.version.as_deref().unwrap_or("versión desconocida");
+                        Ok(format!(
+                            "Conexión correcta · {version} · {} esquema(s).",
+                            probe.schemas.len()
+                        ))
+                    }
                     Err(error) => Err(error.clone()),
                 };
+                let tested_id = self.manager_test_profile.clone();
                 let selected_id = self
                     .manager_selected
                     .and_then(|index| self.profiles.get(index))
                     .map(|profile| profile.id.clone());
-                if selected_id.is_some() && selected_id == self.manager_test_profile {
+                if selected_id.is_some() && selected_id == tested_id {
                     self.manager_test_result = Some(message.clone());
                 } else {
                     self.manager_test_result = None;
+                }
+                // La versión queda asociada al perfil para mostrarla en su ficha.
+                if let (Ok(probe), Some(id)) = (&result, tested_id) {
+                    if let Some(version) = &probe.version {
+                        self.profile_versions.insert(id, version.clone());
+                    }
                 }
                 self.manager_test_profile = None;
                 if let Some(modal) = self.modal.as_mut() {
@@ -259,9 +302,11 @@ impl DbUiState {
                     }
                 }
                 match result {
-                    Ok(schemas) => {
+                    Ok(probe) => {
                         self.error = None;
-                        self.status = format!("Conexión correcta · {} esquema(s).", schemas.len());
+                        self.status = message.unwrap_or_else(|_| {
+                            format!("Conexión correcta · {} esquema(s).", probe.schemas.len())
+                        });
                     }
                     Err(error) => {
                         self.error = Some(error.clone());

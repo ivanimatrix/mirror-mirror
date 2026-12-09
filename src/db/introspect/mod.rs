@@ -49,6 +49,37 @@ enum IntrospectorKind {
 }
 
 impl DbIntrospector {
+    /// Versión del servidor tal como la reporta el motor, con su nombre
+    /// (por ejemplo `PostgreSQL 16.3`, `MariaDB 10.11.6` o `SQLite 3.45.1`).
+    pub async fn server_version(&self) -> Result<String, DbError> {
+        match &self.inner {
+            IntrospectorKind::Postgres(introspector) => {
+                let version: String =
+                    sqlx::query_scalar("SHOW server_version").fetch_one(introspector.pool()).await?;
+                Ok(format!("PostgreSQL {version}"))
+            }
+            IntrospectorKind::MySql(introspector) => {
+                let version: String =
+                    sqlx::query_scalar("SELECT VERSION()").fetch_one(introspector.pool()).await?;
+                let lower = version.to_ascii_lowercase();
+                let engine = if lower.contains("mariadb") {
+                    "MariaDB"
+                } else {
+                    "MySQL"
+                };
+                // «8.0.36-log» o «10.11.6-MariaDB…»: solo el número.
+                let number = version.split('-').next().unwrap_or(&version);
+                Ok(format!("{engine} {number}"))
+            }
+            IntrospectorKind::Sqlite(introspector) => {
+                let version: String = sqlx::query_scalar("SELECT sqlite_version()")
+                    .fetch_one(introspector.pool())
+                    .await?;
+                Ok(format!("SQLite {version}"))
+            }
+        }
+    }
+
     /// Fuente de datos para el motor de data diff, reutilizando este pool.
     pub fn data_side(&self) -> Result<crate::db::diff::DataSide, DbError> {
         match &self.inner {
