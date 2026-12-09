@@ -155,9 +155,10 @@ Al pushear una etiqueta `v*`:
 2. Ejecuta tests
 3. Genera artefactos:
    - Linux: binario, `.AppImage`, `.deb`
-   - macOS: binario universal firmado y notarizado, `.dmg` firmado y notarizado, `.zip` del `.app`
-   - Windows: `.exe` firmado, instalador Inno Setup firmado
-4. Firma con GPG `SHA256SUMS` y cada artefacto (`.asc`) para verificar la descarga
+   - macOS: binario universal, `.dmg`, `.zip` del `.app`
+   - Windows: `.exe`, instalador Inno Setup
+   - Si existen credenciales de firma, los binarios e instaladores se firman y notarizan automáticamente.
+4. Con una clave GPG configurada, firma `SHA256SUMS` y cada artefacto (`.asc`). Sin clave, genera `SHA256SUMS` sin firma.
 5. Crea **GitHub Release** automática con todos los archivos
 
 ### Artefactos por plataforma
@@ -167,14 +168,17 @@ Al pushear una etiqueta `v*`:
 | Linux | `mirror-mirror-linux-x86_64`, `mirror-mirror-linux-x86_64.AppImage`, `mirror-mirror-linux-x86_64.deb` |
 | macOS | `mirror-mirror-macos-universal`, `MirrorMirror-macos-universal.dmg`, `MirrorMirror-macos-universal.zip` |
 | Windows | `mirror-mirror-windows-x64.exe`, `MirrorMirror-<versión>-windows-setup.exe` |
-| Todas | `SHA256SUMS`, `SHA256SUMS.asc`, `<archivo>.asc`, `mirror-mirror-signing-key.asc` |
+| Con firma GPG | `SHA256SUMS`, `SHA256SUMS.asc`, `<archivo>.asc`, `mirror-mirror-signing-key.asc` |
+| Sin firma GPG | `SHA256SUMS`, `UNSIGNED_BUILD.txt` |
 
 ---
 
 ## Firma de los paquetes
 
-La release falla si falta cualquier credencial de firma: nunca se publican
-paquetes sin firmar en una etiqueta `v*`.
+La firma es automática cuando están configurados los secrets correspondientes.
+Si faltan, la release se compila igualmente, publica `UNSIGNED_BUILD.txt` y
+genera `SHA256SUMS` sin firmas. Windows mostrará «editor desconocido» y macOS
+puede pedir abrir la aplicación manualmente la primera vez.
 
 ### Secrets de GitHub Actions
 
@@ -237,7 +241,7 @@ signtool verify /pa /v MirrorMirror-<versión>-windows-setup.exe
 - [ ] Actualizar `packaging/arch/PKGBUILD` (pkgver, sha256sums)
 - [ ] Actualizar `packaging/debian/changelog`
 - [ ] Generar `assets/mirror-mirror.icns` en macOS
-- [ ] Configurar todos los secrets de firma en GitHub Actions
+- [ ] (Opcional) Configurar los secrets de firma en GitHub Actions
 - [ ] Tag: `git tag v0.1.0 && git push origin v0.1.0`
 - [ ] Verificar GitHub Actions y que las firmas se validen
 - [ ] Probar instaladores en VMs limpias

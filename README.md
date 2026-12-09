@@ -34,7 +34,7 @@ Ve a la sección **Releases** del repositorio y descarga el archivo de tu sistem
 | macOS (universal) | `MirrorMirror-macos-universal.dmg` o `.zip` |
 | Windows (x86_64) | `MirrorMirror-<versión>-windows-setup.exe` o `mirror-mirror-windows-x64.exe` |
 
-Cada release incluye `SHA256SUMS`, `SHA256SUMS.asc` y una firma `.asc` por archivo. En Linux puedes verificar la descarga con:
+Cada release incluye `SHA256SUMS` para verificar la integridad. Si la release está firmada con GPG, también incluye `SHA256SUMS.asc`, una firma `.asc` por archivo y la clave pública. Si no está firmada, incluye `UNSIGNED_BUILD.txt`. En Linux puedes verificar una release firmada con:
 
 ```bash
 gpg --import mirror-mirror-signing-key.asc
@@ -63,15 +63,15 @@ sudo dnf install gtk3 dbus-libs gnome-keyring
 
 ### macOS
 
-Descarga el `.dmg` (o el `.zip`) y arrastra **Mirror Mirror** a Aplicaciones. El `.app` y el `.dmg` están firmados con **Developer ID** y notarizados por Apple, así que Gatekeeper los abre sin pedir permisos especiales.
+Descarga el `.dmg` (o el `.zip`) y arrastra **Mirror Mirror** a Aplicaciones. Si la release trae credenciales de Apple Developer, el `.app` y el `.dmg` están firmados con **Developer ID** y notarizados. Si no, macOS puede pedir abrirlo con clic derecho → **Abrir** la primera vez.
 
 ### Windows
 
-Descarga y ejecuta el instalador `MirrorMirror-<versión>-windows-setup.exe`. El ejecutable portable también funciona sin instalador. Ambos están firmados con Authenticode y llevan sello de tiempo.
+Descarga y ejecuta el instalador `MirrorMirror-<versión>-windows-setup.exe`. El ejecutable portable también funciona sin instalador. Si la release está firmada, ambos llevan Authenticode y sello de tiempo; si no, Windows mostrará un editor desconocido.
 
 #### Si aparece SmartScreen
 
-El instalador está firmado, pero SmartScreen puede seguir mostrando **«Windows protegió tu PC»** mientras el certificado no tenga suficiente reputación. No significa por sí solo que el archivo sea peligroso.
+SmartScreen puede mostrar **«Windows protegió tu PC»** cuando el ejecutable no está firmado o cuando el certificado aún no tiene suficiente reputación. No significa por sí solo que el archivo sea peligroso.
 
 1. **Comprueba primero la descarga.** En la página del release descarga `SHA256SUMS` y compara el hash en PowerShell:
    ```powershell
@@ -80,11 +80,11 @@ El instalador está firmado, pero SmartScreen puede seguir mostrando **«Windows
    ```
    Los dos valores deben coincidir. Si no coinciden, **no ejecutes el archivo** y vuelve a descargarlo desde la página oficial del release.
 2. Ejecuta el instalador. En el aviso de SmartScreen pulsa **Más información** y luego **Ejecutar de todos modos** (*More info → Run anyway*).
-3. Comprueba la firma del ejecutable:
+3. Si la release está firmada, comprueba la firma del ejecutable:
    ```powershell
    Get-AuthenticodeSignature .\MirrorMirror-*-windows-setup.exe | Format-List Status, SignerCertificate
    ```
-   Debe aparecer `Status: Valid` y el fabricante reconocido.
+   Debe aparecer `Status: Valid` y el fabricante reconocido. En una release sin firmar aparecerá `NotSigned`.
 
 Descarga siempre los paquetes desde la sección **Releases** de este repositorio. No ejecutes copias recibidas por otros medios. Si el hash no coincide, no continúes.
 

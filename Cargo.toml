@@ -1,6 +1,6 @@
 [package]
 name = "mirror-mirror"
-version = "0.9.1"
+version = "0.9.2"
 edition = "2021"
 description = "Comparador open source de carpetas y archivos con soporte de ramas git"
 license = "MIT"
@@ -78,7 +78,7 @@ strip = true
 [package.metadata.bundle]
 name = "Mirror Mirror"
 identifier = "org.mirror_mirror.MirrorMirror"
-version = "0.9.1"
+version = "0.9.2"
 authors = ["Ivan Imatrix <ivan@example.com>"]
 description = "Comparador de carpetas y archivos (local, SFTP, FTP, Git)"
 license = "MIT"

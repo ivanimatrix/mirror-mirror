@@ -1,7 +1,8 @@
 name: Release
 
-# La firma es obligatoria: si faltan los secrets descritos en PACKAGING.md,
-# el job correspondiente falla y no se publica la release.
+# La firma es automática cuando existen los secrets descritos en PACKAGING.md.
+# Si no están configurados, la release se compila sin firma y publica un
+# aviso UNSIGNED_BUILD.txt.
 
 on:
   push:
@@ -160,6 +161,16 @@ jobs:
     name: macOS (universal package)
     needs: macos
     runs-on: macos-15
+    env:
+      APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
     steps:
       - uses: actions/checkout@v4
 
@@ -218,23 +229,27 @@ jobs:
           </plist>
           PLIST
 
+      - name: Warn unsigned build
+        if: ${{ env.APPLE_CERTIFICATE_P12_BASE64 == '' }}
+        run: |
+          echo "::warning::Paquete macOS sin firmar ni notarizar: faltan credenciales Apple Developer."
+          echo "### macOS: paquete sin firmar" >> "$GITHUB_STEP_SUMMARY"
+          echo "Sin Developer ID ni notarización, Gatekeeper puede pedir abrir la app manualmente." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Sign and notarize
-        env:
-          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
-          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        if: ${{ env.APPLE_CERTIFICATE_P12_BASE64 != '' }}
         run: |
           chmod +x packaging/macos/sign_and_notarize.sh
           packaging/macos/sign_and_notarize.sh \
             "Mirror Mirror.app" \
             "MirrorMirror-macos-universal.dmg" \
             "mirror-mirror-universal"
+
+      - name: Create unsigned DMG
+        if: ${{ env.APPLE_CERTIFICATE_P12_BASE64 == '' }}
+        run: |
+          hdiutil create -volname "Mirror Mirror" -srcfolder "Mirror Mirror.app" \
+            -ov -format UDZO "MirrorMirror-macos-universal.dmg"
 
       - name: Package artifacts
         run: |
@@ -258,6 +273,10 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    env:
+      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+      WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
     steps:
       - uses: actions/checkout@v4
 
@@ -282,11 +301,15 @@ jobs:
 
       # Se firma el .exe antes de empaquetarlo: el instalador de Inno Setup
       # incrusta una copia que también debe estar firmada.
+      - name: Warn unsigned build
+        if: ${{ env.WINDOWS_CERT_PFX_BASE64 == '' }}
+        run: |
+          Write-Warning "Paquete sin firmar: falta WINDOWS_CERT_PFX_BASE64."
+          "### Windows: paquete sin firmar" >> $env:GITHUB_STEP_SUMMARY
+          "Falta el certificado Authenticode; SmartScreen mostrará un editor desconocido." >> $env:GITHUB_STEP_SUMMARY
+
       - name: Sign executable
-        env:
-          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-          WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
+        if: ${{ env.WINDOWS_CERT_PFX_BASE64 != '' }}
         run: .\packaging\windows\sign_artifacts.ps1 -Paths target\release
 
       - name: Build installer (Inno Setup)
@@ -311,10 +334,7 @@ jobs:
           Copy-Item assets -Destination dist\ -Recurse
 
       - name: Sign installer and verify all artifacts
-        env:
-          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-          WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
+        if: ${{ env.WINDOWS_CERT_PFX_BASE64 != '' }}
         run: .\packaging\windows\sign_artifacts.ps1 -Paths dist
 
       - name: Upload Windows artifacts
@@ -330,6 +350,10 @@ jobs:
     needs: [linux, macos-package, windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    env:
+      LINUX_GPG_PRIVATE_KEY_BASE64: ${{ secrets.LINUX_GPG_PRIVATE_KEY_BASE64 }}
+      LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+      LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
     steps:
       - uses: actions/checkout@v4
 
@@ -358,11 +382,24 @@ jobs:
 
           ls -lh release/
 
+      - name: Generate unsigned checksums
+        if: ${{ env.LINUX_GPG_PRIVATE_KEY_BASE64 == '' }}
+        run: |
+          set -euo pipefail
+          cat > release/UNSIGNED_BUILD.txt <<'EOF'
+          Este lanzamiento se publicó sin firma GPG ni firma nativa de Windows/macOS.
+          Se incluye SHA256SUMS para verificar la integridad de las descargas.
+          No instales estos archivos si el hash no coincide con SHA256SUMS.
+          EOF
+          cd release
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS' ! -name '*.asc' -print0 \
+            | sort -z | xargs -0 sha256sum > SHA256SUMS
+          echo "::warning::Release sin firma: falta LINUX_GPG_PRIVATE_KEY_BASE64."
+          echo "### Release sin firma" >> "$GITHUB_STEP_SUMMARY"
+          echo "Se publica únicamente SHA256SUMS; no hay firmas GPG ni nativas." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Sign release artifacts (GPG)
-        env:
-          LINUX_GPG_PRIVATE_KEY_BASE64: ${{ secrets.LINUX_GPG_PRIVATE_KEY_BASE64 }}
-          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
-          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+        if: ${{ env.LINUX_GPG_PRIVATE_KEY_BASE64 != '' }}
         run: |
           chmod +x packaging/linux/sign_release.sh
           packaging/linux/sign_release.sh release
