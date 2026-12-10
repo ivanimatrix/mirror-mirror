@@ -20,6 +20,15 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
   mejorada, tabla de características reorganizada y secciones de instalación
   más claras.
 
+### Corregido
+
+- Entrada de escritorio (`mirror-mirror.desktop`): restaurado el identificador
+  de icono oficial `mirror-mirror`, corrigiendo el error de empaquetado en
+  `appimagetool` y asegurando que los paquetes `.deb` y los menús de aplicaciones
+  encuentren los iconos del tema instalados.
+- Categorías del `.desktop`: eliminada la duplicación de categorías principales
+  (`Utility` y `Development`), dejando `Utility;FileTools;GTK;`.
+
 ## [0.9.3] - 2026-12-09
 
 ### Añadido
