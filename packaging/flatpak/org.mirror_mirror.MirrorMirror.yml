@@ -43,7 +43,10 @@ modules:
     build-commands:
       - cargo build --release --locked --target=x86_64-unknown-linux-gnu
       - install -Dm755 target/x86_64-unknown-linux-gnu/release/mirror-mirror /app/bin/mirror-mirror
-      - install -Dm644 mirror-mirror.desktop /app/share/applications/org.mirror_mirror.MirrorMirror.desktop
+      # Flatpak solo exporta los iconos cuyo nombre coincide con el app-id;
+      # la entrada de escritorio debe usar ese mismo Icon=.
+      - sed 's/^Icon=.*/Icon=org.mirror_mirror.MirrorMirror/' mirror-mirror.desktop > mirror-mirror.flatpak.desktop
+      - install -Dm644 mirror-mirror.flatpak.desktop /app/share/applications/org.mirror_mirror.MirrorMirror.desktop
       - for size in 16 32 48 64 128 256 512; do
           install -Dm644 assets/icon-${size}.png /app/share/icons/hicolor/${size}x${size}/apps/org.mirror_mirror.MirrorMirror.png;
         done

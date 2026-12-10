@@ -28,6 +28,12 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
   encuentren los iconos del tema instalados.
 - Categorías del `.desktop`: eliminada la duplicación de categorías principales
   (`Utility` y `Development`), dejando `Utility;FileTools;GTK;`.
+- CI de Linux: el empaquetado del AppImage toma el nombre del icono directamente
+  del `.desktop` (en lugar de asumirlo), lo copia a la raíz del `AppDir` y a las
+  carpetas `hicolor`; se valida la entrada de escritorio y se instala `appstreamcli`
+  para los metadatos AppStream.
+- Flatpak: la entrada exportada usa el app-id como `Icon=` para que coincida con
+  los iconos que Flatpak exporta.
 
 ## [0.9.3] - 2026-12-09
 

@@ -33,7 +33,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake pkg-config libssl-dev libssh2-1-dev \
             libgtk-3-dev libdbus-1-dev patchelf file desktop-file-utils \
-            squashfs-tools
+            squashfs-tools appstream
+
+      - name: Validate desktop entry
+        run: desktop-file-validate mirror-mirror.desktop
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -121,15 +124,27 @@ jobs:
           chmod 755 "$DEB/DEBIAN/postinst" "$DEB/DEBIAN/postrm"
           dpkg-deb --build --root-owner-group "$DEB" dist/mirror-mirror-linux-x86_64.deb
 
-          # AppImage: appimagetool busca el .desktop y el icono en la RAÍZ del AppDir
+          # AppImage: appimagetool busca el .desktop y el icono en la RAÍZ del AppDir.
+          # El nombre del icono se toma del propio .desktop (Icon=...) para que
+          # siempre coincida, aunque cambie el identificador.
           APPDIR="$PWD/AppDir"
+          ICON_NAME="$(sed -n 's/^Icon=//p' mirror-mirror.desktop | head -n1)"
+          if [ -z "$ICON_NAME" ]; then
+            echo "La entrada de escritorio no define Icon=" >&2
+            exit 1
+          fi
           mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications"
-          mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
           cp target/release/mirror-mirror "$APPDIR/usr/bin/"
           cp mirror-mirror.desktop "$APPDIR/mirror-mirror.desktop"
           cp mirror-mirror.desktop "$APPDIR/usr/share/applications/"
-          cp assets/icon-256.png "$APPDIR/mirror-mirror.png"
-          cp assets/icon-256.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/mirror-mirror.png"
+          for S in 16 32 48 64 128 256 512; do
+            mkdir -p "$APPDIR/usr/share/icons/hicolor/${S}x${S}/apps"
+            cp "assets/icon-${S}.png" "$APPDIR/usr/share/icons/hicolor/${S}x${S}/apps/${ICON_NAME}.png"
+          done
+          mkdir -p "$APPDIR/usr/share/icons/hicolor/scalable/apps"
+          cp assets/icon.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/${ICON_NAME}.svg"
+          # Icono raíz del AppDir (el que exporta appimagetool).
+          cp assets/icon-256.png "$APPDIR/${ICON_NAME}.png"
           cat > "$APPDIR/AppRun" <<'APPRUN'
           #!/bin/sh
           HERE="$(cd "$(dirname "$0")" && pwd)"
