@@ -258,8 +258,7 @@ fn load_diff(l: &FileRef, r: &FileRef) -> DiffView {
         (Ok(a), Ok(b)) => {
             let ta = a.as_ref().map_or("", |s| s.text.as_str());
             let tb = b.as_ref().map_or("", |s| s.text.as_str());
-            let editable =
-                a.as_ref().map_or(true, |s| s.utf8) && b.as_ref().map_or(true, |s| s.utf8);
+            let editable = a.as_ref().is_none_or(|s| s.utf8) && b.as_ref().is_none_or(|s| s.utf8);
             let mut d = DiffView::from_texts(ta, tb, a.is_some(), b.is_some(), editable);
             d.info_l = a.as_ref().map(|s| s.info.clone());
             d.info_r = b.as_ref().map(|s| s.info.clone());

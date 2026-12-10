@@ -2995,6 +2995,7 @@ name = "mirror-mirror"
 version = "0.9.4"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "bigdecimal",
  "blake3",
  "chrono",
@@ -5007,6 +5008,7 @@ dependencies = [
  "futures-lite",
  "lazy-regex",
  "log",
+ "native-tls",
  "thiserror 2.0.21",
 ]
 
@@ -5238,6 +5240,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

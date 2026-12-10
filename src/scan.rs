@@ -1,9 +1,9 @@
 use crate::remote::{Fs, Listing, CANCELLED};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::collections::{BTreeSet, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 /// Tamaño máximo para la vista de texto.
@@ -36,6 +36,21 @@ pub struct Meta {
     pub mode: Option<u32>,
 }
 
+/// Tipo de reubicación detectada entre un archivo solo-izquierda y otro
+/// solo-derecha con el mismo tamaño y hash completo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelocationKind {
+    Renamed,
+    Moved,
+    MovedModified,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Relocation {
+    pub counterpart: PathBuf,
+    pub kind: RelocationKind,
+}
+
 #[derive(Clone)]
 pub struct Entry {
     pub rel: PathBuf,
@@ -46,6 +61,9 @@ pub struct Entry {
     pub status: Status,
     /// Diferente, o carpeta que contiene algo diferente.
     pub has_diff: bool,
+    /// Renombrado/movimiento detectado por contenido idéntico (o candidato
+    /// secundario para movido+modificado).
+    pub relocation: Option<Relocation>,
 }
 
 fn read_full(r: &mut impl Read, buf: &mut [u8]) -> usize {
@@ -240,13 +258,7 @@ fn local_meta_differs(m1: &Meta, m2: &Meta) -> bool {
 
 /// Clasifica dos archivos locales leyendo cada uno una sola vez.
 /// Se usa en paralelo desde varios hilos, sin tocar los orígenes (`Fs`).
-fn classify_local(
-    pa: &Path,
-    pb: &Path,
-    m1: &Meta,
-    m2: &Meta,
-    meta_check: bool,
-) -> Status {
+fn classify_local(pa: &Path, pb: &Path, m1: &Meta, m2: &Meta, meta_check: bool) -> Status {
     let max = m1.size.max(m2.size);
 
     // Camino rápido para tamaños pequeños: una sola lectura de cada archivo.
@@ -283,7 +295,6 @@ fn classify_local(
     }
     Status::Different
 }
-
 
 fn classify_file(
     left: &mut dyn Fs,
@@ -385,7 +396,13 @@ pub fn compare(
                 } else if let (Some(pa), Some(pb)) = (left.local_path(k), right.local_path(k)) {
                     // Archivos locales en ambos lados: se clasifican después, en paralelo.
                     let idx = out.len();
-                    pending.push(Pending { idx, pa, pb, m1: m1.clone(), m2: m2.clone() });
+                    pending.push(Pending {
+                        idx,
+                        pa,
+                        pb,
+                        m1: m1.clone(),
+                        m2: m2.clone(),
+                    });
                     Status::Same
                 } else {
                     classify_file(left, right, k, m1, m2, deep, meta_check)
@@ -401,6 +418,7 @@ pub fn compare(
             right: rb.map(|x| x.1.clone()),
             status,
             has_diff: false,
+            relocation: None,
         });
     }
 
@@ -417,11 +435,19 @@ pub fn compare(
             for part in pending.chunks(chunk) {
                 handles.push(s.spawn(move || {
                     part.iter()
-                        .map(|p| (p.idx, classify_local(&p.pa, &p.pb, &p.m1, &p.m2, meta_check)))
+                        .map(|p| {
+                            (
+                                p.idx,
+                                classify_local(&p.pa, &p.pb, &p.m1, &p.m2, meta_check),
+                            )
+                        })
                         .collect::<Vec<_>>()
                 }));
             }
-            handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_default())
+                .collect()
         });
         for (idx, status) in results {
             if let Some(e) = out.get_mut(idx) {
@@ -432,6 +458,8 @@ pub fn compare(
             return Err(CANCELLED.into());
         }
     }
+
+    detect_relocations(left, right, &mut out, cancel);
 
     // Marca las carpetas que contienen diferencias.
     let mut dirty: HashSet<PathBuf> = HashSet::new();
@@ -450,6 +478,179 @@ pub fn compare(
     }
     sort_entries_like_explorer(&mut out);
     Ok(out)
+}
+
+/// Detecta renombrados y movimientos usando tamaño + hash completo.
+///
+/// La similitud solo se usa como modalidad secundaria para marcar posibles
+/// movimientos con modificación; nunca convierte una coincidencia de tamaño en
+/// un renombrado.
+fn detect_relocations(
+    left: &mut dyn Fs,
+    right: &mut dyn Fs,
+    entries: &mut [Entry],
+    cancel: &AtomicBool,
+) {
+    let left_only: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            !entry.is_dir && entry.status == Status::LeftOnly && entry.left.is_some()
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let right_only: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            !entry.is_dir && entry.status == Status::RightOnly && entry.right.is_some()
+        })
+        .map(|(index, _)| index)
+        .collect();
+    if left_only.is_empty() || right_only.is_empty() {
+        return;
+    }
+
+    let mut used_right: HashSet<usize> = HashSet::new();
+    let mut hashes: std::collections::HashMap<usize, [u8; 32]> = std::collections::HashMap::new();
+    for &li in &left_only {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(left_meta) = entries[li].left.as_ref() else {
+            continue;
+        };
+        let size = left_meta.size;
+        let candidates: Vec<usize> = right_only
+            .iter()
+            .copied()
+            .filter(|index| {
+                !used_right.contains(index)
+                    && entries[*index]
+                        .right
+                        .as_ref()
+                        .is_some_and(|meta| meta.size == size)
+            })
+            .collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        let left_hash = *hashes
+            .entry(li)
+            .or_insert_with(|| hash_entry(left, &entries[li].rel, size, cancel).unwrap_or([0; 32]));
+        if left_hash == [0; 32] {
+            continue;
+        }
+        let mut matched = None;
+        for ri in candidates {
+            let right_hash = *hashes.entry(ri).or_insert_with(|| {
+                hash_entry(right, &entries[ri].rel, size, cancel).unwrap_or([0; 32])
+            });
+            if right_hash == left_hash && right_hash != [0; 32] {
+                matched = Some(ri);
+                break;
+            }
+        }
+        if let Some(ri) = matched {
+            used_right.insert(ri);
+            let left_rel = entries[li].rel.clone();
+            let right_rel = entries[ri].rel.clone();
+            let kind = if left_rel.parent() == right_rel.parent() {
+                RelocationKind::Renamed
+            } else {
+                RelocationKind::Moved
+            };
+            entries[li].relocation = Some(Relocation {
+                counterpart: right_rel.clone(),
+                kind,
+            });
+            entries[ri].relocation = Some(Relocation {
+                counterpart: left_rel,
+                kind,
+            });
+        }
+    }
+
+    // Modalidad secundaria: mismo nombre base, carpeta distinta y tamaño
+    // parecido, sin hash idéntico. Se marca como posible movido+modificado.
+    let mut used_left: HashSet<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.relocation.is_some())
+        .map(|(index, _)| index)
+        .collect();
+    let moved_candidates: Vec<usize> = right_only
+        .iter()
+        .copied()
+        .filter(|index| !used_right.contains(index) && entries[*index].relocation.is_none())
+        .collect();
+    for li in left_only {
+        if used_left.contains(&li) || cancel.load(Ordering::Relaxed) {
+            continue;
+        }
+        let Some(left_meta) = entries[li].left.as_ref() else {
+            continue;
+        };
+        let Some(left_name) = entries[li].rel.file_name() else {
+            continue;
+        };
+        for &ri in &moved_candidates {
+            if used_right.contains(&ri) {
+                continue;
+            }
+            let Some(right_meta) = entries[ri].right.as_ref() else {
+                continue;
+            };
+            if entries[ri].rel.file_name() != Some(left_name) {
+                continue;
+            }
+            let (small, large) = (
+                left_meta.size.min(right_meta.size),
+                left_meta.size.max(right_meta.size),
+            );
+            if large == 0 || small * 10 < large * 8 {
+                continue;
+            }
+            let left_rel = entries[li].rel.clone();
+            let right_rel = entries[ri].rel.clone();
+            entries[li].relocation = Some(Relocation {
+                counterpart: right_rel.clone(),
+                kind: RelocationKind::MovedModified,
+            });
+            entries[ri].relocation = Some(Relocation {
+                counterpart: left_rel,
+                kind: RelocationKind::MovedModified,
+            });
+            used_left.insert(li);
+            used_right.insert(ri);
+            break;
+        }
+    }
+}
+
+fn hash_entry(fs: &mut dyn Fs, rel: &Path, size: u64, cancel: &AtomicBool) -> Option<[u8; 32]> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    if let Some(path) = fs.local_path(rel) {
+        let file = File::open(path).ok()?;
+        let mut reader = std::io::BufReader::new(file);
+        let mut hasher = blake3::Hasher::new();
+        let mut buffer = vec![0u8; 64 * 1024];
+        loop {
+            let read = read_full(&mut reader, &mut buffer);
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        return Some(*hasher.finalize().as_bytes());
+    }
+    if size > DEEP_MAX {
+        return None;
+    }
+    let bytes = fs.read(rel, DEEP_MAX).ok()?;
+    Some(*blake3::hash(&bytes).as_bytes())
 }
 
 /// Recalcula una sola entrada de la comparación sin recorrer los dos árboles.
@@ -522,6 +723,7 @@ pub fn compare_entry(
         right: rb.map(|(_, meta)| meta),
         status,
         has_diff: status != Status::Same,
+        relocation: None,
     }))
 }
 
@@ -543,7 +745,10 @@ fn sort_entries_like_explorer(out: &mut [Entry]) {
             .map(|(i, c)| {
                 let prefix: PathBuf = e.rel.iter().take(i + 1).collect();
                 let is_dir = dirs.contains(&prefix);
-                (if is_dir { 0u8 } else { 1u8 }, c.to_string_lossy().to_lowercase())
+                (
+                    if is_dir { 0u8 } else { 1u8 },
+                    c.to_string_lossy().to_lowercase(),
+                )
             })
             .collect::<Vec<(u8, String)>>()
     });
@@ -555,7 +760,10 @@ fn sort_entries_like_explorer(out: &mut [Entry]) {
 /// (con sustituciones) pero no editar, para no corromper el archivo al guardar.
 pub fn decode(bytes: Vec<u8>) -> Result<(String, bool), String> {
     if bytes.iter().take(8000).any(|&b| b == 0) {
-        return Err("Archivo binario: no hay vista de texto. Puedes copiarlo completo de un lado a otro.".into());
+        return Err(
+            "Archivo binario: no hay vista de texto. Puedes copiarlo completo de un lado a otro."
+                .into(),
+        );
     }
     match String::from_utf8(bytes) {
         Ok(s) => Ok((s, true)),
@@ -565,9 +773,11 @@ pub fn decode(bytes: Vec<u8>) -> Result<(String, bool), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{classify_local, eol_equal, Meta, Status};
+    use super::{classify_local, compare, eol_equal, Meta, RelocationKind, Status};
     use std::io::Write;
+    use std::path::Path;
     use std::path::PathBuf;
+    use std::sync::atomic::AtomicBool;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn write_tmp(name: &str, bytes: &[u8]) -> PathBuf {
@@ -582,6 +792,62 @@ mod tests {
         let mut f = std::fs::File::create(&p).unwrap();
         f.write_all(bytes).unwrap();
         p
+    }
+
+    #[test]
+    fn detecta_renombrados_y_movimientos_solo_con_hash_completo() {
+        use crate::remote::{connect, Spec};
+        let left = tempfile::tempdir().expect("izquierda");
+        let right = tempfile::tempdir().expect("derecha");
+        let write = |dir: &std::path::Path, rel: &str, bytes: &[u8]| {
+            let path = dir.join(rel);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("carpeta");
+            }
+            std::fs::write(path, bytes).expect("archivo");
+        };
+        write(left.path(), "docs/nuevo.txt", b"contenido renombrado");
+        write(right.path(), "docs/viejo.txt", b"contenido renombrado");
+        write(left.path(), "a/movido.txt", b"contenido movido");
+        write(right.path(), "b/movido.txt", b"contenido movido");
+        write(left.path(), "falso.bin", b"AAAA");
+        write(right.path(), "otro.bin", b"BBBB");
+        write(left.path(), "x/cambiado.txt", b"contenido original 123456");
+        write(right.path(), "y/cambiado.txt", b"contenido distinto 123456");
+
+        let mut l = connect(&Spec::Local(left.path().to_path_buf())).expect("fs izq");
+        let mut r = connect(&Spec::Local(right.path().to_path_buf())).expect("fs der");
+        let entries =
+            compare(&mut *l, &mut *r, true, false, &AtomicBool::new(false)).expect("comparar");
+        let find = |rel: &str| entries.iter().find(|entry| entry.rel == Path::new(rel));
+        let renamed = find("docs/nuevo.txt").expect("archivo renombrado");
+        assert_eq!(
+            renamed
+                .relocation
+                .as_ref()
+                .map(|relocation| (relocation.kind, relocation.counterpart.as_path())),
+            Some((RelocationKind::Renamed, Path::new("docs/viejo.txt")))
+        );
+        let moved = find("a/movido.txt").expect("archivo movido");
+        assert_eq!(
+            moved
+                .relocation
+                .as_ref()
+                .map(|relocation| (relocation.kind, relocation.counterpart.as_path())),
+            Some((RelocationKind::Moved, Path::new("b/movido.txt")))
+        );
+        assert!(find("falso.bin")
+            .expect("archivo falso")
+            .relocation
+            .is_none());
+        let modified = find("x/cambiado.txt").expect("movido y modificado");
+        assert_eq!(
+            modified
+                .relocation
+                .as_ref()
+                .map(|relocation| relocation.kind),
+            Some(RelocationKind::MovedModified)
+        );
     }
 
     fn classify(a: &[u8], b: &[u8], meta_check: bool) -> Status {
@@ -612,11 +878,17 @@ mod tests {
     #[test]
     fn detecta_solo_saltos_de_linea_aunque_cambie_el_tamano() {
         // LF frente a CRLF: mismo texto, tamaño distinto -> EolOnly, no Different.
-        assert_eq!(classify(b"uno\ndos\ntres\n", b"uno\r\ndos\r\ntres\r\n", false), Status::EolOnly);
+        assert_eq!(
+            classify(b"uno\ndos\ntres\n", b"uno\r\ndos\r\ntres\r\n", false),
+            Status::EolOnly
+        );
         // Mismo texto y mismo tamaño -> Same.
         assert_eq!(classify(b"uno\ndos\n", b"uno\ndos\n", false), Status::Same);
         // Contenido realmente distinto -> Different.
-        assert_eq!(classify(b"uno\ndos\n", b"uno\ntres\n", false), Status::Different);
+        assert_eq!(
+            classify(b"uno\ndos\n", b"uno\ntres\n", false),
+            Status::Different
+        );
     }
 
     /// Por encima de LOCAL_READ la comparación de saltos de línea es en
@@ -627,12 +899,21 @@ mod tests {
         let base = "linea de prueba con texto\n".repeat(120_000);
         assert!(base.len() > 2 * 1024 * 1024);
         let crlf = base.replace('\n', "\r\n");
-        assert_eq!(classify(base.as_bytes(), crlf.as_bytes(), false), Status::EolOnly);
+        assert_eq!(
+            classify(base.as_bytes(), crlf.as_bytes(), false),
+            Status::EolOnly
+        );
         let cr = base.replace('\n', "\r");
-        assert_eq!(classify(base.as_bytes(), cr.as_bytes(), false), Status::EolOnly);
+        assert_eq!(
+            classify(base.as_bytes(), cr.as_bytes(), false),
+            Status::EolOnly
+        );
         let mut otro = base.clone();
         otro.push('x');
-        assert_eq!(classify(base.as_bytes(), otro.as_bytes(), false), Status::Different);
+        assert_eq!(
+            classify(base.as_bytes(), otro.as_bytes(), false),
+            Status::Different
+        );
     }
 
     #[test]
@@ -692,6 +973,7 @@ mod tests {
             right: None,
             status: Status::Same,
             has_diff: false,
+            relocation: None,
         };
         // Orden de entrada lexicográfico: los ocultos quedarían primero.
         let mut v = vec![
@@ -702,7 +984,10 @@ mod tests {
             mk(".git", true),
         ];
         sort_entries_like_explorer(&mut v);
-        let order: Vec<String> = v.iter().map(|e| e.rel.to_string_lossy().to_string()).collect();
+        let order: Vec<String> = v
+            .iter()
+            .map(|e| e.rel.to_string_lossy().to_string())
+            .collect();
         assert_eq!(
             order,
             vec![".git", "src", "src/main.rs", ".env", "a.txt"],

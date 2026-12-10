@@ -29,6 +29,9 @@ pub struct Profile {
     pub key_path: String,
     #[serde(default)]
     pub remote_path: String,
+    /// FTPS: TLS explícito para este sitio FTP.
+    #[serde(default)]
+    pub secure: bool,
     /// La contraseña (o la frase de la clave) está en el llavero del sistema.
     #[serde(default)]
     pub remember_pw: bool,
@@ -101,7 +104,7 @@ pub fn save_sessions(sessions: &[Session]) -> Result<(), String> {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(sessions).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| e.to_string())
+    crate::fsio::write_atomic_private(&path, json.as_bytes())
 }
 
 // ───────────────────────────── Sitios remotos ─────────────────────────────
@@ -124,7 +127,7 @@ pub fn save_sites(sites: &[Profile]) -> Result<(), String> {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(sites).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| e.to_string())
+    crate::fsio::write_atomic_private(&path, json.as_bytes())
 }
 
 // ───────────────────────────── Llavero del sistema ─────────────────────────────

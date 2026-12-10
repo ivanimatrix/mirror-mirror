@@ -36,7 +36,10 @@ pub struct Row {
 pub enum Item {
     Row(usize),
     /// Filas `[start, end)` iguales que no se muestran (modo «Solo diferencias»).
-    Gap { start: usize, end: usize },
+    Gap {
+        start: usize,
+        end: usize,
+    },
 }
 
 /// Búsqueda de texto e «Ir a línea» de un lado.
@@ -69,7 +72,11 @@ fn slice_chars(s: &str, a: usize, b: usize) -> String {
 
 /// Ancho en celdas de un carácter (los tabuladores ocupan cuatro).
 fn cell_width(c: char) -> usize {
-    if c == '\t' { 4 } else { 1 }
+    if c == '\t' {
+        4
+    } else {
+        1
+    }
 }
 
 /// Número de celdas (columnas visuales) de una línea, expandiendo tabuladores.
@@ -366,6 +373,6 @@ mod search;
 #[cfg(test)]
 mod tests;
 
-pub use self::paint::paint_diff_with_font;
 #[cfg(test)]
 pub use self::paint::paint_diff;
+pub use self::paint::paint_diff_with_font;

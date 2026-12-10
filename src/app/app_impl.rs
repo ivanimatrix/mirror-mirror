@@ -42,10 +42,29 @@ impl eframe::App for App {
                 self.msg.clone()
             };
             let prompt = self.host_key_prompt.clone();
+            let approval = self.host_key_approval.clone();
             let mut update_key = false;
+            let mut approve_key = false;
             let mut discard = false;
             ui.horizontal(|ui| {
-                if let Some((host, _port)) = &prompt {
+                if let Some(info) = &approval {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Cancelar").clicked() {
+                            discard = true;
+                        }
+                        if ui
+                            .button(format!("Confiar en «{}» y conectar", info.host))
+                            .clicked()
+                        {
+                            approve_key = true;
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(text).weak().size(12.0)).truncate(),
+                            );
+                        });
+                    });
+                } else if let Some((host, _port)) = &prompt {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("Descartar").clicked() {
                             discard = true;
@@ -68,6 +87,16 @@ impl eframe::App for App {
             });
             if discard {
                 self.host_key_prompt = None;
+                self.host_key_approval = None;
+                self.pending = None;
+            }
+            if approve_key {
+                if let Some(info) = approval {
+                    crate::ssh::approve(&info);
+                    self.host_key_approval = None;
+                    self.msg = "Clave del host aprobada. Reintentando…".into();
+                    self.retry_pending(ctx);
+                }
             }
             if update_key {
                 if let Some((host, port)) = prompt {
@@ -120,6 +149,7 @@ impl eframe::App for App {
         self.site_windows(ctx);
         self.vault_window(ctx);
         self.session_windows(ctx);
+        self.tools_windows(ctx);
         self.updates.show(ctx);
     }
 }

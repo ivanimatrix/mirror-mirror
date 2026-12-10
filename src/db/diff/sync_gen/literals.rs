@@ -46,52 +46,66 @@ pub(crate) fn render_literal(
         },
         CanonicalValue::Int(value) => value.to_string(),
         CanonicalValue::Decimal(value) => value.to_string(),
-        CanonicalValue::FloatBits(bits) => render_float(engine, f64::from_bits(*bits), warnings),
-        CanonicalValue::Text(text) => render_text(engine, data_type, text, warnings),
+        CanonicalValue::FloatBits(bits) => {
+            render_float(engine, data_type, f64::from_bits(*bits), warnings)?
+        }
+        CanonicalValue::Text(text) => render_text(engine, data_type, text, warnings)?,
         CanonicalValue::Bytes(bytes) => render_bytes(engine, bytes),
-        CanonicalValue::LargeBlob { byte_len, .. } => {
+        CanonicalValue::LargeBlob { byte_len, .. } | CanonicalValue::LargeBlobSize { byte_len } => {
             return Err(DbError::SyncGen(format!(
                 "no se puede generar un literal para un BLOB de {byte_len} bytes; omítelo antes"
             )))
         }
         CanonicalValue::TimestampMicros(micros) => {
-            render_temporal(engine, data_type, *micros, warnings)
+            render_temporal(engine, data_type, *micros, warnings)?
         }
     })
 }
 
-pub(crate) fn render_float(engine: DbEngine, value: f64, warnings: &mut Vec<String>) -> String {
+/// Tipo SQL del literal flotante, para no convertir un `f32` a un `f64`
+/// decimal largo que no representa el valor original.
+fn float_cast(data_type: &CanonicalType) -> &'static str {
+    match data_type {
+        CanonicalType::Float32 => "real",
+        _ => "double precision",
+    }
+}
+
+pub(crate) fn render_float(
+    engine: DbEngine,
+    data_type: &CanonicalType,
+    value: f64,
+    _warnings: &mut Vec<String>,
+) -> Result<String, DbError> {
     if value.is_nan() {
         return match engine {
-            DbEngine::Postgres => "'NaN'::double precision".to_string(),
-            DbEngine::MySql | DbEngine::Sqlite => {
-                warnings.push(
-                    "Un valor NaN no se puede representar en este motor; se usará NULL."
-                        .to_string(),
-                );
-                "NULL".to_string()
-            }
+            DbEngine::Postgres => Ok(format!("'NaN'::{}", float_cast(data_type))),
+            DbEngine::MySql | DbEngine::Sqlite => Err(DbError::SyncGen(
+                "un valor NaN no se puede representar en este motor; no se sustituirá por NULL"
+                    .to_string(),
+            )),
         };
     }
     if value.is_infinite() {
         return match engine {
             DbEngine::Postgres => {
-                if value.is_sign_negative() {
-                    "'-Infinity'::double precision".to_string()
+                let text = if value.is_sign_negative() {
+                    "'-Infinity'"
                 } else {
-                    "'Infinity'::double precision".to_string()
-                }
+                    "'Infinity'"
+                };
+                Ok(format!("{text}::{}", float_cast(data_type)))
             }
-            DbEngine::MySql | DbEngine::Sqlite => {
-                warnings.push(
-                    "Un valor infinito no se puede representar en este motor; se usará NULL."
-                        .to_string(),
-                );
-                "NULL".to_string()
-            }
+            DbEngine::MySql | DbEngine::Sqlite => Err(DbError::SyncGen(
+                "un valor infinito no se puede representar en este motor; no se sustituirá por NULL"
+                    .to_string(),
+            )),
         };
     }
-    format!("{value:?}")
+    Ok(match data_type {
+        CanonicalType::Float32 => format!("{:?}", value as f32),
+        _ => format!("{value:?}"),
+    })
 }
 
 pub(crate) fn render_text(
@@ -99,42 +113,48 @@ pub(crate) fn render_text(
     data_type: &CanonicalType,
     text: &str,
     warnings: &mut Vec<String>,
-) -> String {
-    let escaped = escape_text(engine, text, warnings);
-    match (engine, data_type) {
+) -> Result<String, DbError> {
+    let escaped = escape_text(engine, text, warnings)?;
+    Ok(match (engine, data_type) {
         (DbEngine::Postgres, CanonicalType::Json) => format!("'{escaped}'::jsonb"),
         (DbEngine::Postgres, CanonicalType::Uuid) => format!("'{escaped}'::uuid"),
         _ => format!("'{escaped}'"),
-    }
+    })
 }
 
-pub(crate) fn escape_text(engine: DbEngine, text: &str, warnings: &mut Vec<String>) -> String {
-    let text = if text.contains('\0') {
-        warnings.push(
-            "Se eliminó un byte NUL de un valor de texto: no se puede representar en SQL."
-                .to_string(),
-        );
-        text.replace('\0', "")
-    } else {
-        text.to_string()
-    };
-
+pub(crate) fn escape_text(
+    engine: DbEngine,
+    text: &str,
+    _warnings: &mut Vec<String>,
+) -> Result<String, DbError> {
     match engine {
         DbEngine::MySql => {
-            let mut escaped = String::with_capacity(text.len());
-            for character in text.chars() {
-                match character {
-                    '\'' => escaped.push_str("''"),
-                    '\\' => escaped.push_str("\\\\"),
-                    '\n' => escaped.push_str("\\n"),
-                    '\r' => escaped.push_str("\\r"),
-                    '\u{1a}' => escaped.push_str("\\Z"),
-                    _ => escaped.push(character),
+            // Los literales con barra invertida o caracteres de control
+            // dependen de `NO_BACKSLASH_ESCAPES`. Para que el script sea
+            // correcto con cualquier `sql_mode`, se emite un literal binario
+            // UTF-8 explícito.
+            let needs_hex = text
+                .chars()
+                .any(|character| matches!(character, '\\' | '\0' | '\n' | '\r' | '\u{1a}'));
+            if needs_hex {
+                let mut hex = String::with_capacity(text.len() * 2);
+                for byte in text.as_bytes() {
+                    hex.push_str(&format!("{byte:02x}"));
                 }
+                Ok(format!("CONVERT(X'{hex}' USING utf8mb4)"))
+            } else {
+                Ok(text.replace('\'', "''"))
             }
-            escaped
         }
-        DbEngine::Postgres | DbEngine::Sqlite => text.replace('\'', "''"),
+        DbEngine::Postgres | DbEngine::Sqlite => {
+            if text.contains('\0') {
+                return Err(DbError::SyncGen(
+                    "un valor de texto contiene NUL y no se puede representar en este motor"
+                        .to_string(),
+                ));
+            }
+            Ok(text.replace('\'', "''"))
+        }
     }
 }
 
@@ -144,7 +164,9 @@ pub(crate) fn render_bytes(engine: DbEngine, bytes: &[u8]) -> String {
         hex.push_str(&format!("{byte:02x}"));
     }
     match engine {
-        DbEngine::Postgres => format!("'\\x{hex}'::bytea"),
+        // `decode` no depende de `standard_conforming_strings` ni del escape
+        // de barras invertidas del literal.
+        DbEngine::Postgres => format!("decode('{hex}', 'hex')"),
         DbEngine::MySql | DbEngine::Sqlite => format!("X'{hex}'"),
     }
 }
@@ -154,27 +176,57 @@ pub(crate) fn render_temporal(
     data_type: &CanonicalType,
     micros: i64,
     warnings: &mut Vec<String>,
-) -> String {
+) -> Result<String, DbError> {
     if matches!(data_type, CanonicalType::Time) {
         // MySQL admite TIME negativo y de hasta 838 horas; no se puede pasar
         // por `DateTime` sin perder el signo o la magnitud.
-        return format!("'{}'", format_time_micros(micros));
-    }
+        let absolute = micros.unsigned_abs();
+        match engine {
+            DbEngine::MySql => {
+                let max = (838 * 3600 + 59 * 60 + 59) * 1_000_000 + 999_999;
+                if absolute > max {
+                    return Err(DbError::SyncGen(
+                        "un valor TIME supera el rango de MySQL (±838 horas)".to_string(),
+                    ));
+                }
+                Ok(format!("'{}'", format_time_micros(micros)))
+            }
+            DbEngine::Postgres => {
+                if micros < 0 || absolute >= 24 * 3_600_000_000 {
+                    return Err(DbError::SyncGen(
+                        "PostgreSQL no admite TIME negativo ni de 24 horas o más".to_string(),
+                    ));
+                }
+                Ok(format!("'{}'", format_time_micros(micros)))
+            }
+            DbEngine::Sqlite => Ok(format!("'{}'", format_time_micros(micros))),
+        }
+    } else {
+        let Some(instant) = DateTime::<Utc>::from_timestamp_micros(micros) else {
+            return Err(DbError::SyncGen(format!(
+                "el instante {micros} µs está fuera de rango para el motor destino"
+            )));
+        };
 
-    let Some(instant) = DateTime::<Utc>::from_timestamp_micros(micros) else {
-        warnings.push(format!(
-            "El instante {micros} µs está fuera de rango; se usará NULL."
-        ));
-        return "NULL".to_string();
-    };
-
-    match data_type {
-        CanonicalType::Date => format!("'{}'", instant.format("%Y-%m-%d")),
-        _ => {
-            let text = instant.format("%Y-%m-%d %H:%M:%S%.6f").to_string();
-            match engine {
-                DbEngine::Postgres => format!("'{text}+00:00'"),
-                DbEngine::MySql | DbEngine::Sqlite => format!("'{text}'"),
+        match data_type {
+            CanonicalType::Date => Ok(format!("'{}'", instant.format("%Y-%m-%d"))),
+            CanonicalType::Timestamp => {
+                // Sin zona horaria: el valor canónico es el reloj tal cual.
+                Ok(format!("'{}'", instant.format("%Y-%m-%d %H:%M:%S%.6f")))
+            }
+            _ => {
+                let text = instant.format("%Y-%m-%d %H:%M:%S%.6f").to_string();
+                match engine {
+                    DbEngine::Postgres => Ok(format!("'{text}+00:00'")),
+                    DbEngine::MySql => {
+                        warnings.push(
+                            "Los TIMESTAMP con zona se escriben como UTC; asegúrate de que la sesión MySQL use una zona horaria UTC."
+                                .to_string(),
+                        );
+                        Ok(format!("'{text}'"))
+                    }
+                    DbEngine::Sqlite => Ok(format!("'{text}'")),
+                }
             }
         }
     }
@@ -206,6 +258,9 @@ pub(crate) fn display_value(value: &CanonicalValue) -> String {
         }
         CanonicalValue::Bytes(bytes) => format!("<{} bytes>", bytes.len()),
         CanonicalValue::LargeBlob { byte_len, .. } => format!("<blob {byte_len} bytes>"),
+        CanonicalValue::LargeBlobSize { byte_len } => {
+            format!("<blob {byte_len} bytes, solo tamaño>")
+        }
         CanonicalValue::TimestampMicros(value) => value.to_string(),
     }
 }

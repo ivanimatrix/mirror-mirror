@@ -70,7 +70,7 @@ pub fn run(args: DiffArgs) -> Result<bool, String> {
                 fs::create_dir_all(parent)
                     .map_err(|error| format!("no se pudo crear «{}»: {error}", parent.display()))?;
             }
-            fs::write(path, rendered)
+            crate::fsio::write_atomic(path, rendered.as_bytes())
                 .map_err(|error| format!("no se pudo escribir «{}»: {error}", path.display()))?;
             println!("Informe escrito en {}", path.display());
         }
@@ -150,6 +150,7 @@ fn compare_files(args: &DiffArgs) -> Result<FileReport, String> {
         }),
         status,
         has_diff: status != Status::Same,
+        relocation: None,
     };
 
     Ok(build_report(args, vec![entry]))
@@ -414,7 +415,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }}
         out.push_str("<p><span class=\"badge bad\">Con diferencias</span></p>\n");
     }
 
-    let _ = write!(
+    let _ = writeln!(
         out,
         "<div class=\"summary\"><span>Archivos: <strong>{}</strong></span>\
 <span>Iguales: <strong>{}</strong></span>\
@@ -422,7 +423,7 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }}
 <span>Solo izquierda: <strong>{}</strong></span>\
 <span>Solo derecha: <strong>{}</strong></span>\
 <span>Solo metadatos: <strong>{}</strong></span>\
-<span>Solo saltos de línea: <strong>{}</strong></span></div>\n",
+<span>Solo saltos de línea: <strong>{}</strong></span></div>",
         report.summary.total,
         report.summary.same,
         report.summary.different,
@@ -445,10 +446,10 @@ code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }}
             "eol_only" => status_label(Status::EolOnly),
             other => other,
         };
-        let _ = write!(
+        let _ = writeln!(
             out,
             "<tr class=\"{}\"><td class=\"status\">{}</td><td><code>{}</code></td>\
-<td>{}</td><td>{}</td><td>{}</td></tr>\n",
+<td>{}</td><td>{}</td><td>{}</td></tr>",
             entry.status,
             escape_html(label),
             escape_html(&entry.path),

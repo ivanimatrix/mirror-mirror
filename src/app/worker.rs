@@ -29,6 +29,7 @@ impl App {
         self.tree_gen_r += 1;
         self.stale = false;
         self.host_key_prompt = None;
+        self.host_key_approval = None;
         self.pending = Some((sl.clone(), sr.clone()));
         self.msg = "Conectando y comparando…".into();
         let deep = self.deep;
@@ -104,6 +105,11 @@ impl App {
                         // misma conexión después de actualizar la clave.
                         self.host_key_prompt = Some((host, port));
                         self.msg = message;
+                    } else if let Some(info) = crate::ssh::parse_host_key_approval(&e) {
+                        // Se conserva `pending`: al confiar en esta huella se
+                        // reintenta la misma conexión.
+                        self.msg = info.prompt_message();
+                        self.host_key_approval = Some(info);
                     } else {
                         self.pending = None;
                         self.msg = format!("Error: {e}");

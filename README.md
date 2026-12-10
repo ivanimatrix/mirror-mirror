@@ -19,7 +19,7 @@
     <img alt="CI" src="https://github.com/ivanimatrix/mirror-mirror/workflows/CI/badge.svg">
   </a>
   <a href="https://rust-lang.org">
-    <img alt="Rust" src="https://img.shields.io/badge/Rust-1.76%2B-orange.svg">
+    <img alt="Rust" src="https://img.shields.io/badge/Rust-1.88%2B-orange.svg">
   </a>
 </p>
 
@@ -36,6 +36,11 @@ Compara carpetas de forma recursiva y archivos línea por línea, lado a lado. F
 - **Cambiar archivo** en cualquier pestaña: carga otro archivo local, remoto o de un **sitio guardado**.
 - **Soporte remoto**: SFTP (con verificación de `known_hosts`) y FTP; gestor de sitios al estilo FileZilla.
 - **Git**: muestra la rama actual, cambios sin confirmar y lista de ramas; permite cargar otra rama (solo lectura o checkout).
+- **Database Compare**: compara esquemas y datos entre PostgreSQL, MySQL/MariaDB y SQLite, con perfiles, túnel SSH, filtros por lado, modo exacto/checksum, generación de SQL DDL/DML y aplicación con control de riesgos.
+- **Renombrados y movimientos**: detecta archivos reubicados por tamaño + hash completo y los incorpora a la simulación de sincronización.
+- **Herramientas**: comparador hexadecimal/ASCII y comparador visual de imágenes con zoom, superposición y mapa de diferencias.
+- **Diff semántico ampliado**: JSON, YAML, TOML, CSV/TSV, XML, HTML, INI, `.properties`, Markdown y SQL.
+- **Informes Database Compare**: exportación HTML, CSV y JSON con estadísticas, opciones, advertencias y diferencias por fila.
 - **Líneas y bloques**: selección por líneas (clic en margen), bloques (doble clic en margen) y paso bidireccional con botones centrales → / ←; las líneas pasadas se marcan en turquesa.
 - **Metadatos y saltos de línea**: tamaño, fecha, permisos, tipo de salto (LF/CRLF/CR/mixtos), salto final y codificación; conversión al guardar.
 - **Resaltado de sintaxis** diferido (Rust, Python, JS/TS, C/C++, Java, HTML, CSS, JSON, YAML, Markdown, SQL, shell…): abre al instante, colorea en pausa.
@@ -167,11 +172,11 @@ El mismo binario funciona sin abrir la ventana, por ejemplo en un servidor sin `
 
 ```bash
 mirror-mirror diff <IZQ> <DER> [--semantic] [--format text|json|html] [--output informe.html]
-mirror-mirror db-diff --left <PERFIL_O_URI> --right <PERFIL_O_URI> [--schema-only] [--export-sql patch.sql]
+mirror-mirror db-diff --left <PERFIL_O_URI> --right <PERFIL_O_URI> [--schema <ESQUEMA>] [--schema-only] [--export-sql patch.sql]
 ```
 
 - `db-diff` acepta el **nombre o id de un perfil guardado** o una URI (`sqlite:///ruta.db`, `postgres://usuario:clave@host/base`, `mysql://usuario:clave@host/base`). Las contraseñas de los perfiles se leen del llavero.
-- `diff` compara carpetas o dos archivos; con `--semantic` aplica la normalización de JSON, YAML, TOML, CSV y TSV.
+- `diff` compara carpetas o dos archivos; con `--semantic` aplica la normalización de JSON, YAML, TOML, CSV/TSV, XML, HTML, INI, `.properties`, Markdown y SQL.
 - Códigos de salida: `0` sin diferencias, `1` con diferencias y `2` ante un error de ejecución o de conexión.
 
 ## ⚙️ Preferencias
@@ -183,6 +188,17 @@ mirror-mirror db-diff --left <PERFIL_O_URI> --right <PERFIL_O_URI> [--schema-onl
 - **Comparar archivos**: elige una **fuente monoespaciada** instalada en el sistema (o la predeterminada) y su **tamaño**. Se aplica al texto y a los números de línea de la vista de comparación de archivos.
 
 Los cambios se guardan en `preferences.json` dentro de la carpeta de configuración, por lo que se recuerdan al volver a abrir la aplicación.
+
+## 🧱 Compilar desde el código
+
+Requisitos: **Rust 1.88+** y las dependencias de sistema indicadas en `PACKAGING.md` (GTK 3, libssh2, OpenSSL y D-Bus en Linux). SQLite se compila incluido; PostgreSQL y MySQL/MariaDB se usan por red y no necesitan bibliotecas cliente adicionales.
+
+```bash
+cargo build --release --locked
+cargo test --locked
+```
+
+La integración SQL real es opcional y se activa con `MIRROR_TEST_PG_URL`, `MIRROR_TEST_MYSQL_URL` y `MIRROR_TEST_MARIADB_URL`; los comandos y las mediciones reproducibles están en `docs/PERFORMANCE.md`.
 
 ## 🔄 Actualizaciones
 
@@ -241,12 +257,40 @@ Las carpetas se expanden y contraen con el icono de carpeta (cerrada/abierta) o 
 - Los cambios de una pestaña no se pierden al volver a la lista, y al guardar desde una pestaña la comparación de carpetas se actualiza sola al volver a ella.
 - **Cambios externos**: si otro programa modifica un archivo local abierto, al volver a su pestaña se muestra un aviso que pregunta si quieres **recargarlo desde el disco** o **mantener lo que tienes**. Al recargar solo se relee el lado que cambió, así que las ediciones sin guardar del otro lado se conservan.
 
+## 🗄️ Database Compare
+
+El comparador de bases de datos se abre desde la barra superior y permite:
+
+- **Conexiones**: PostgreSQL, MySQL/MariaDB y SQLite, con perfiles guardados, contraseñas en el llavero del sistema y túnel SSH opcional. Las conexiones de lectura se abren en modo de solo lectura y con la zona horaria en UTC.
+- **Esquema**: DDL canónico lado a lado, con detección de tipos unsigned, identidades, columnas generadas, collations, CHECK, claves, índices funcionales/parciales/INCLUDE y acciones referenciales.
+- **Datos**: comparación en *streaming* con clave única, modo exacto de multiconjunto o checksum probabilístico. Las diferencias se guardan en un almacén SQLite temporal para que la grilla, los filtros y los contadores no crezcan en RAM.
+- **Filtros**: columnas incluidas/excluidas, espacios finales, BLOB (excluir, tamaño, hash o contenido), clave manual y `WHERE` independiente por lado con parámetros SQL.
+- **Consultas**: comparación de dos `SELECT` independientes; se ejecutan en conexiones de solo lectura y se aplican la clave, el modo y los filtros del plan.
+- **Script SQL**: DDL + DML incremental escrito a archivo, con vista previa, dry-run cuando el motor lo permite y clasificación de riesgo (no destructiva, potencialmente destructiva, destructiva o manual).
+- **Aplicación segura**: las operaciones destructivas requieren autorización explícita; se informa de la sentencia fallida, de las operaciones completadas y del estado real de rollback (nunca se promete rollback en MySQL tras DDL implícito).
+- **Informes**: exportación HTML, CSV o JSON desde el almacén temporal, con fecha, motores, esquemas, tablas, estadísticas, diferencias, advertencias y opciones.
+
+Los esquemas, tablas, filtros, reglas por tabla y resultados recientes se guardan en los workspaces; las contraseñas nunca se escriben en ellos.
+
+## 🔬 Herramientas de comparación
+
+- **Herramientas → Comparar binarios (hexadecimal)**: offsets, hex y ASCII, lectura por bloques, navegación entre diferencias y tamaños.
+- **Herramientas → Comparar imágenes**: vista lado a lado, zoom sincronizado, superposición con opacidad, mapa de diferencias y metadatos; decodificación limitada para controlar la memoria.
+- **Diff semántico**: además de JSON/YAML/TOML/CSV/TSV, la vista de archivos reconoce XML, HTML, INI, `.properties`, Markdown y SQL. La vista textual sigue disponible y los errores de parseo se muestran en lugar de ocultarse.
+
 ## 🛡️ Seguridad
 
 - Las contraseñas nunca se guardan en el archivo de sesiones: solo en el llavero del sistema y únicamente si lo pides.
 - En SFTP se verifica la clave del servidor contra `~/.ssh/known_hosts` (los servidores nuevos se aceptan y se registran la primera vez).
 - FTP no cifra la conexión; usa SFTP cuando puedas.
 - Reemplazar archivos al copiar es definitivo; solo los guardados desde la vista de un archivo se pueden deshacer.
+
+## 📚 Documentación
+
+- `docs/DB_DIFF_SPEC.md`: arquitectura y algoritmos de Database Compare.
+- `docs/PERFORMANCE.md`: benchmarks reproducibles de archivos y bases de datos.
+- `PACKAGING.md`: instaladores, firmas, requisitos y CI de release.
+- `CHANGELOG.md`: cambios por versión.
 
 ## 📄 Licencia
 

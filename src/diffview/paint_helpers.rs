@@ -23,7 +23,11 @@ pub(super) fn paint_line(
     p.rect_filled(r, 0.0, bg);
     if applied && line.is_some() {
         p.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(0, 190, 200, 36));
-        p.rect_filled(Rect::from_min_size(r.min, vec2(3.0, r.height())), 0.0, Color32::from_rgb(0, 190, 200));
+        p.rect_filled(
+            Rect::from_min_size(r.min, vec2(3.0, r.height())),
+            0.0,
+            Color32::from_rgb(0, 190, 200),
+        );
     }
     if let Some((n, s)) = line {
         let num_right = r.left() + text_off - 8.0;
@@ -76,7 +80,8 @@ pub(super) fn paint_line(
                 let mut x = text_x;
                 for span in sp.iter() {
                     let col = if dark { span.dark } else { span.light };
-                    let galley = pc.layout_no_wrap(expand_tabs(&span.text).into_owned(), font.clone(), col);
+                    let galley =
+                        pc.layout_no_wrap(expand_tabs(&span.text).into_owned(), font.clone(), col);
                     let w = galley.size().x;
                     let h = galley.size().y;
                     pc.galley(pos2(x, r.center().y - h / 2.0), galley, col);

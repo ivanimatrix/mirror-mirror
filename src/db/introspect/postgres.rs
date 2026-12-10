@@ -8,7 +8,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::SchemaIntrospector;
 use crate::db::model::{
-    normalize_sql, CanonicalType, Column, Constraint, Index, SchemaMeta, Table, TableKind,
+    normalize_sql, CanonicalType, CheckConstraint, Column, ColumnMeta, Constraint, GeneratedColumn,
+    Identity, Index, IndexColumn, IndexOrigin, SchemaMeta, Table, TableExtras, TableKind,
 };
 use crate::db::{DbEngine, DbError};
 
@@ -27,8 +28,8 @@ impl PostgresIntrospector {
     }
 
     async fn table(&self, schema: &str, table: &str) -> Result<Table, DbError> {
-        let primary_key = self.primary_key(schema, table).await?;
-        let mut columns = self.columns(schema, table).await?;
+        let (primary_key, primary_key_name) = self.primary_key(schema, table).await?;
+        let (mut columns, column_meta) = self.columns(schema, table).await?;
         for column in &mut columns {
             if let Some(position) = primary_key.get(&column.name) {
                 column.primary_key_position = *position;
@@ -41,11 +42,21 @@ impl PostgresIntrospector {
             columns,
             indexes: self.indexes(schema, table).await?,
             constraints: self.constraints(schema, table).await?,
+            extras: TableExtras {
+                column_meta,
+                checks: self.checks(schema, table).await?,
+                primary_key_name,
+                ..TableExtras::default()
+            },
             definition: None,
         })
     }
 
-    async fn columns(&self, schema: &str, table: &str) -> Result<Vec<Column>, DbError> {
+    async fn columns(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> Result<(Vec<Column>, BTreeMap<String, ColumnMeta>), DbError> {
         let rows = sqlx::query(
             "SELECT column_name::text AS column_name, \
                     ordinal_position::int AS ordinal_position, \
@@ -55,7 +66,12 @@ impl PostgresIntrospector {
                     column_default, \
                     character_maximum_length::int AS character_maximum_length, \
                     numeric_precision::int AS numeric_precision, \
-                    numeric_scale::int AS numeric_scale \
+                    numeric_scale::int AS numeric_scale, \
+                    is_identity::text AS is_identity, \
+                    identity_generation::text AS identity_generation, \
+                    is_generated::text AS is_generated, \
+                    generation_expression, \
+                    collation_name::text AS collation_name \
              FROM information_schema.columns \
              WHERE table_schema = $1 AND table_name = $2 \
              ORDER BY ordinal_position",
@@ -66,6 +82,7 @@ impl PostgresIntrospector {
         .await?;
 
         let mut columns = Vec::with_capacity(rows.len());
+        let mut meta = BTreeMap::new();
         for row in rows {
             let name: String = row.try_get("column_name")?;
             let ordinal: i32 = row.try_get("ordinal_position")?;
@@ -76,6 +93,41 @@ impl PostgresIntrospector {
             let char_max: Option<i32> = row.try_get("character_maximum_length")?;
             let precision: Option<i32> = row.try_get("numeric_precision")?;
             let scale: Option<i32> = row.try_get("numeric_scale")?;
+            let is_identity: String = row.try_get("is_identity")?;
+            let identity_generation: Option<String> = row.try_get("identity_generation")?;
+            let is_generated: String = row.try_get("is_generated")?;
+            let generation_expression: Option<String> = row.try_get("generation_expression")?;
+            let collation: Option<String> = row.try_get("collation_name")?;
+
+            let mut column_meta = ColumnMeta {
+                collation,
+                ..ColumnMeta::default()
+            };
+            if is_identity.eq_ignore_ascii_case("YES") {
+                column_meta.identity = Some(match identity_generation.as_deref() {
+                    Some(value) if value.eq_ignore_ascii_case("ALWAYS") => Identity::Always,
+                    _ => Identity::ByDefault,
+                });
+            } else if default
+                .as_deref()
+                .is_some_and(|value| value.to_ascii_lowercase().contains("nextval("))
+            {
+                // `serial` es un DEFAULT nextval: se representa como identidad
+                // para no perder que el destino debe generarlo.
+                column_meta.auto_increment = true;
+            }
+            if is_generated.eq_ignore_ascii_case("ALWAYS") {
+                if let Some(expression) = generation_expression {
+                    column_meta.generated = Some(GeneratedColumn {
+                        expression: normalize_sql(&expression),
+                        // PostgreSQL solo soporta columnas generadas STORED.
+                        stored: true,
+                    });
+                }
+            }
+            if !column_meta.is_empty() {
+                meta.insert(name.clone(), column_meta);
+            }
 
             columns.push(Column {
                 name,
@@ -86,16 +138,17 @@ impl PostgresIntrospector {
                 primary_key_position: 0,
             });
         }
-        Ok(columns)
+        Ok((columns, meta))
     }
 
     async fn primary_key(
         &self,
         schema: &str,
         table: &str,
-    ) -> Result<BTreeMap<String, u32>, DbError> {
+    ) -> Result<(BTreeMap<String, u32>, Option<String>), DbError> {
         let rows = sqlx::query(
-            "SELECT kcu.column_name::text AS column_name, \
+            "SELECT tc.constraint_name::text AS constraint_name, \
+                    kcu.column_name::text AS column_name, \
                     kcu.ordinal_position::int AS ordinal_position \
              FROM information_schema.table_constraints tc \
              JOIN information_schema.key_column_usage kcu \
@@ -113,26 +166,37 @@ impl PostgresIntrospector {
         .await?;
 
         let mut positions = BTreeMap::new();
+        let mut constraint_name = None;
         for row in rows {
             let name: String = row.try_get("column_name")?;
             let position: i32 = row.try_get("ordinal_position")?;
+            constraint_name = Some(row.try_get::<String, _>("constraint_name")?);
             positions.insert(name, position.max(0) as u32);
         }
-        Ok(positions)
+        Ok((positions, constraint_name))
     }
 
     async fn indexes(&self, schema: &str, table: &str) -> Result<BTreeMap<String, Index>, DbError> {
         let rows = sqlx::query(
             "SELECT ic.relname::text AS index_name, \
                     i.indisunique AS is_unique, \
-                    (i.indpred IS NOT NULL) AS is_partial, \
+                    am.amname::text AS method, \
+                    i.indnkeyatts::int AS key_count, \
+                    k.ord::bigint AS ord, \
                     a.attname::text AS column_name, \
-                    k.ord::bigint AS ord \
+                    pg_get_indexdef(i.indexrelid, k.ord::int, true) AS element, \
+                    COALESCE((i.indoption[(k.ord - 1)::int] & 1) = 1, false) AS is_desc, \
+                    COALESCE((i.indoption[(k.ord - 1)::int] & 2) = 2, false) AS nulls_first, \
+                    pg_get_expr(i.indpred, i.indrelid) AS predicate, \
+                    con.contype::text AS constraint_type \
              FROM pg_index i \
              JOIN pg_class tc ON tc.oid = i.indrelid \
              JOIN pg_namespace n ON n.oid = tc.relnamespace \
              JOIN pg_class ic ON ic.oid = i.indexrelid \
-             CROSS JOIN LATERAL unnest(i.indkey::smallint[]) WITH ORDINALITY AS k(attnum, ord) \
+             JOIN pg_am am ON am.oid = ic.relam \
+             LEFT JOIN pg_constraint con \
+               ON con.conindid = i.indexrelid AND con.contype IN ('u', 'p') \
+             CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) \
              LEFT JOIN pg_attribute a ON a.attrelid = tc.oid AND a.attnum = k.attnum \
              WHERE n.nspname = $1 AND tc.relname = $2 AND NOT i.indisprimary \
              ORDER BY ic.relname, k.ord",
@@ -146,21 +210,90 @@ impl PostgresIntrospector {
         for row in rows {
             let name: String = row.try_get("index_name")?;
             let unique: bool = row.try_get("is_unique")?;
-            let partial: bool = row.try_get("is_partial")?;
-            let column: Option<String> = row.try_get("column_name")?;
+            let method: String = row.try_get("method")?;
+            let key_count: i32 = row.try_get("key_count")?;
             let ord: i64 = row.try_get("ord")?;
+            let column_name: Option<String> = row.try_get("column_name")?;
+            let element: String = row.try_get("element")?;
+            let descending: bool = row.try_get("is_desc")?;
+            let nulls_first: bool = row.try_get("nulls_first")?;
+            let predicate: Option<String> = row.try_get("predicate")?;
+            let constraint_type: Option<String> = row.try_get("constraint_type")?;
 
             let index = indexes.entry(name.clone()).or_insert_with(|| Index {
                 name: name.clone(),
                 unique,
                 columns: Vec::new(),
-                partial,
+                predicate: predicate.map(|value| normalize_sql(&value)),
+                method: Some(method.clone()),
+                include: Vec::new(),
+                origin: if constraint_type.as_deref() == Some("u") {
+                    IndexOrigin::UniqueConstraint
+                } else {
+                    IndexOrigin::Index
+                },
             });
-            index
-                .columns
-                .push(column.unwrap_or_else(|| format!("<expr#{ord}>")));
+            if ord > i64::from(key_count) {
+                // Columnas INCLUDE: PostgreSQL no permite expresiones aquí.
+                index.include.push(column_name.unwrap_or(element));
+                continue;
+            }
+            let item = match column_name {
+                Some(column) => IndexColumn {
+                    name: Some(column),
+                    expression: None,
+                    descending,
+                    nulls_first: Some(nulls_first),
+                    prefix_length: None,
+                },
+                None => IndexColumn {
+                    name: None,
+                    expression: Some(normalize_sql(&element)),
+                    descending,
+                    nulls_first: Some(nulls_first),
+                    prefix_length: None,
+                },
+            };
+            index.columns.push(item);
         }
         Ok(indexes)
+    }
+
+    async fn checks(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> Result<BTreeMap<String, CheckConstraint>, DbError> {
+        let rows = sqlx::query(
+            "SELECT con.conname::text AS constraint_name, \
+                    pg_get_expr(con.conbin, con.conrelid) AS expression \
+             FROM pg_constraint con \
+             JOIN pg_class tc ON tc.oid = con.conrelid \
+             JOIN pg_namespace n ON n.oid = tc.relnamespace \
+             WHERE con.contype = 'c' AND n.nspname = $1 AND tc.relname = $2 \
+             ORDER BY con.conname",
+        )
+        .bind(schema)
+        .bind(table)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut checks = BTreeMap::new();
+        for row in rows {
+            let name: String = row.try_get("constraint_name")?;
+            let expression: String = row.try_get("expression")?;
+            checks.insert(
+                name.clone(),
+                CheckConstraint {
+                    name,
+                    expression: normalize_sql(&expression),
+                    // `NOT VALID` es un estado operativo, no una restricción
+                    // relajada: la restricción sigue aplicándose a filas nuevas.
+                    enforced: true,
+                },
+            );
+        }
+        Ok(checks)
     }
 
     async fn constraints(
@@ -175,6 +308,9 @@ impl PostgresIntrospector {
                     rc.relname::text AS referenced_table, \
                     con.confdeltype::text AS on_delete, \
                     con.confupdtype::text AS on_update, \
+                    con.confmatchtype::text AS match_type, \
+                    con.condeferrable AS deferrable, \
+                    con.condeferred AS initially_deferred, \
                     k.ord::bigint AS ord \
              FROM pg_constraint con \
              JOIN pg_class tc ON tc.oid = con.conrelid \
@@ -200,6 +336,9 @@ impl PostgresIntrospector {
             let referenced_table: String = row.try_get("referenced_table")?;
             let on_delete: String = row.try_get("on_delete")?;
             let on_update: String = row.try_get("on_update")?;
+            let match_type: String = row.try_get("match_type")?;
+            let deferrable: bool = row.try_get("deferrable")?;
+            let initially_deferred: bool = row.try_get("initially_deferred")?;
 
             let constraint = constraints
                 .entry(name.clone())
@@ -210,6 +349,9 @@ impl PostgresIntrospector {
                     referenced_columns: Vec::new(),
                     on_delete: None,
                     on_update: None,
+                    match_type: match_name(&match_type),
+                    deferrable,
+                    initially_deferred,
                 });
             constraint.columns.push(column);
             constraint.referenced_columns.push(referenced_column);
@@ -292,6 +434,7 @@ impl SchemaIntrospector for PostgresIntrospector {
                     columns: Vec::new(),
                     indexes: BTreeMap::new(),
                     constraints: BTreeMap::new(),
+                    extras: TableExtras::default(),
                     definition: views.get(&name).cloned(),
                 }
             } else {
@@ -327,6 +470,7 @@ impl SchemaIntrospector for PostgresIntrospector {
                     columns: Vec::new(),
                     indexes: BTreeMap::new(),
                     constraints: BTreeMap::new(),
+                    extras: TableExtras::default(),
                     definition,
                 },
             );
@@ -345,6 +489,15 @@ fn check_cancel(cancel: &CancellationToken) -> Result<(), DbError> {
         Err(DbError::Cancelled)
     } else {
         Ok(())
+    }
+}
+
+fn match_name(code: &str) -> Option<String> {
+    match code.trim() {
+        "f" => Some("FULL".to_string()),
+        "p" => Some("PARTIAL".to_string()),
+        // `s` (SIMPLE) es el valor por defecto y se omite.
+        _ => None,
     }
 }
 
@@ -390,7 +543,8 @@ pub fn canonical_type(
         "bytea" => CanonicalType::Blob,
         "date" => CanonicalType::Date,
         "time without time zone" | "time with time zone" => CanonicalType::Time,
-        "timestamp without time zone" | "timestamp with time zone" => CanonicalType::TimestampUtc,
+        "timestamp without time zone" => CanonicalType::Timestamp,
+        "timestamp with time zone" => CanonicalType::TimestampUtc,
         "json" | "jsonb" => CanonicalType::Json,
         "uuid" => CanonicalType::Uuid,
         "user-defined" => match udt_name.as_str() {
@@ -451,8 +605,15 @@ mod tests {
         );
         assert_eq!(
             canonical_type("timestamp without time zone", "timestamp", None, None, None),
+            CanonicalType::Timestamp
+        );
+        assert_eq!(
+            canonical_type("timestamp with time zone", "timestamptz", None, None, None),
             CanonicalType::TimestampUtc
         );
+        assert_eq!(match_name("f").as_deref(), Some("FULL"));
+        assert_eq!(match_name("p").as_deref(), Some("PARTIAL"));
+        assert_eq!(match_name("s"), None);
         assert_eq!(
             canonical_type("USER-DEFINED", "citext", None, None, None),
             CanonicalType::Text

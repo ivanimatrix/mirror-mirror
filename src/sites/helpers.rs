@@ -2,9 +2,7 @@ use super::*;
 
 /// Acciones del administrador de sesiones.
 pub(crate) enum SessionManagerAct {
-    Add,
     Edit(usize),
-    Delete(usize),
     Load(usize),
 }
 

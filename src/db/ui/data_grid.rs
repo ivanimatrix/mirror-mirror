@@ -4,12 +4,20 @@
 //! las celdas de las filas visibles. Los filtros operan sobre índices ya
 //! calculados, no sobre una copia de las filas.
 
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use eframe::egui::{self, Color32, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
+use tokio::runtime::Runtime;
 
-use crate::db::diff::{ChecksumStats, DataDiffPlan, DiffStats, RowDiff};
+use crate::db::diff::{
+    BlobMode, ChecksumStats, DataDiffPlan, DiffStats, DiffStore, RowDiff, StoreFilter,
+};
 use crate::db::model::{CanonicalType, CanonicalValue};
+
+/// Filas que se cargan por página desde el almacén temporal.
+const PAGE_SIZE: usize = 256;
 
 /// Filtro de la grilla.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -30,32 +38,49 @@ impl DiffFilter {
             DiffFilter::Modified => "Modificadas",
         }
     }
-
-    fn matches(self, diff: &RowDiff) -> bool {
-        match self {
-            DiffFilter::All => true,
-            DiffFilter::LeftOnly => matches!(diff, RowDiff::LeftOnly(_)),
-            DiffFilter::RightOnly => matches!(diff, RowDiff::RightOnly(_)),
-            DiffFilter::Modified => matches!(diff, RowDiff::Modified { .. }),
-        }
-    }
 }
 
 /// Acciones que la grilla pide al orquestador.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DataGridAction {
     pub generate_script: bool,
+    pub export_report: bool,
+}
+
+/// Página cargada desde el almacén temporal.
+struct PageCache {
+    filter: DiffFilter,
+    offset: usize,
+    rows: Vec<RowDiff>,
+}
+
+impl PageCache {
+    fn covers(&self, filter: DiffFilter, index: usize) -> bool {
+        self.filter == filter && index >= self.offset && index < self.offset + self.rows.len()
+    }
+}
+
+impl From<DiffFilter> for StoreFilter {
+    fn from(filter: DiffFilter) -> Self {
+        match filter {
+            DiffFilter::All => StoreFilter::All,
+            DiffFilter::LeftOnly => StoreFilter::LeftOnly,
+            DiffFilter::RightOnly => StoreFilter::RightOnly,
+            DiffFilter::Modified => StoreFilter::Modified,
+        }
+    }
 }
 
 /// Estado de la grilla de datos.
+///
+/// Las diferencias ya no se acumulan en RAM: se guardan en un [`DiffStore`]
+/// temporal y solo se consulta la página visible.
 pub struct DataGridState {
     pub plan: Option<DataDiffPlan>,
-    pub rows: Vec<RowDiff>,
     pub filter: DiffFilter,
-    visible: Vec<usize>,
-    left_only: usize,
-    right_only: usize,
-    modified: usize,
+    store: Option<Arc<DiffStore>>,
+    page: Option<PageCache>,
+    pub store_error: Option<String>,
     pub stats: DiffStats,
     pub checksum: Option<ChecksumStats>,
     pub finished: bool,
@@ -65,12 +90,10 @@ impl Default for DataGridState {
     fn default() -> Self {
         Self {
             plan: None,
-            rows: Vec::new(),
             filter: DiffFilter::All,
-            visible: Vec::new(),
-            left_only: 0,
-            right_only: 0,
-            modified: 0,
+            store: None,
+            page: None,
+            store_error: None,
             stats: DiffStats::default(),
             checksum: None,
             finished: false,
@@ -79,75 +102,93 @@ impl Default for DataGridState {
 }
 
 impl DataGridState {
-    /// Reinicia la grilla para una nueva comparación.
+    /// Reinicia la grilla para una nueva comparación y libera el almacén anterior.
     pub fn clear(&mut self, plan: Option<DataDiffPlan>) {
         self.plan = plan;
-        self.rows.clear();
-        self.visible.clear();
         self.filter = DiffFilter::All;
-        self.left_only = 0;
-        self.right_only = 0;
-        self.modified = 0;
+        self.store = None;
+        self.page = None;
+        self.store_error = None;
         self.stats = DiffStats::default();
         self.checksum = None;
         self.finished = false;
     }
 
-    /// Añade un lote recibido del motor de data diff.
-    pub fn push_rows(&mut self, rows: Vec<RowDiff>) {
-        for diff in rows {
-            match &diff {
-                RowDiff::LeftOnly(_) => self.left_only += 1,
-                RowDiff::RightOnly(_) => self.right_only += 1,
-                RowDiff::Modified { .. } => self.modified += 1,
-            }
-            let index = self.rows.len();
-            if self.filter.matches(&diff) {
-                self.visible.push(index);
-            }
-            self.rows.push(diff);
-        }
+    /// Asocia el almacén temporal que recibirá las diferencias.
+    pub fn attach_store(&mut self, store: Arc<DiffStore>) {
+        self.store = Some(store);
+        self.page = None;
+    }
+
+    /// Acceso al almacén temporal (lo usa la generación de SQL).
+    pub fn store(&self) -> Option<&Arc<DiffStore>> {
+        self.store.as_ref()
+    }
+
+    /// Libera el almacén y los resultados conservando el plan seleccionado.
+    pub fn release_store(&mut self) {
+        self.store = None;
+        self.page = None;
+        self.store_error = None;
+        self.stats = DiffStats::default();
+        self.checksum = None;
+        self.finished = false;
+    }
+
+    /// Actualiza los contadores mientras la comparación sigue en curso.
+    pub fn update_progress(&mut self, left_only: u64, right_only: u64, modified: u64) {
+        self.stats.left_only = left_only;
+        self.stats.right_only = right_only;
+        self.stats.modified = modified;
     }
 
     pub fn finish(&mut self, stats: DiffStats) {
         self.stats = stats;
         self.finished = true;
+        self.page = None;
     }
 
-    /// Cambia el filtro y recalcula los índices visibles.
+    /// Cambia el filtro; la página se recarga desde el almacén.
     pub fn set_filter(&mut self, filter: DiffFilter) {
         if filter == self.filter {
             return;
         }
         self.filter = filter;
-        self.visible.clear();
-        self.visible.extend(
-            self.rows
-                .iter()
-                .enumerate()
-                .filter(|(_, diff)| filter.matches(diff))
-                .map(|(index, _)| index),
-        );
+        self.page = None;
     }
 
     pub fn total(&self) -> usize {
-        self.rows.len()
+        let total = self
+            .stats
+            .left_only
+            .saturating_add(self.stats.right_only)
+            .saturating_add(self.stats.modified);
+        usize::try_from(total).unwrap_or(usize::MAX)
     }
 
     pub fn visible_len(&self) -> usize {
-        self.visible.len()
-    }
-
-    /// Fila real correspondiente a una posición visible.
-    pub fn real_index(&self, visible_index: usize) -> Option<usize> {
-        self.visible.get(visible_index).copied()
+        let count = match self.filter {
+            DiffFilter::All => self
+                .stats
+                .left_only
+                .saturating_add(self.stats.right_only)
+                .saturating_add(self.stats.modified),
+            DiffFilter::LeftOnly => self.stats.left_only,
+            DiffFilter::RightOnly => self.stats.right_only,
+            DiffFilter::Modified => self.stats.modified,
+        };
+        usize::try_from(count).unwrap_or(usize::MAX)
     }
 
     pub fn counts(&self) -> (usize, usize, usize) {
-        (self.left_only, self.right_only, self.modified)
+        (
+            usize::try_from(self.stats.left_only).unwrap_or(usize::MAX),
+            usize::try_from(self.stats.right_only).unwrap_or(usize::MAX),
+            usize::try_from(self.stats.modified).unwrap_or(usize::MAX),
+        )
     }
 
-    pub fn show(&mut self, ui: &mut Ui) -> DataGridAction {
+    pub fn show(&mut self, ui: &mut Ui, runtime: Option<&Runtime>) -> DataGridAction {
         let mut action = DataGridAction::default();
         let (columns, key_names) = match self.plan.as_ref() {
             Some(plan) => (
@@ -169,7 +210,7 @@ impl DataGridState {
         ui.horizontal_wrapped(|ui| {
             let mut filter = self.filter;
             egui::ComboBox::from_id_salt("db-diff-filter")
-                .selected_text(format!("{} ({})", self.filter.label(), self.visible.len()))
+                .selected_text(format!("{} ({})", self.filter.label(), self.visible_len()))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
                         &mut filter,
@@ -179,17 +220,17 @@ impl DataGridState {
                     ui.selectable_value(
                         &mut filter,
                         DiffFilter::LeftOnly,
-                        format!("Solo izquierda ({})", self.left_only),
+                        format!("Solo izquierda ({})", self.stats.left_only),
                     );
                     ui.selectable_value(
                         &mut filter,
                         DiffFilter::RightOnly,
-                        format!("Solo derecha ({})", self.right_only),
+                        format!("Solo derecha ({})", self.stats.right_only),
                     );
                     ui.selectable_value(
                         &mut filter,
                         DiffFilter::Modified,
-                        format!("Modificadas ({})", self.modified),
+                        format!("Modificadas ({})", self.stats.modified),
                     );
                 });
             if filter != self.filter {
@@ -225,6 +266,13 @@ impl DataGridState {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
+                    .add_enabled(self.finished, egui::Button::new("Exportar informe…"))
+                    .on_hover_text("Genera HTML, CSV o JSON desde el almacén temporal, sin cargar todas las filas.")
+                    .clicked()
+                {
+                    action.export_report = true;
+                }
+                if ui
                     .add_enabled(self.finished, egui::Button::new("Generar Script SQL"))
                     .on_hover_text("Genera DDL + DML en una transacción, sin ejecutarlo.")
                     .clicked()
@@ -236,15 +284,31 @@ impl DataGridState {
         if let Some(checksum) = self.checksum {
             ui.label(
                 RichText::new(format!(
-                    "Checksum: izquierda {} filas | derecha {} filas | {}",
+                    "Checksum (probabilístico): izquierda {} filas | derecha {} filas | {}",
                     checksum.left_count,
                     checksum.right_count,
                     if checksum.equal {
-                        "iguales"
+                        "coinciden (no demuestra igualdad)"
                     } else {
                         "distintas"
                     }
                 ))
+                .weak()
+                .size(11.0),
+            );
+        }
+        if self.finished && self.stats.mode == crate::db::diff::DiffMode::Merge {
+            ui.label(
+                RichText::new("Modo merge por clave única.")
+                    .weak()
+                    .size(11.0),
+            );
+        }
+        if self.finished && self.stats.mode == crate::db::diff::DiffMode::Exact {
+            ui.label(
+                RichText::new(
+                    "Modo exacto (multiconjunto): sin clave única; las filas modificadas aparecen como una fila sobrante por lado.",
+                )
                 .weak()
                 .size(11.0),
             );
@@ -269,13 +333,60 @@ impl DataGridState {
                     .size(10.5),
                 );
             }
+            if !plan.excluded_blobs.is_empty() {
+                ui.label(
+                    RichText::new(format!(
+                        "BLOB excluidos del diff y de la sincronización: {}",
+                        plan.excluded_blobs.join(", ")
+                    ))
+                    .size(10.5)
+                    .color(amber(ui)),
+                );
+            }
+            if plan.options.blob_mode == BlobMode::Size {
+                ui.label(
+                    RichText::new(
+                        "Modo BLOB «solo tamaño»: dos BLOB del mismo tamaño se consideran iguales aunque su contenido difiera.",
+                    )
+                    .size(10.5)
+                    .color(amber(ui)),
+                );
+            } else if plan.options.blob_mode == BlobMode::Hash
+                && plan.columns.iter().any(|column| {
+                    matches!(column.left_type, CanonicalType::Blob)
+                        || matches!(column.right_type, CanonicalType::Blob)
+                })
+            {
+                ui.label(
+                    RichText::new(
+                        "Los BLOB grandes se comparan por longitud + hash; el DML los omite y lo marca con un comentario.",
+                    )
+                    .size(10.5)
+                    .weak(),
+                );
+            } else if plan.options.blob_mode == BlobMode::Full {
+                ui.label(
+                    RichText::new(
+                        "Modo BLOB «contenido completo»: se leen los BLOB enteros; puede consumir mucha memoria.",
+                    )
+                    .size(10.5)
+                    .color(amber(ui)),
+                );
+            }
+        }
+        if let Some(error) = &self.store_error {
+            ui.label(
+                RichText::new(format!("No se pudo leer el almacén temporal: {error}"))
+                    .size(10.5)
+                    .color(ui.visuals().error_fg_color),
+            );
         }
         ui.add_space(4.0);
 
-        if self.visible.is_empty() {
+        if self.visible_len() == 0 {
             ui.add_space(12.0);
             ui.vertical_centered(|ui| {
-                if !self.rows.is_empty() {
+                if self.total() > 0 {
                     ui.label("Ninguna fila coincide con el filtro.");
                 } else if self.checksum.is_some_and(|checksum| !checksum.equal) {
                     ui.label(
@@ -297,7 +408,11 @@ impl DataGridState {
         for _ in &columns {
             table = table.column(Column::initial(170.0).at_least(90.0).clip(true));
         }
-        let visible_len = self.visible.len();
+        let visible_len = self.visible_len();
+        let filter = self.filter;
+        let store = self.store.clone();
+        let page = std::cell::RefCell::new(self.page.take());
+        let load_error = std::cell::RefCell::new(None::<String>);
         table
             .header(22.0, |mut header| {
                 header.col(|ui| {
@@ -317,11 +432,40 @@ impl DataGridState {
             })
             .body(|body| {
                 body.rows(row_height, visible_len, |mut row| {
-                    let visible_index = row.index();
-                    let Some(real_index) = self.real_index(visible_index) else {
+                    let index = row.index();
+                    let mut page_borrow = page.borrow_mut();
+                    let needs_page = page_borrow
+                        .as_ref()
+                        .is_none_or(|cached| !cached.covers(filter, index));
+                    if needs_page {
+                        if let (Some(store), Some(runtime)) = (store.as_ref(), runtime) {
+                            let offset = (index / PAGE_SIZE) * PAGE_SIZE;
+                            match runtime.block_on(store.page(filter.into(), offset, PAGE_SIZE)) {
+                                Ok(rows) => {
+                                    *page_borrow = Some(PageCache {
+                                        filter,
+                                        offset,
+                                        rows,
+                                    });
+                                }
+                                Err(error) => {
+                                    *load_error.borrow_mut() = Some(error.to_string());
+                                    *page_borrow = Some(PageCache {
+                                        filter,
+                                        offset,
+                                        rows: Vec::new(),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    let Some(cached) = page_borrow.as_ref() else {
                         return;
                     };
-                    let Some(diff) = self.rows.get(real_index) else {
+                    let Some(diff) = index
+                        .checked_sub(cached.offset)
+                        .and_then(|position| cached.rows.get(position))
+                    else {
                         return;
                     };
                     row.col(|ui| {
@@ -334,6 +478,10 @@ impl DataGridState {
                     }
                 });
             });
+        self.page = page.into_inner();
+        if let Some(error) = load_error.into_inner() {
+            self.store_error = Some(error);
+        }
         action
     }
 }
@@ -452,7 +600,10 @@ pub fn format_value(value: &CanonicalValue, data_type: &CanonicalType) -> String
             }
         }
         CanonicalValue::LargeBlob { byte_len, .. } => {
-            format!("<BLOB {byte_len} bytes>")
+            format!("<BLOB {byte_len} bytes, solo hash>")
+        }
+        CanonicalValue::LargeBlobSize { byte_len } => {
+            format!("<BLOB {byte_len} bytes, solo tamaño>")
         }
         CanonicalValue::TimestampMicros(micros) => format_temporal(*micros, data_type),
     }
@@ -524,6 +675,7 @@ fn amber(ui: &Ui) -> Color32 {
 mod tests {
     use super::*;
     use crate::db::diff::{DataDiffOptions, DiffColumn, DiffMode, KeyColumn, StreamRow};
+    use sqlx::Connection;
 
     fn plan() -> DataDiffPlan {
         DataDiffPlan {
@@ -551,6 +703,10 @@ mod tests {
             }],
             excluded_left: Vec::new(),
             excluded_right: Vec::new(),
+            excluded_blobs: Vec::new(),
+            excluded_columns: Vec::new(),
+            left_filters: Vec::new(),
+            right_filters: Vec::new(),
             mode: DiffMode::Merge,
             options: DataDiffOptions::default(),
         }
@@ -578,36 +734,62 @@ mod tests {
         ]
     }
 
-    #[test]
-    fn filtra_por_estado() {
+    fn seeded_grid() -> DataGridState {
         let mut grid = DataGridState::default();
         grid.clear(Some(plan()));
-        grid.push_rows(sample_rows());
+        let store = Arc::new(DiffStore::create().expect("crear almacén"));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            store.init().await.expect("inicializar");
+            let mut conn = store.open().await.expect("conectar");
+            store
+                .insert_batch(&mut conn, &sample_rows())
+                .await
+                .expect("insertar");
+            let _ = conn.close().await;
+        });
+        grid.attach_store(store);
+        grid.update_progress(1, 1, 1);
+        grid
+    }
+
+    #[test]
+    fn filtra_por_estado_contra_el_almacen() {
+        let mut grid = seeded_grid();
         assert_eq!(grid.total(), 3);
         assert_eq!(grid.visible_len(), 3);
         assert_eq!(grid.counts(), (1, 1, 1));
 
         grid.set_filter(DiffFilter::Modified);
         assert_eq!(grid.visible_len(), 1);
-        assert_eq!(grid.real_index(0), Some(2));
 
         grid.set_filter(DiffFilter::LeftOnly);
         assert_eq!(grid.visible_len(), 1);
-        assert_eq!(grid.real_index(0), Some(0));
 
         grid.set_filter(DiffFilter::All);
         assert_eq!(grid.visible_len(), 3);
     }
 
     #[test]
-    fn lotes_nuevos_respetan_el_filtro_activo() {
-        let mut grid = DataGridState::default();
-        grid.clear(Some(plan()));
-        grid.set_filter(DiffFilter::RightOnly);
-        grid.push_rows(sample_rows());
-        assert_eq!(grid.total(), 3);
-        assert_eq!(grid.visible_len(), 1);
-        assert_eq!(grid.real_index(0), Some(1));
+    fn las_paginas_se_leen_del_almacen() {
+        let grid = seeded_grid();
+        let store = grid.store().expect("almacén");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let rows = runtime
+            .block_on(store.page(StoreFilter::Modified, 0, 10))
+            .expect("página");
+        assert_eq!(rows.len(), 1);
+        match &rows[0] {
+            RowDiff::Modified { diff_cols, .. } => assert_eq!(diff_cols, &[1]),
+            other => panic!("se esperaba modificada: {other:?}"),
+        }
+        assert!(store.path().exists());
     }
 
     #[test]
@@ -642,7 +824,7 @@ mod tests {
                 },
                 &CanonicalType::Blob
             ),
-            "<BLOB 70000 bytes>"
+            "<BLOB 70000 bytes, solo hash>"
         );
         assert_eq!(
             format_value(&CanonicalValue::Text("a\nb".into()), &CanonicalType::Text),
@@ -651,31 +833,16 @@ mod tests {
     }
 
     #[test]
-    fn grilla_virtualiza_muchas_filas() {
-        let mut grid = DataGridState::default();
-        grid.clear(Some(plan()));
-        let rows = (0..10_000)
-            .map(|index| RowDiff::LeftOnly(stream(index as i128, "fila")))
-            .collect();
-        grid.push_rows(rows);
-        assert_eq!(grid.visible_len(), 10_000);
-        let ctx = egui::Context::default();
-        let _ = ctx.run(Default::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let _ = grid.show(ui);
-            });
-        });
-    }
-
-    #[test]
     fn grilla_se_dibuja_sin_panico() {
-        let mut grid = DataGridState::default();
-        grid.clear(Some(plan()));
-        grid.push_rows(sample_rows());
+        let mut grid = seeded_grid();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
         let ctx = egui::Context::default();
         let _ = ctx.run(Default::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let _ = grid.show(ui);
+                let _ = grid.show(ui, Some(&runtime));
             });
         });
     }

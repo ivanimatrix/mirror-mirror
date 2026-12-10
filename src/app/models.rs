@@ -17,15 +17,6 @@ pub(crate) enum SrcKind {
     Sftp,
     Ftp,
 }
-impl SrcKind {
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            SrcKind::Local => "Local",
-            SrcKind::Sftp => "SFTP (SSH)",
-            SrcKind::Ftp => "FTP",
-        }
-    }
-}
 pub(crate) fn auth_name(a: Auth) -> &'static str {
     match a {
         Auth::Password => "Contraseña",
@@ -46,6 +37,8 @@ pub(crate) struct SourceCfg {
     pub(crate) key_path: String,
     pub(crate) passphrase: String,
     pub(crate) remote_path: String,
+    /// FTPS: usar TLS explícito (solo para FTP).
+    pub(crate) secure: bool,
     /// Guardar la contraseña en el llavero del sistema junto con la sesión.
     pub(crate) remember_pw: bool,
     /// Se pone en true cuando se carga un sitio desde el desplegable; el panel
@@ -67,6 +60,7 @@ impl SourceCfg {
             key_path: "~/.ssh/id_ed25519".into(),
             passphrase: String::new(),
             remote_path: String::new(),
+            secure: false,
             remember_pw: false,
             site_just_loaded: false,
             site_name: String::new(),
@@ -100,6 +94,7 @@ impl SourceCfg {
             key_path: self.key_path.trim().to_string(),
             passphrase: self.passphrase.clone(),
             remote_path: self.remote_path.trim().to_string(),
+            secure: self.secure,
         };
         Ok(if self.kind == SrcKind::Sftp {
             Spec::Sftp(info)
@@ -130,6 +125,7 @@ impl SourceCfg {
             .into(),
             key_path: self.key_path.clone(),
             remote_path: self.remote_path.clone(),
+            secure: self.secure,
             remember_pw: self.remember_pw,
             last_used: None,
             group: String::new(),
@@ -175,6 +171,7 @@ impl SourceCfg {
             self.key_path = p.key_path.clone();
         }
         self.remote_path = p.remote_path.clone();
+        self.secure = p.secure && self.kind == SrcKind::Ftp;
         self.password.clear();
         self.passphrase.clear();
         self.remember_pw = p.remember_pw && self.kind != SrcKind::Local;
@@ -331,6 +328,8 @@ pub(crate) struct SyncOptions {
     pub(crate) copy_new: bool,
     pub(crate) update_modified: bool,
     pub(crate) delete_orphans: bool,
+    /// Renombrar/mover en el destino cuando se detecta contenido idéntico.
+    pub(crate) rename_moves: bool,
     pub(crate) exclusions: String, // Patrones glob, uno por línea
 }
 impl Default for SyncOptions {
@@ -342,6 +341,7 @@ impl Default for SyncOptions {
             copy_new: true,
             update_modified: true,
             delete_orphans: false,
+            rename_moves: true,
             exclusions: String::new(),
         }
     }
@@ -353,6 +353,8 @@ pub(crate) struct SyncPlan {
     pub(crate) src_desc: String,
     pub(crate) dst_desc: String,
     pub(crate) remote: bool,
+    /// Índices de las acciones seleccionadas para ejecutar.
+    pub(crate) selected: BTreeSet<usize>,
 }
 /// Acción individual en un plan de sincronización.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -360,6 +362,7 @@ pub(crate) enum SyncAction {
     CopyNew,  // Archivo nuevo en origen -> copiar a destino
     Update,   // Archivo modificado -> actualizar en destino
     Delete,   // Archivo solo en destino -> borrar
+    Rename,   // Renombrar/mover dentro del destino
     Skip,     // Idéntico -> no hacer nada
     Conflict, // Modificado en ambos lados (bidireccional) -> requiere decisión
 }
@@ -373,12 +376,17 @@ pub(crate) struct SyncItem {
     /// Para copiar/actualizar: `true` = copiar de izquierda a derecha.
     /// Para borrar: `true` = borrar del lado izquierdo.
     pub(crate) from_left: bool,
+    /// Para `Rename`: ruta actual dentro del destino.
+    pub(crate) rename_from: Option<PathBuf>,
+    /// Para `Rename`: el renombrado ocurre en el lado izquierdo.
+    pub(crate) rename_in_left: bool,
     pub(crate) size: u64,
 }
 pub(crate) static EMPTY_SYNC_STATS: SyncStats = SyncStats {
     copy_new: 0,
     update: 0,
     delete: 0,
+    rename: 0,
     skip: 0,
     conflict: 0,
     bytes: 0,
@@ -389,6 +397,7 @@ pub(crate) struct SyncStats {
     pub(crate) copy_new: usize,
     pub(crate) update: usize,
     pub(crate) delete: usize,
+    pub(crate) rename: usize,
     pub(crate) skip: usize,
     pub(crate) conflict: usize,
     pub(crate) bytes: u64,
@@ -475,7 +484,7 @@ impl DeletePrompt {
         }
         // De menos a más profundo, conservando solo los elementos que no
         // estén contenidos en otra carpeta ya seleccionada.
-        all.sort_by(|a, b| a.rel.components().count().cmp(&b.rel.components().count()));
+        all.sort_by_key(|item| item.rel.components().count());
         let mut items: Vec<DeleteItem> = Vec::new();
         for it in all {
             if items.iter().any(|kept| it.rel.starts_with(&kept.rel)) {
@@ -581,6 +590,8 @@ impl SyncPrompt {
 }
 /// Explorador de carpetas de un sitio remoto (SFTP/FTP). Permite recorrer el
 /// servidor y elegir la carpeta que se cargará en ese lado.
+type RemoteBrowseReceiver = Receiver<Result<(String, Vec<(String, bool)>), String>>;
+
 pub(crate) struct RemoteBrowser {
     pub(crate) left: bool,
     pub(crate) kind: SrcKind,
@@ -591,6 +602,8 @@ pub(crate) struct RemoteBrowser {
     pub(crate) auth: Auth,
     pub(crate) key_path: String,
     pub(crate) passphrase: String,
+    /// FTPS: usar TLS explícito (solo para FTP).
+    pub(crate) secure: bool,
     /// Carpeta que se está mostrando (lo que se escribirá en «Ruta remota»).
     pub(crate) path: String,
     /// Texto editable de la ruta (Enter o «Ir» para saltar).
@@ -599,7 +612,7 @@ pub(crate) struct RemoteBrowser {
     pub(crate) selected: Option<String>,
     pub(crate) loading: bool,
     pub(crate) error: Option<String>,
-    pub(crate) rx: Option<Receiver<Result<(String, Vec<(String, bool)>), String>>>,
+    pub(crate) rx: Option<RemoteBrowseReceiver>,
 }
 impl RemoteBrowser {
     pub(crate) fn conn_info(&self, path: &str) -> ConnInfo {
@@ -613,6 +626,7 @@ impl RemoteBrowser {
             key_path: self.key_path.clone(),
             passphrase: self.passphrase.clone(),
             remote_path: path.trim().to_string(),
+            secure: self.secure,
         }
     }
 }
@@ -639,10 +653,7 @@ pub(crate) enum EntryUpdate {
     /// Fila de la comparación recalculada (o `None` si ya no existe).
     Compared(Option<Entry>),
     /// Metadatos de la fila del listado de árbol de un lado.
-    TreeRow {
-        rel: PathBuf,
-        meta: Option<Meta>,
-    },
+    TreeRow { rel: PathBuf, meta: Option<Meta> },
 }
 
 /// Resultado de recalcular en segundo plano una sola fila de la comparación

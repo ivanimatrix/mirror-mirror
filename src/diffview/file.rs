@@ -88,9 +88,17 @@ impl DiffView {
             (self.lines_r.len(), self.eol_r, self.trail_r)
         };
         let has_eol = n > 1 || (n == 1 && trail);
-        let new_eol = if has_eol { Eol::from_style(eol) } else { Eol::Sin };
+        let new_eol = if has_eol {
+            Eol::from_style(eol)
+        } else {
+            Eol::Sin
+        };
         let now = SystemTime::now();
-        let slot = if left { &mut self.info_l } else { &mut self.info_r };
+        let slot = if left {
+            &mut self.info_l
+        } else {
+            &mut self.info_r
+        };
         match slot.as_mut() {
             Some(i) => {
                 i.eol = new_eol;
@@ -101,7 +109,11 @@ impl DiffView {
             }
             None => {
                 *slot = Some(FileInfo {
-                    stat: crate::analysis::FileStat { size: len, modified: Some(now), mode: None },
+                    stat: crate::analysis::FileStat {
+                        size: len,
+                        modified: Some(now),
+                        mode: None,
+                    },
                     eol: new_eol,
                     final_newline: trail && n > 0,
                     bom: false,
@@ -173,18 +185,30 @@ impl DiffView {
     }
 
     pub fn info(&self, left: bool) -> Option<&FileInfo> {
-        if left { self.info_l.as_ref() } else { self.info_r.as_ref() }
+        if left {
+            self.info_l.as_ref()
+        } else {
+            self.info_r.as_ref()
+        }
     }
 
     pub fn dirty(&self, left: bool) -> bool {
-        if left { self.dirty_l } else { self.dirty_r }
+        if left {
+            self.dirty_l
+        } else {
+            self.dirty_r
+        }
     }
 
     /// Estilo de saltos de línea que tiene (o tendrá al guardar) el lado indicado.
     pub fn eol_now(&self, left: bool) -> Option<Eol> {
         let info = self.info(left)?;
         if self.dirty(left) {
-            let n = if left { self.lines_l.len() } else { self.lines_r.len() };
+            let n = if left {
+                self.lines_l.len()
+            } else {
+                self.lines_r.len()
+            };
             let trail = if left { self.trail_l } else { self.trail_r };
             if n > 1 || (n == 1 && trail) {
                 return Some(Eol::from_style(if left { self.eol_l } else { self.eol_r }));
@@ -244,7 +268,7 @@ impl DiffView {
         let cur = if left { self.eol_l } else { self.eol_r };
         let uniform = self
             .info(left)
-            .map_or(true, |i| i.eol == Eol::from_style(eol) || i.eol == Eol::Sin);
+            .is_none_or(|i| i.eol == Eol::from_style(eol) || i.eol == Eol::Sin);
         if cur == eol && uniform {
             return;
         }
@@ -319,8 +343,16 @@ impl DiffView {
             self.spans_r.clear();
             return;
         }
-        self.spans_l = self.lines_l.iter().map(|t| self.span_cache.get(t).cloned()).collect();
-        self.spans_r = self.lines_r.iter().map(|t| self.span_cache.get(t).cloned()).collect();
+        self.spans_l = self
+            .lines_l
+            .iter()
+            .map(|t| self.span_cache.get(t).cloned())
+            .collect();
+        self.spans_r = self
+            .lines_r
+            .iter()
+            .map(|t| self.span_cache.get(t).cloned())
+            .collect();
     }
 
     /// Contenido del lado indicado listo para escribir en disco.

@@ -131,6 +131,7 @@ impl App {
             path_prompt: None,
             ext_prompt: None,
             last_watch: None,
+            tools: ToolsState::default(),
             tree_l: SideTree::default(),
             tree_r: SideTree::default(),
             tree_gen_l: 0,
@@ -144,6 +145,7 @@ impl App {
             entry_tx,
             entry_rx,
             host_key_prompt: None,
+            host_key_approval: None,
             msg: "Listo".into(),
             dark,
             autostart,
@@ -210,10 +212,7 @@ impl App {
             13.0
         };
         if self.tree_font_loaded {
-            egui::FontId::new(
-                size,
-                egui::FontFamily::Name(crate::TREE_FONT_FAMILY.into()),
-            )
+            egui::FontId::new(size, egui::FontFamily::Name(crate::TREE_FONT_FAMILY.into()))
         } else {
             egui::FontId::proportional(size)
         }
@@ -227,10 +226,7 @@ impl App {
             13.0
         };
         if self.file_font_loaded {
-            egui::FontId::new(
-                size,
-                egui::FontFamily::Name(crate::FILE_FONT_FAMILY.into()),
-            )
+            egui::FontId::new(size, egui::FontFamily::Name(crate::FILE_FONT_FAMILY.into()))
         } else {
             egui::FontId::monospace(size)
         }
@@ -590,9 +586,10 @@ impl App {
         self.entries[idx].is_dir = is_dir;
         self.entries[idx].status = status;
         let children_diff = is_dir
-            && self.entries.iter().any(|e| {
-                e.rel != rel && e.rel.starts_with(&rel) && e.status != Status::Same
-            });
+            && self
+                .entries
+                .iter()
+                .any(|e| e.rel != rel && e.rel.starts_with(&rel) && e.status != Status::Same);
         self.entries[idx].has_diff = status != Status::Same || children_diff;
 
         let mut parent = rel.parent();

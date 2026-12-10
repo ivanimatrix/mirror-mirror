@@ -7,6 +7,65 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
 ## [Sin publicar]
 
+### Añadido
+
+- **Database Compare avanzado**:
+  - modelo canónico ampliado con enteros unsigned, timestamps con/sin zona,
+    identidades, columnas generadas, collations, CHECK, índices funcionales,
+    parciales, expresiones, orden, método e INCLUDE;
+  - comparación exacta de multiconjuntos en SQLite temporal y checksum
+    probabilístico explícito;
+  - filtros independientes por lado con parámetros SQL, selección de columnas,
+    espacios finales, BLOB explícitos y consultas `SELECT` personalizadas;
+  - reglas por tabla y sesiones guardadas en workspaces sin contraseñas;
+  - informes HTML, CSV y JSON generados desde el almacén temporal.
+- **Generación SQL incremental** a archivo con visor por líneas, guardado
+  atómico y copia limitada; el DML se lee por lotes y no se acumula en RAM.
+- **Aplicación segura**: plan DDL ordenado por dependencias, clasificación de
+  riesgos, autorización adicional para operaciones destructivas y estados
+  reales de rollback (incluido el caso de commits implícitos de MySQL).
+- **Comparador de archivos**:
+  - herramientas de comparación hexadecimal/ASCII y visual de imágenes;
+  - XML, HTML, INI, `.properties`, Markdown y SQL en el diff semántico;
+  - detección de renombrados/movimientos por tamaño + hash completo;
+  - simulación de sincronización con selección de operaciones y renombrados.
+- **CI y pruebas**: workflow de formato, check/tests/clippy en Linux, Windows y
+  macOS; integración SQL real con PostgreSQL 16, MySQL 8, MariaDB 10.11 y un
+  job con MySQL 5.7; benchmarks reproducibles de archivos, bases de datos y
+  documentación de rendimiento.
+
+### Cambiado
+
+- El Data Diff ya no conserva todas las diferencias en `Vec`: usa un almacén
+  SQLite temporal paginado, filtros indexados y limpieza al cancelar/cerrar.
+- El resumen de checksum se presenta como probabilístico y nunca como prueba
+  matemática de igualdad.
+- La vista previa del plan DDL y el script ejecutado son el mismo texto.
+- Los literales SQL ya no eliminan NUL ni sustituyen NaN/Infinity por NULL:
+  devuelven error o usan representaciones explícitas según el motor.
+- Los intérpretes de esquema marcan información no verificable en lugar de
+  asumir igualdad (por ejemplo, MySQL 5.7 sin `check_constraints`).
+
+### Corregido
+
+- Verificación y aprobación de claves de host SSH, incluida la eliminación de
+  una clave sin afectar al puerto 22.
+- Escrituras de configuración, perfiles, workspaces, scripts y resultados
+  mediante reemplazo atómico.
+- FTPS explícito con `suppaftp`/`native-tls`; FTP sin cifrar se mantiene con
+  advertencia.
+- Cancelación de SQL entre sentencias y ejecución sobre una única conexión.
+- Errores de introspección en MySQL 5.7 y dependencias de collation/expresiones
+  que antes podían perderse.
+
+### Seguridad
+
+- Contraseñas solo en el llavero del sistema; los workspaces e informes no
+  contienen secretos.
+- Conexiones de comparación en solo lectura y UTC.
+- Operaciones destructivas de base de datos desactivadas por defecto y con
+  autorización explícita.
+
 ## [0.9.4] - 2026-12-09
 
 ### Cambiado

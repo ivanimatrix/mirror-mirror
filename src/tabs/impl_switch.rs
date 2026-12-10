@@ -83,7 +83,11 @@ impl App {
                 let Some(d) = &t.diff else { continue };
                 let bytes = d.bytes(left);
                 let existed = if left { d.exists_l } else { d.exists_r };
-                let file = if left { t.left.clone() } else { t.right.clone() };
+                let file = if left {
+                    t.left.clone()
+                } else {
+                    t.right.clone()
+                };
 
                 let mut fs = remote::connect(&file.spec)?;
                 let prev = if existed {

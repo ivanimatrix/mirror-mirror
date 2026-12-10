@@ -46,8 +46,7 @@ impl App {
         let n_l = self.entries.iter().filter(|e| e.left.is_some()).count();
         let n_r = self.entries.iter().filter(|e| e.right.is_some()).count();
         ui.columns(2, |c| {
-            for idx in 0..2 {
-                let col = &mut c[idx];
+            for (idx, col) in c.iter_mut().enumerate().take(2) {
                 let left = idx == 0;
                 let info = if left { &info_l } else { &info_r };
                 let n = if left { n_l } else { n_r };

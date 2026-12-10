@@ -1,6 +1,5 @@
 use super::*;
 impl App {
-
     pub fn menu_bar(&mut self, ui: &mut Ui) {
         let mut act: Option<MenuAct> = None;
         egui::menu::bar(ui, |ui| {

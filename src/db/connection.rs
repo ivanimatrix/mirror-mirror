@@ -9,7 +9,6 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
@@ -19,7 +18,7 @@ use std::time::{Duration, Instant};
 use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions, MySqlSslMode};
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
-use ssh2::{Channel, CheckResult, KnownHostFileKind, Session};
+use ssh2::{Channel, Session};
 use tokio_util::sync::CancellationToken;
 
 use crate::db::profile::{self, DbProfile, SecretKind, SshAuth, SshTunnelProfile};
@@ -34,6 +33,125 @@ const SSH_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const SSH_CHANNEL_TIMEOUT: Duration = Duration::from_secs(10);
 /// `LIBSSH2_ERROR_EAGAIN`: la operación no bloqueante aún no puede completarse.
 const LIBSSH2_ERROR_EAGAIN: i32 = -37;
+
+/// Ejecuta una lista de sentencias sobre una conexión concreta, cancelable.
+///
+/// La conexión se comparte entre todas las sentencias de un script para que la
+/// transacción (`BEGIN…COMMIT`) no se reparta entre conexiones del pool.
+///
+/// Al cancelar en mitad de una sentencia se deja de esperar y se devuelve
+/// [`DbError::Cancelled`]. El llamador debe descartar el pool (como hace
+/// `apply_ddl`), de modo que la conexión con la sentencia en vuelo no se
+/// reutilice; no se promete cancelación en el servidor, solo en el cliente.
+macro_rules! run_statements {
+    ($conn:expr, $statements:expr, $cancel:expr) => {{
+        for statement in $statements {
+            check_cancel($cancel)?;
+            let sql = sqlx::AssertSqlSafe((*statement).to_string());
+            tokio::select! {
+                biased;
+                _ = $cancel.cancelled() => return Err(DbError::Cancelled),
+                result = sqlx::raw_sql(sql).execute(&mut *$conn) => {
+                    result?;
+                }
+            }
+        }
+    }};
+}
+
+/// Estado real de una aplicación de script.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApplyStatus {
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+/// Resultado detallado de ejecutar un script de aplicación.
+///
+/// `rolled_back` solo es `Some(true)` cuando se ejecutó un `ROLLBACK` y el
+/// motor lo confirmó. En MySQL queda en `None` porque el DDL provoca commits
+/// implícitos y no se puede afirmar que haya rollback.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApplyOutcome {
+    pub status: ApplyStatus,
+    pub executed: usize,
+    pub total: usize,
+    /// Sentencia fallida (1-based), si la hubo.
+    pub failed_statement: Option<usize>,
+    pub message: Option<String>,
+    pub rolled_back: Option<bool>,
+    pub implicit_commits: bool,
+}
+
+impl ApplyOutcome {
+    pub fn is_success(&self) -> bool {
+        self.status == ApplyStatus::Completed
+    }
+
+    /// Resumen para la interfaz, sin secretos ni SQL completo.
+    pub fn describe(&self) -> String {
+        match self.status {
+            ApplyStatus::Completed => format!(
+                "Aplicación completada: {} de {} sentencias ejecutadas.",
+                self.executed, self.total
+            ),
+            ApplyStatus::Failed => {
+                let mut text = match self.failed_statement {
+                    Some(index) => format!(
+                        "Aplicación fallida en la sentencia {index} de {} ({} ejecutadas).",
+                        self.total, self.executed
+                    ),
+                    None => format!(
+                        "Aplicación fallida tras {} de {} sentencias.",
+                        self.executed, self.total
+                    ),
+                };
+                match self.rolled_back {
+                    Some(true) => {
+                        text.push_str(" Rollback verificado: no se guardaron cambios.");
+                    }
+                    Some(false) => {
+                        text.push_str(
+                            " No se pudo verificar el rollback; revisa el esquema y los datos.",
+                        );
+                    }
+                    None if self.implicit_commits => text.push_str(
+                        " MySQL puede haber confirmado cambios parciales por commits implícitos de DDL.",
+                    ),
+                    None => {
+                        text.push_str(" No se pudo determinar el estado final; revisa el esquema.");
+                    }
+                }
+                if let Some(message) = &self.message {
+                    text.push_str(&format!(" Detalle: {message}"));
+                }
+                text
+            }
+            ApplyStatus::Cancelled => {
+                let mut text = format!(
+                    "Aplicación cancelada tras {} de {} sentencias.",
+                    self.executed, self.total
+                );
+                match self.rolled_back {
+                    Some(true) => {
+                        text.push_str(" Rollback verificado: no se guardaron cambios.");
+                    }
+                    Some(false) => {
+                        text.push_str(
+                            " No se pudo verificar el rollback; puede haber cambios parciales.",
+                        );
+                    }
+                    None if self.implicit_commits => text.push_str(
+                        " MySQL puede haber confirmado cambios parciales por commits implícitos de DDL.",
+                    ),
+                    None => text.push_str(" Revisa el estado real del esquema."),
+                }
+                text
+            }
+        }
+    }
+}
 
 /// Pool de base de datos junto con el túnel SSH que lo mantiene vivo.
 pub struct DbPool {
@@ -106,42 +224,198 @@ impl DbPool {
     /// Ejecuta el script en una transacción y la revierte al terminar.
     ///
     /// PostgreSQL y SQLite permiten revertir DDL transaccional. MySQL no puede
-    /// hacerlo porque el DDL provoca commits implícitos.
-    pub async fn execute_dry_run(&self, script: &str) -> Result<(), DbError> {
-        match &self.inner {
-            DbPoolInner::Postgres(pool) => {
-                let dry = sqlx::AssertSqlSafe(rollback_script(script));
-                sqlx::raw_sql(dry).execute(pool).await?;
-            }
-            DbPoolInner::Sqlite(pool) => {
-                let dry = sqlx::AssertSqlSafe(rollback_script(script));
-                sqlx::raw_sql(dry).execute(pool).await?;
-            }
-            DbPoolInner::MySql(_) => {
-                return Err(DbError::Connection(
-                    "Dry run no disponible para MySQL: el DDL provoca commits implícitos."
-                        .to_string(),
-                ));
-            }
+    /// hacerlo porque el DDL provoca commits implícitos. La ejecución se puede
+    /// cancelar entre sentencias o durante una sentencia en curso.
+    pub async fn execute_dry_run(
+        &self,
+        script: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(), DbError> {
+        check_cancel(cancel)?;
+        if matches!(self.inner, DbPoolInner::MySql(_)) {
+            return Err(DbError::Connection(
+                "Dry run no disponible para MySQL: el DDL provoca commits implícitos.".to_string(),
+            ));
         }
-        Ok(())
+        let dry = rollback_script(script);
+        let statements = crate::db::sql_script::split_statements(&dry);
+        self.execute_statements(&statements, cancel).await
     }
 
     /// Ejecuta un script SQL completo en el pool.
     ///
     /// No se usa en el flujo de lectura: el llamador debe haber abierto el
     /// pool con [`DbPool::connect_write`] y haber confirmado la acción.
-    pub async fn execute_raw(&self, script: &str) -> Result<(), DbError> {
-        let script = sqlx::AssertSqlSafe(script.to_string());
+    ///
+    /// Las sentencias se ejecutan una a una sobre la **misma** conexión para
+    /// conservar la transacción, consultando la cancelación entre sentencias y
+    /// durante cada una de ellas.
+    pub async fn execute_raw(
+        &self,
+        script: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(), DbError> {
+        let statements = crate::db::sql_script::split_statements(script);
+        self.execute_statements(&statements, cancel).await
+    }
+
+    /// Ejecuta un script y devuelve el estado real, incluida la sentencia
+    /// fallida y si el rollback se pudo verificar.
+    pub async fn execute_script(&self, script: &str, cancel: &CancellationToken) -> ApplyOutcome {
+        let statements = crate::db::sql_script::split_statements(script);
+        // Las sentencias de control de transacción no cuentan como operaciones
+        // para el usuario: el script exportado ya las excluye del contador.
+        let total = statements
+            .iter()
+            .filter(|statement| !is_transaction_statement(statement))
+            .count();
+        let implicit_commits = self.engine == DbEngine::MySql;
+
+        macro_rules! cancelled_outcome {
+            () => {
+                ApplyOutcome {
+                    status: ApplyStatus::Cancelled,
+                    executed: 0,
+                    total,
+                    failed_statement: None,
+                    message: None,
+                    rolled_back: None,
+                    implicit_commits,
+                }
+            };
+        }
+        macro_rules! run_on {
+            ($pool:expr) => {{
+                let mut conn = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return cancelled_outcome!(),
+                    conn = $pool.acquire() => match conn {
+                        Ok(conn) => conn,
+                        Err(error) => {
+                            return ApplyOutcome {
+                                status: ApplyStatus::Failed,
+                                executed: 0,
+                                total,
+                                failed_statement: None,
+                                message: Some(error.to_string()),
+                                rolled_back: None,
+                                implicit_commits,
+                            }
+                        }
+                    },
+                };
+                let mut executed = 0usize;
+                let mut operation_index = 0usize;
+                let mut failure: Option<(usize, String)> = None;
+                let mut was_cancelled = false;
+                for statement in &statements {
+                    let is_transaction = is_transaction_statement(statement);
+                    if !is_transaction {
+                        operation_index += 1;
+                    }
+                    if cancel.is_cancelled() {
+                        was_cancelled = true;
+                        break;
+                    }
+                    let sql = sqlx::AssertSqlSafe((*statement).to_string());
+                    let result = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => {
+                            was_cancelled = true;
+                            break;
+                        }
+                        result = sqlx::raw_sql(sql).execute(&mut *conn) => result,
+                    };
+                    match result {
+                        Ok(_) => {
+                            if !is_transaction {
+                                executed += 1;
+                            }
+                        }
+                        Err(error) => {
+                            failure = Some((
+                                if is_transaction { 0 } else { operation_index },
+                                error.to_string(),
+                            ));
+                            break;
+                        }
+                    }
+                }
+
+                let status = if was_cancelled {
+                    ApplyStatus::Cancelled
+                } else if failure.is_some() {
+                    ApplyStatus::Failed
+                } else {
+                    ApplyStatus::Completed
+                };
+                // Solo se afirma rollback si el motor lo confirma. En MySQL no
+                // se intenta siquiera: el DDL ya pudo confirmar cambios.
+                let rolled_back = if status != ApplyStatus::Completed && !implicit_commits {
+                    Some(
+                        sqlx::raw_sql(sqlx::AssertSqlSafe("ROLLBACK".to_string()))
+                            .execute(&mut *conn)
+                            .await
+                            .is_ok(),
+                    )
+                } else {
+                    None
+                };
+                ApplyOutcome {
+                    status,
+                    executed,
+                    total,
+                    failed_statement: failure
+                        .as_ref()
+                        .map(|(index, _)| *index)
+                        .filter(|index| *index > 0),
+                    message: failure.map(|(_, message)| message),
+                    rolled_back,
+                    implicit_commits,
+                }
+            }};
+        }
+
+        if cancel.is_cancelled() {
+            return cancelled_outcome!();
+        }
+        match &self.inner {
+            DbPoolInner::Postgres(pool) => run_on!(pool),
+            DbPoolInner::MySql(pool) => run_on!(pool),
+            DbPoolInner::Sqlite(pool) => run_on!(pool),
+        }
+    }
+
+    async fn execute_statements(
+        &self,
+        statements: &[&str],
+        cancel: &CancellationToken,
+    ) -> Result<(), DbError> {
+        check_cancel(cancel)?;
         match &self.inner {
             DbPoolInner::Postgres(pool) => {
-                sqlx::raw_sql(script).execute(pool).await?;
+                let mut conn = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(DbError::Cancelled),
+                    conn = pool.acquire() => conn?,
+                };
+                run_statements!(conn, statements, cancel);
             }
             DbPoolInner::MySql(pool) => {
-                sqlx::raw_sql(script).execute(pool).await?;
+                let mut conn = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(DbError::Cancelled),
+                    conn = pool.acquire() => conn?,
+                };
+                run_statements!(conn, statements, cancel);
             }
             DbPoolInner::Sqlite(pool) => {
-                sqlx::raw_sql(script).execute(pool).await?;
+                let mut conn = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(DbError::Cancelled),
+                    conn = pool.acquire() => conn?,
+                };
+                run_statements!(conn, statements, cancel);
             }
         }
         Ok(())
@@ -335,16 +609,36 @@ async fn sqlite_pool(profile: &DbProfile, read_only: bool) -> Result<SqlitePool,
     Ok(pool)
 }
 
+fn is_transaction_statement(statement: &str) -> bool {
+    let upper = statement.trim_start().to_ascii_uppercase();
+    upper.starts_with("BEGIN")
+        || upper.starts_with("START TRANSACTION")
+        || upper.starts_with("COMMIT")
+        || upper.starts_with("ROLLBACK")
+}
+
 fn rollback_script(script: &str) -> String {
-    if let Some(position) = script.rfind("COMMIT;") {
-        let mut dry = String::with_capacity(script.len() + 2);
-        dry.push_str(&script[..position]);
-        dry.push_str("ROLLBACK;");
-        dry.push_str(&script[position + "COMMIT;".len()..]);
-        dry
-    } else {
-        format!("BEGIN;\n{script}\nROLLBACK;")
+    let mut statements = crate::db::sql_script::split_statements(script);
+    if statements
+        .first()
+        .is_some_and(|statement| statement.eq_ignore_ascii_case("BEGIN"))
+    {
+        statements.remove(0);
     }
+    if statements
+        .last()
+        .is_some_and(|statement| statement.eq_ignore_ascii_case("COMMIT"))
+    {
+        statements.pop();
+    }
+    let mut dry = String::with_capacity(script.len() + 32);
+    dry.push_str("BEGIN;\n");
+    for statement in statements {
+        dry.push_str(statement);
+        dry.push_str(";\n");
+    }
+    dry.push_str("ROLLBACK;\n");
+    dry
 }
 
 async fn database_password(profile: &DbProfile) -> Result<Option<String>, DbError> {
@@ -632,7 +926,9 @@ fn establish(
         .handshake()
         .map_err(|e| tunnel_error(ssh, format!("handshake SSH: {e}")))?;
 
-    verify_host(&session, ssh)?;
+    // Misma política de claves de host que el SFTP del comparador de carpetas.
+    crate::ssh::verify(&session, &ssh.host, ssh.port)
+        .map_err(|failure| tunnel_error(ssh, failure.message()))?;
 
     match ssh.auth {
         SshAuth::Password => {
@@ -645,7 +941,12 @@ fn establish(
                 .key_path
                 .as_deref()
                 .ok_or_else(|| tunnel_error(ssh, "falta la ruta de la clave SSH"))?;
-            session.userauth_pubkey_file(&ssh.user, None, &expand_tilde(key_path), passphrase)
+            session.userauth_pubkey_file(
+                &ssh.user,
+                None,
+                &crate::ssh::expand_tilde(key_path),
+                passphrase,
+            )
         }
         SshAuth::Agent => session.userauth_agent(&ssh.user),
     }
@@ -664,103 +965,6 @@ fn establish(
     // otro hilo: ambos comparten el mutex interno de la sesión.
     session.set_blocking(false);
     Ok(session)
-}
-
-fn verify_host(session: &Session, ssh: &SshTunnelProfile) -> Result<(), DbError> {
-    let (key, key_type) = session
-        .host_key()
-        .ok_or_else(|| tunnel_error(ssh, "el servidor SSH no envió su clave de host"))?;
-    let mut known_hosts = session
-        .known_hosts()
-        .map_err(|e| tunnel_error(ssh, format!("known_hosts: {e}")))?;
-    let path = home_dir().map(|home| home.join(".ssh").join("known_hosts"));
-    let read_ok = match &path {
-        Some(path) if path.exists() => known_hosts
-            .read_file(path, KnownHostFileKind::OpenSSH)
-            .is_ok(),
-        Some(_) => true,
-        None => false,
-    };
-
-    match known_hosts.check_port(&ssh.host, ssh.port, key) {
-        CheckResult::Match => Ok(()),
-        CheckResult::Mismatch => Err(tunnel_error(
-            ssh,
-            format!(
-                "la clave del host «{}» no coincide con ~/.ssh/known_hosts",
-                ssh.host
-            ),
-        )),
-        CheckResult::NotFound => {
-            let entry = if ssh.port == 22 {
-                ssh.host.clone()
-            } else {
-                format!("[{}]:{}", ssh.host, ssh.port)
-            };
-            known_hosts
-                .add(&entry, key, "mirror-mirror", key_type.into())
-                .map_err(|e| tunnel_error(ssh, format!("known_hosts: {e}")))?;
-            if let (Some(path), true) = (&path, read_ok) {
-                if let Some(dir) = path.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                let _ = known_hosts.write_file(path, KnownHostFileKind::OpenSSH);
-            }
-            Ok(())
-        }
-        CheckResult::Failure => Err(tunnel_error(
-            ssh,
-            "no se pudo verificar la clave del servidor SSH",
-        )),
-    }
-}
-
-fn home_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        let raw = std::env::var_os("USERPROFILE")
-            .filter(|v| !v.is_empty())
-            .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()))
-            .or_else(
-                || match (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH")) {
-                    (Some(drive), Some(path)) if !drive.is_empty() && !path.is_empty() => {
-                        let mut full = drive;
-                        full.push(path);
-                        Some(full)
-                    }
-                    _ => None,
-                },
-            );
-        return raw.map(|path| normalize_windows_home(PathBuf::from(path)));
-    }
-    #[cfg(not(windows))]
-    {
-        std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    }
-}
-
-/// Convierte una ruta de Git Bash (`/c/Users/...`) en una ruta de Windows.
-#[cfg(windows)]
-fn normalize_windows_home(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    let bytes = text.as_bytes();
-    if bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b'/' {
-        let drive = (bytes[1] as char).to_ascii_uppercase();
-        let rest = text[3..].replace('/', "\\");
-        return PathBuf::from(format!("{drive}:\\{rest}"));
-    }
-    path
-}
-
-/// Expande `~` y `~/` al directorio personal, como hacen las herramientas SSH.
-fn expand_tilde(path: &str) -> PathBuf {
-    let rest = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"));
-    match rest.and_then(|rest| home_dir().map(|home| home.join(rest))) {
-        Some(expanded) => expanded,
-        None => PathBuf::from(path),
-    }
 }
 
 fn resolve(ssh: &SshTunnelProfile) -> Result<SocketAddr, DbError> {
@@ -935,6 +1139,59 @@ mod tests {
         assert!(parse_mysql_ssl_mode("inventado").is_err());
     }
 
+    #[tokio::test]
+    async fn ejecucion_informa_sentencia_fallida_y_rollback_verificado() {
+        use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+        let path = std::env::temp_dir().join(format!(
+            "mirror-mirror-apply-outcome-{}.sqlite",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .expect("SQLite de prueba");
+        let db = DbPool {
+            engine: DbEngine::Sqlite,
+            inner: DbPoolInner::Sqlite(pool.clone()),
+            tunnel: None,
+        };
+        let cancel = CancellationToken::new();
+
+        let script =
+            "BEGIN;\nCREATE TABLE t (id INTEGER);\nINSERT INTO no_existe VALUES (1);\nCOMMIT;\n";
+        let outcome = db.execute_script(script, &cancel).await;
+        assert_eq!(outcome.status, ApplyStatus::Failed);
+        assert_eq!(outcome.failed_statement, Some(2));
+        assert_eq!(outcome.executed, 1);
+        assert_eq!(outcome.total, 2);
+        assert_eq!(outcome.rolled_back, Some(true));
+        assert!(outcome.describe().contains("Rollback verificado"));
+
+        let exists: Option<String> =
+            sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name='t'")
+                .fetch_optional(&pool)
+                .await
+                .expect("consultar esquema");
+        assert!(exists.is_none(), "el CREATE debió revertirse");
+
+        let script = "BEGIN;\nCREATE TABLE ok (id INTEGER);\nCOMMIT;\n";
+        let outcome = db.execute_script(script, &cancel).await;
+        assert_eq!(outcome.status, ApplyStatus::Completed);
+        assert_eq!(outcome.executed, 1);
+        assert_eq!(outcome.total, 1);
+        assert_eq!(outcome.rolled_back, None);
+
+        pool.close().await;
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn el_tiempo_de_conexion_se_limita() {
         let mut profile = DbProfile::new("p", "P", DbEngine::Postgres);
@@ -942,5 +1199,18 @@ mod tests {
         assert_eq!(profile.timeout(), Duration::from_secs(1));
         profile.connect_timeout_secs = 9999;
         assert_eq!(profile.timeout(), Duration::from_secs(300));
+    }
+
+    #[test]
+    fn el_dry_run_envuelve_el_script_en_rollback() {
+        assert_eq!(
+            rollback_script("BEGIN;\nCREATE TABLE a (id INT);\nCOMMIT;"),
+            "BEGIN;\nCREATE TABLE a (id INT);\nROLLBACK;\n"
+        );
+        assert_eq!(
+            rollback_script("SELECT 'a;b';"),
+            "BEGIN;\nSELECT 'a;b';\nROLLBACK;\n"
+        );
+        assert_eq!(rollback_script("  -- nada\n"), "BEGIN;\nROLLBACK;\n");
     }
 }

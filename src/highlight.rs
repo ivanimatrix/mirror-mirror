@@ -2,7 +2,9 @@
 
 use eframe::egui::Color32;
 use std::sync::{Arc, OnceLock};
-use syntect::{easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings};
+use syntect::{
+    easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings,
+};
 
 /// Un trozo de línea con su color en el tema oscuro y en el claro.
 pub struct Span {
@@ -26,7 +28,12 @@ const MAX_LINES: usize = 40_000;
 
 fn sets() -> &'static (SyntaxSet, ThemeSet) {
     static SETS: OnceLock<(SyntaxSet, ThemeSet)> = OnceLock::new();
-    SETS.get_or_init(|| (SyntaxSet::load_defaults_newlines(), ThemeSet::load_defaults()))
+    SETS.get_or_init(|| {
+        (
+            SyntaxSet::load_defaults_newlines(),
+            ThemeSet::load_defaults(),
+        )
+    })
 }
 
 /// Carga el motor de resaltado en segundo plano para que el primer uso sea rápido.
@@ -50,7 +57,11 @@ pub fn highlight(text: &str, file_name: &str) -> Option<Highlighted> {
     let syntax = ss
         .find_syntax_by_extension(ext)
         .or_else(|| ss.find_syntax_by_extension(file_name))
-        .or_else(|| text.lines().next().and_then(|l| ss.find_syntax_by_first_line(l)))?;
+        .or_else(|| {
+            text.lines()
+                .next()
+                .and_then(|l| ss.find_syntax_by_first_line(l))
+        })?;
     if syntax.name == "Plain Text" {
         return None;
     }
@@ -86,5 +97,8 @@ pub fn highlight(text: &str, file_name: &str) -> Option<Highlighted> {
             .collect();
         lines.push(Arc::new(spans));
     }
-    Some(Highlighted { syntax: syntax.name.clone(), lines })
+    Some(Highlighted {
+        syntax: syntax.name.clone(),
+        lines,
+    })
 }

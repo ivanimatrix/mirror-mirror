@@ -13,7 +13,11 @@ impl DiffView {
         if self.semantic {
             return;
         }
-        let old_applied = if to_right { &self.applied_r } else { &self.applied_l };
+        let old_applied = if to_right {
+            &self.applied_r
+        } else {
+            &self.applied_l
+        };
         let mut out: Vec<String> = Vec::new();
         let mut new_applied: BTreeSet<usize> = BTreeSet::new();
         for (i, row) in self.rows.iter().enumerate() {
@@ -35,14 +39,19 @@ impl DiffView {
                     let idx = out.len();
                     out.push(t.clone());
                     let replaced = take_src && row.kind != Kind::Same;
-                    let keep_mark = !replaced && dest_n.is_some_and(|n| old_applied.contains(&(n - 1)));
+                    let keep_mark =
+                        !replaced && dest_n.is_some_and(|n| old_applied.contains(&(n - 1)));
                     if replaced || keep_mark {
                         new_applied.insert(idx);
                     }
                 }
             }
         }
-        let unchanged = if to_right { self.lines_r == out } else { self.lines_l == out };
+        let unchanged = if to_right {
+            self.lines_r == out
+        } else {
+            self.lines_l == out
+        };
         self.sel.clear();
         self.anchor = None;
         self.row_sel = false;

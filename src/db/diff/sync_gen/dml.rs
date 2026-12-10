@@ -1,18 +1,18 @@
 //! Generación de sentencias DML de sincronización.
 
 use crate::db::diff::data_diff::{
-    DataDiffPlan, DiffColumn, DiffSide, KeyColumn, RowDiff, StreamRow,
+    DataDiffPlan, DiffColumn, DiffMode, DiffSide, KeyColumn, RowDiff, StreamRow,
 };
 use crate::db::model::{CanonicalType, CanonicalValue, DbEngine};
 use crate::db::DbError;
 
-use super::{
-    finish_script, format_key, qualified, quote, render_literal, Body, SyncDirection, SyncOptions,
-    SyncScript,
-};
+use super::{format_key, qualified, quote, render_literal, ScriptSink, SyncDirection, SyncOptions};
 
-/// Generador incremental de DML, útil para consumir los lotes del data diff sin
-/// acumular todas las filas en memoria.
+/// Generador incremental de DML que escribe en un [`ScriptSink`].
+///
+/// El consumidor puede alimentarlo lote a lote (por ejemplo, desde el almacén
+/// temporal del data diff) y el texto se escribe directamente en el destino,
+/// sin acumular todas las sentencias en memoria.
 pub struct DmlScriptBuilder<'a> {
     plan: &'a DataDiffPlan,
     engine: DbEngine,
@@ -20,25 +20,17 @@ pub struct DmlScriptBuilder<'a> {
     batch_size: usize,
     pending_columns: Vec<String>,
     pending_rows: Vec<String>,
-    body: Body,
+    sink: &'a mut dyn ScriptSink,
 }
 
 impl<'a> DmlScriptBuilder<'a> {
-    pub fn new(plan: &'a DataDiffPlan, engine: DbEngine, options: &SyncOptions) -> Self {
+    pub fn new(
+        plan: &'a DataDiffPlan,
+        engine: DbEngine,
+        options: &SyncOptions,
+        sink: &'a mut dyn ScriptSink,
+    ) -> Self {
         let options = options.clone().sanitized();
-        let mut body = Body::default();
-        if !plan.excluded_left.is_empty() {
-            body.comment(&format!(
-                "-- Columnas excluidas (solo izquierda): {}",
-                plan.excluded_left.join(", ")
-            ));
-        }
-        if !plan.excluded_right.is_empty() {
-            body.comment(&format!(
-                "-- Columnas excluidas (solo derecha): {}",
-                plan.excluded_right.join(", ")
-            ));
-        }
         Self {
             plan,
             engine,
@@ -46,12 +38,44 @@ impl<'a> DmlScriptBuilder<'a> {
             batch_size: options.insert_batch_size,
             pending_columns: Vec::new(),
             pending_rows: Vec::new(),
-            body,
+            sink,
         }
+    }
+
+    /// Escribe los comentarios iniciales sobre columnas excluidas.
+    pub fn write_header(&mut self) -> Result<(), DbError> {
+        if !self.plan.excluded_left.is_empty() {
+            self.sink.comment(&format!(
+                "-- Columnas excluidas (solo izquierda): {}",
+                self.plan.excluded_left.join(", ")
+            ))?;
+        }
+        if !self.plan.excluded_right.is_empty() {
+            self.sink.comment(&format!(
+                "-- Columnas excluidas (solo derecha): {}",
+                self.plan.excluded_right.join(", ")
+            ))?;
+        }
+        if !self.plan.excluded_blobs.is_empty() {
+            self.sink.comment(&format!(
+                "-- Columnas BLOB excluidas por configuración: {}",
+                self.plan.excluded_blobs.join(", ")
+            ))?;
+            self.sink.warn(format!(
+                "Las columnas BLOB {} no se compararon ni se sincronizarán (modo excluir).",
+                self.plan.excluded_blobs.join(", ")
+            ));
+        }
+        Ok(())
     }
 
     /// Añade una diferencia de fila.
     pub fn push(&mut self, diff: &RowDiff) -> Result<(), DbError> {
+        if self.plan.mode != DiffMode::Merge {
+            return Err(DbError::SyncGen(
+                "no se puede generar DML por fila sin una clave única; usa solo DDL".to_string(),
+            ));
+        }
         match (self.direction, diff) {
             (SyncDirection::LeftToRight, RowDiff::LeftOnly(row)) => {
                 self.push_insert(row, DiffSide::Left)
@@ -86,14 +110,9 @@ impl<'a> DmlScriptBuilder<'a> {
         }
     }
 
-    /// Cierra el generador y devuelve el script DML completo.
-    pub fn finish(self) -> Result<SyncScript, DbError> {
-        Ok(finish_script(self.finish_body()?))
-    }
-
-    pub(super) fn finish_body(mut self) -> Result<Body, DbError> {
-        self.flush_inserts();
-        Ok(self.body)
+    /// Vacía los `INSERT` pendientes. Debe llamarse al terminar.
+    pub fn finish(mut self) -> Result<(), DbError> {
+        self.flush_inserts()
     }
 
     fn target_table(&self) -> String {
@@ -114,12 +133,15 @@ impl<'a> DmlScriptBuilder<'a> {
                     column.name
                 ))
             })?;
-            if matches!(value, CanonicalValue::LargeBlob { .. }) {
+            if matches!(
+                value,
+                CanonicalValue::LargeBlob { .. } | CanonicalValue::LargeBlobSize { .. }
+            ) {
                 omitted.push(column.name.clone());
                 continue;
             }
             let data_type = side_type(column, source_side);
-            let literal = render_literal(self.engine, data_type, value, &mut self.body.warnings)?;
+            let literal = render_literal(self.engine, data_type, value, self.sink.warnings_mut())?;
             columns.push(quote(self.engine, &column.name));
             literals.push(literal);
         }
@@ -127,36 +149,36 @@ impl<'a> DmlScriptBuilder<'a> {
         if !omitted.is_empty() {
             let key = format_key(&row.pk);
             for column in &omitted {
-                self.body.comment(&format!(
-                    "-- OMITIDO: BLOB > 64KB en pk={key} (columna {column})"
-                ));
+                self.sink.comment(&format!(
+                    "-- OMITIDO: BLOB no transferible en pk={key} (columna {column})"
+                ))?;
             }
-            self.body.warn(format!(
+            self.sink.warn(format!(
                 "Se omitieron columnas BLOB grandes en la fila con pk={key}; revisa el script."
             ));
         }
 
         if columns.is_empty() {
-            self.body.comment(&format!(
+            self.sink.comment(&format!(
                 "-- OMITIDO: fila sin columnas insertables en pk={}",
                 format_key(&row.pk)
-            ));
+            ))?;
             return Ok(());
         }
 
         if columns != self.pending_columns {
-            self.flush_inserts();
+            self.flush_inserts()?;
             self.pending_columns = columns;
         }
         self.pending_rows.push(format!("({})", literals.join(", ")));
         if self.pending_rows.len() >= self.batch_size {
-            self.flush_inserts();
+            self.flush_inserts()?;
         }
         Ok(())
     }
 
     fn push_delete(&mut self, row: &StreamRow, target_side: DiffSide) -> Result<(), DbError> {
-        self.flush_inserts();
+        self.flush_inserts()?;
         let plan = self.plan;
         let target = self.target_table();
         let predicate = where_clause(
@@ -164,11 +186,10 @@ impl<'a> DmlScriptBuilder<'a> {
             &plan.key,
             &row.pk,
             target_side,
-            &mut self.body.warnings,
+            self.sink.warnings_mut(),
         )?;
-        self.body
-            .statement(format!("DELETE FROM {target} WHERE {predicate};"));
-        Ok(())
+        self.sink
+            .statement(&format!("DELETE FROM {target} WHERE {predicate};"))
     }
 
     fn push_update(
@@ -179,7 +200,7 @@ impl<'a> DmlScriptBuilder<'a> {
         source_side: DiffSide,
         target_side: DiffSide,
     ) -> Result<(), DbError> {
-        self.flush_inserts();
+        self.flush_inserts()?;
         let plan = self.plan;
         let mut assignments = Vec::new();
 
@@ -196,20 +217,23 @@ impl<'a> DmlScriptBuilder<'a> {
                     column.name
                 ))
             })?;
-            if matches!(value, CanonicalValue::LargeBlob { .. }) {
-                self.body.comment(&format!(
-                    "-- OMITIDO: BLOB > 64KB en pk={} (columna {})",
+            if matches!(
+                value,
+                CanonicalValue::LargeBlob { .. } | CanonicalValue::LargeBlobSize { .. }
+            ) {
+                self.sink.comment(&format!(
+                    "-- OMITIDO: BLOB no transferible en pk={} (columna {})",
                     format_key(pk),
                     column.name
-                ));
-                self.body.warn(format!(
+                ))?;
+                self.sink.warn(format!(
                     "Se omitió la actualización de la columna BLOB grande '{}'.",
                     column.name
                 ));
                 continue;
             }
             let data_type = side_type(column, source_side);
-            let literal = render_literal(self.engine, data_type, value, &mut self.body.warnings)?;
+            let literal = render_literal(self.engine, data_type, value, self.sink.warnings_mut())?;
             assignments.push(format!("{} = {literal}", quote(self.engine, &column.name)));
         }
 
@@ -223,26 +247,25 @@ impl<'a> DmlScriptBuilder<'a> {
             &plan.key,
             pk,
             target_side,
-            &mut self.body.warnings,
+            self.sink.warnings_mut(),
         )?;
-        self.body.statement(format!(
+        self.sink.statement(&format!(
             "UPDATE {target} SET {} WHERE {predicate};",
             assignments.join(", ")
-        ));
-        Ok(())
+        ))
     }
 
-    fn flush_inserts(&mut self) {
+    fn flush_inserts(&mut self) -> Result<(), DbError> {
         if self.pending_rows.is_empty() {
-            return;
+            return Ok(());
         }
         let target = self.target_table();
         let columns = self.pending_columns.join(", ");
         let values = self.pending_rows.join(",\n    ");
-        self.body.statement(format!(
-            "INSERT INTO {target} ({columns}) VALUES\n    {values};"
-        ));
         self.pending_rows.clear();
+        self.sink.statement(&format!(
+            "INSERT INTO {target} ({columns}) VALUES\n    {values};"
+        ))
     }
 }
 
@@ -269,7 +292,10 @@ fn where_clause(
     }
     let mut parts = Vec::with_capacity(key.len());
     for (key_column, value) in key.iter().zip(pk) {
-        if matches!(value, CanonicalValue::LargeBlob { .. }) {
+        if matches!(
+            value,
+            CanonicalValue::LargeBlob { .. } | CanonicalValue::LargeBlobSize { .. }
+        ) {
             return Err(DbError::SyncGen(format!(
                 "la clave '{}' no puede ser un BLOB grande",
                 key_column.name

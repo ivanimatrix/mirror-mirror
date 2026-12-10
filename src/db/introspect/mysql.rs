@@ -9,7 +9,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::SchemaIntrospector;
 use crate::db::model::{
-    normalize_sql, CanonicalType, Column, Constraint, Index, SchemaMeta, Table, TableKind,
+    normalize_sql, CanonicalType, CheckConstraint, Column, ColumnMeta, Constraint, GeneratedColumn,
+    Index, IndexColumn, IndexOrigin, SchemaMeta, Table, TableExtras, TableKind,
 };
 use crate::db::{DbEngine, DbError};
 
@@ -41,10 +42,26 @@ impl MySqlIntrospector {
 
     async fn table(&self, schema: &str, table: &str) -> Result<Table, DbError> {
         let primary_key = self.primary_key(schema, table).await?;
-        let mut columns = self.columns(schema, table).await?;
+        let (mut columns, column_meta) = self.columns(schema, table).await?;
         for column in &mut columns {
             if let Some(position) = primary_key.get(&column.name) {
                 column.primary_key_position = *position;
+            }
+        }
+        let (indexes, mut unverified) = self.indexes(schema, table).await?;
+        let (checks, check_notes) = self.checks(schema, table).await?;
+        unverified.extend(check_notes);
+        let mut raw_fingerprint = None;
+        if !unverified.is_empty() {
+            if let Some(raw) = self.show_create_table(schema, table).await? {
+                // Se descartan las opciones posteriores al cierre de la
+                // definición (por ejemplo AUTO_INCREMENT=123), que no son
+                // parte del esquema lógico.
+                let definition = raw
+                    .rfind(')')
+                    .and_then(|close| raw.get(..=close))
+                    .unwrap_or(raw.as_str());
+                raw_fingerprint = Some(fingerprint_sql(definition));
             }
         }
 
@@ -52,13 +69,24 @@ impl MySqlIntrospector {
             name: table.to_string(),
             kind: TableKind::Table,
             columns,
-            indexes: self.indexes(schema, table).await?,
+            indexes,
             constraints: self.constraints(schema, table).await?,
+            extras: TableExtras {
+                column_meta,
+                checks,
+                unverified: unverified.drain(..).collect(),
+                raw_fingerprint,
+                ..TableExtras::default()
+            },
             definition: None,
         })
     }
 
-    async fn columns(&self, schema: &str, table: &str) -> Result<Vec<Column>, DbError> {
+    async fn columns(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> Result<(Vec<Column>, BTreeMap<String, ColumnMeta>), DbError> {
         let rows = sqlx::query(
             "SELECT column_name AS column_name, \
                     CAST(ordinal_position AS SIGNED) AS ordinal_position, \
@@ -66,7 +94,9 @@ impl MySqlIntrospector {
                     is_nullable AS is_nullable, column_default AS column_default, \
                     CAST(character_maximum_length AS SIGNED) AS character_maximum_length, \
                     CAST(numeric_precision AS SIGNED) AS numeric_precision, \
-                    CAST(numeric_scale AS SIGNED) AS numeric_scale \
+                    CAST(numeric_scale AS SIGNED) AS numeric_scale, \
+                    extra AS extra, generation_expression AS generation_expression, \
+                    collation_name AS collation_name \
              FROM information_schema.columns \
              WHERE table_schema = ? AND table_name = ? \
              ORDER BY ordinal_position",
@@ -77,6 +107,7 @@ impl MySqlIntrospector {
         .await?;
 
         let mut columns = Vec::with_capacity(rows.len());
+        let mut meta = BTreeMap::new();
         for row in rows {
             let name: String = row.try_get("column_name")?;
             let ordinal: i64 = row.try_get("ordinal_position")?;
@@ -87,6 +118,28 @@ impl MySqlIntrospector {
             let char_max: Option<i64> = row.try_get("character_maximum_length")?;
             let precision: Option<i64> = row.try_get("numeric_precision")?;
             let scale: Option<i64> = row.try_get("numeric_scale")?;
+            let extra: String = row.try_get("extra")?;
+            let generation_expression: Option<String> = row.try_get("generation_expression")?;
+            let collation: Option<String> = row.try_get("collation_name")?;
+
+            let extra_lower = extra.to_ascii_lowercase();
+            let mut column_meta = ColumnMeta {
+                auto_increment: extra_lower.contains("auto_increment"),
+                collation,
+                ..ColumnMeta::default()
+            };
+            if let Some(position) = extra_lower.find("on update ") {
+                column_meta.on_update = Some(normalize_sql(extra[position + 10..].trim()));
+            }
+            if let Some(expression) = generation_expression.filter(|value| !value.is_empty()) {
+                column_meta.generated = Some(GeneratedColumn {
+                    expression: normalize_sql(&expression),
+                    stored: extra_lower.contains("stored"),
+                });
+            }
+            if !column_meta.is_empty() {
+                meta.insert(name.clone(), column_meta);
+            }
 
             columns.push(Column {
                 name,
@@ -104,7 +157,7 @@ impl MySqlIntrospector {
                 primary_key_position: 0,
             });
         }
-        Ok(columns)
+        Ok((columns, meta))
     }
 
     async fn primary_key(
@@ -138,12 +191,21 @@ impl MySqlIntrospector {
         Ok(positions)
     }
 
-    async fn indexes(&self, schema: &str, table: &str) -> Result<BTreeMap<String, Index>, DbError> {
-        let rows = sqlx::query(
+    async fn indexes(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> Result<(BTreeMap<String, Index>, Vec<String>), DbError> {
+        // `expression` solo existe en MySQL 8.0.13+ y algunas versiones de
+        // MariaDB. Si la consulta falla por esa columna, se reintenta sin ella
+        // y se marca la limitación para no fingir que se verificó.
+        let full = sqlx::query(
             "SELECT index_name AS index_name, \
                     CAST(non_unique AS SIGNED) AS non_unique, \
                     CAST(seq_in_index AS SIGNED) AS seq_in_index, \
-                    column_name AS column_name \
+                    column_name AS column_name, expression AS expression, \
+                    index_type AS index_type, collation AS collation, \
+                    CAST(sub_part AS SIGNED) AS sub_part \
              FROM information_schema.statistics \
              WHERE table_schema = ? AND table_name = ? \
              ORDER BY index_name, seq_in_index",
@@ -151,7 +213,33 @@ impl MySqlIntrospector {
         .bind(schema)
         .bind(table)
         .fetch_all(&self.pool)
-        .await?;
+        .await;
+
+        let (rows, mut unverified) = match full {
+            Ok(rows) => (rows, Vec::new()),
+            Err(_) => {
+                let rows = sqlx::query(
+                    "SELECT index_name AS index_name, \
+                            CAST(non_unique AS SIGNED) AS non_unique, \
+                            CAST(seq_in_index AS SIGNED) AS seq_in_index, \
+                            column_name AS column_name, \
+                            index_type AS index_type, collation AS collation, \
+                            CAST(sub_part AS SIGNED) AS sub_part \
+                     FROM information_schema.statistics \
+                     WHERE table_schema = ? AND table_name = ? \
+                     ORDER BY index_name, seq_in_index",
+                )
+                .bind(schema)
+                .bind(table)
+                .fetch_all(&self.pool)
+                .await?;
+                (
+                    rows,
+                    vec!["expresiones de índices (servidor sin information_schema.statistics.expression)"
+                        .to_string()],
+                )
+            }
+        };
 
         let mut raw: BTreeMap<String, Index> = BTreeMap::new();
         for row in rows {
@@ -162,16 +250,49 @@ impl MySqlIntrospector {
             let non_unique: i64 = row.try_get("non_unique")?;
             let unique = non_unique == 0;
             let column: Option<String> = row.try_get("column_name")?;
+            let expression: Option<String> = row.try_get("expression").ok().flatten();
+            let index_type: String = row.try_get("index_type")?;
+            let collation: Option<String> = row.try_get("collation")?;
+            let sub_part: Option<i64> = row.try_get("sub_part")?;
             let sequence: i64 = row.try_get("seq_in_index")?;
-            let column = column.unwrap_or_else(|| format!("<expr#{sequence}>"));
+
+            let item = match (column, expression) {
+                (Some(column), _) => IndexColumn {
+                    name: Some(column),
+                    expression: None,
+                    descending: collation.as_deref() == Some("D"),
+                    nulls_first: None,
+                    prefix_length: sub_part.map(to_u32),
+                },
+                (None, Some(expression)) => IndexColumn {
+                    name: None,
+                    expression: Some(normalize_sql(&expression)),
+                    descending: collation.as_deref() == Some("D"),
+                    nulls_first: None,
+                    prefix_length: None,
+                },
+                (None, None) => {
+                    unverified.push(format!("expresión del índice '{index_name}'"));
+                    IndexColumn {
+                        name: None,
+                        expression: Some(format!("<expr#{sequence}>")),
+                        descending: false,
+                        nulls_first: None,
+                        prefix_length: None,
+                    }
+                }
+            };
 
             let index = raw.entry(index_name.clone()).or_insert_with(|| Index {
                 name: index_name,
                 unique,
                 columns: Vec::new(),
-                partial: false,
+                predicate: None,
+                method: Some(index_type.to_ascii_lowercase()),
+                include: Vec::new(),
+                origin: IndexOrigin::Index,
             });
-            index.columns.push(column);
+            index.columns.push(item);
         }
 
         let mut indexes = BTreeMap::new();
@@ -179,11 +300,92 @@ impl MySqlIntrospector {
             if self.cross_engine && index.unique {
                 // Los índices únicos suelen ser autogenerados por una
                 // restricción UNIQUE; su nombre es cosmético entre motores.
-                index.name = format!("uq_{}", index.columns.join("_"));
+                let names = index
+                    .columns
+                    .iter()
+                    .map(|column| {
+                        column
+                            .column_name()
+                            .map(str::to_string)
+                            .unwrap_or_else(|| "expr".to_string())
+                    })
+                    .collect::<Vec<_>>();
+                index.name = format!("uq_{}", names.join("_"));
             }
             indexes.insert(index.name.clone(), index);
         }
-        Ok(indexes)
+        Ok((indexes, unverified))
+    }
+
+    async fn show_create_table(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> Result<Option<String>, DbError> {
+        let sql = format!(
+            "SHOW CREATE TABLE {}.{}",
+            quote_mysql_ident(schema),
+            quote_mysql_ident(table)
+        );
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(match row {
+            Some(row) => Some(row.try_get::<String, _>(1)?),
+            None => None,
+        })
+    }
+
+    async fn checks(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> Result<(BTreeMap<String, CheckConstraint>, Vec<String>), DbError> {
+        let rows = sqlx::query(
+            "SELECT cc.constraint_name AS constraint_name, \
+                    cc.check_clause AS check_clause \
+             FROM information_schema.check_constraints cc \
+             JOIN information_schema.table_constraints tc \
+               ON tc.constraint_name = cc.constraint_name \
+              AND tc.constraint_schema = cc.constraint_schema \
+             WHERE tc.table_schema = ? AND tc.table_name = ? \
+               AND tc.constraint_type = 'CHECK' \
+             ORDER BY cc.constraint_name",
+        )
+        .bind(schema)
+        .bind(table)
+        .fetch_all(&self.pool)
+        .await;
+
+        let rows = match rows {
+            Ok(rows) => rows,
+            // MySQL 5.7 no expone `information_schema.check_constraints`.
+            Err(error) if is_missing_checks_table(&error) => {
+                return Ok((
+                    BTreeMap::new(),
+                    vec![
+                        "restricciones CHECK (servidor sin information_schema.check_constraints)"
+                            .to_string(),
+                    ],
+                ))
+            }
+            Err(error) => return Err(error.into()),
+        };
+
+        let mut checks = BTreeMap::new();
+        for row in rows {
+            let name: String = row.try_get("constraint_name")?;
+            let expression: String = row.try_get("check_clause")?;
+            checks.insert(
+                name.clone(),
+                CheckConstraint {
+                    name,
+                    expression: normalize_sql(&expression),
+                    enforced: true,
+                },
+            );
+        }
+        Ok((checks, Vec::new()))
     }
 
     async fn constraints(
@@ -225,6 +427,9 @@ impl MySqlIntrospector {
                     referenced_columns: Vec::new(),
                     on_delete: None,
                     on_update: None,
+                    match_type: None,
+                    deferrable: false,
+                    initially_deferred: false,
                 });
             constraint.columns.push(column);
             constraint.referenced_columns.push(referenced_column);
@@ -334,6 +539,7 @@ impl SchemaIntrospector for MySqlIntrospector {
                     columns: Vec::new(),
                     indexes: BTreeMap::new(),
                     constraints: BTreeMap::new(),
+                    extras: TableExtras::default(),
                     definition: views.get(&name).cloned(),
                 }
             } else {
@@ -385,18 +591,38 @@ pub fn canonical_type(
     let data_type = data_type.trim().to_ascii_lowercase();
     let raw_type = column_type.trim();
 
+    let unsigned = is_unsigned(raw_type);
     match data_type.as_str() {
         "tinyint" => {
-            if cross_engine && display_width(raw_type) == Some(1) {
+            if unsigned {
+                CanonicalType::UnsignedInt8
+            } else if cross_engine && display_width(raw_type) == Some(1) {
                 CanonicalType::Boolean
             } else {
                 CanonicalType::Int8
             }
         }
-        "smallint" => CanonicalType::Int16,
-        "mediumint" => CanonicalType::Int32,
-        "int" | "integer" => CanonicalType::Int32,
-        "bigint" => CanonicalType::Int64,
+        "smallint" => {
+            if unsigned {
+                CanonicalType::UnsignedInt16
+            } else {
+                CanonicalType::Int16
+            }
+        }
+        "mediumint" | "int" | "integer" => {
+            if unsigned {
+                CanonicalType::UnsignedInt32
+            } else {
+                CanonicalType::Int32
+            }
+        }
+        "bigint" => {
+            if unsigned {
+                CanonicalType::UnsignedInt64
+            } else {
+                CanonicalType::Int64
+            }
+        }
         "decimal" | "numeric" => CanonicalType::Decimal { precision, scale },
         "float" => CanonicalType::Float32,
         "double" | "real" => CanonicalType::Float64,
@@ -415,12 +641,43 @@ pub fn canonical_type(
         }
         "date" => CanonicalType::Date,
         "time" => CanonicalType::Time,
-        "datetime" | "timestamp" => CanonicalType::TimestampUtc,
+        "datetime" => CanonicalType::Timestamp,
+        "timestamp" => CanonicalType::TimestampUtc,
         "year" => CanonicalType::Int16,
         "json" => CanonicalType::Json,
         "uuid" => CanonicalType::Uuid,
         _ => CanonicalType::Unknown(raw_type.to_string()),
     }
+}
+
+fn is_missing_checks_table(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::Database(database) => {
+            database.code().as_deref() == Some("1109")
+                || database
+                    .message()
+                    .to_ascii_lowercase()
+                    .contains("check_constraints")
+        }
+        _ => false,
+    }
+}
+
+fn quote_mysql_ident(name: &str) -> String {
+    format!("`{}`", name.replace('`', "``"))
+}
+
+fn fingerprint_sql(sql: &str) -> String {
+    blake3::hash(normalize_sql(sql).as_bytes())
+        .to_hex()
+        .to_string()
+        .chars()
+        .take(16)
+        .collect()
+}
+
+fn is_unsigned(column_type: &str) -> bool {
+    column_type.to_ascii_lowercase().contains("unsigned")
 }
 
 /// Ancho de presentación de un tipo como `INT(11)` o `TINYINT(1)`.
@@ -454,7 +711,19 @@ mod tests {
         );
         assert_eq!(
             canonical_type("bigint", "bigint(20) unsigned", None, None, None, false),
-            CanonicalType::Int64
+            CanonicalType::UnsignedInt64
+        );
+        assert_eq!(
+            canonical_type("int", "int(11) unsigned", None, None, None, false),
+            CanonicalType::UnsignedInt32
+        );
+        assert_eq!(
+            canonical_type("timestamp", "timestamp", None, None, None, false),
+            CanonicalType::TimestampUtc
+        );
+        assert_eq!(
+            canonical_type("datetime", "datetime", None, None, None, false),
+            CanonicalType::Timestamp
         );
         assert_eq!(
             canonical_type("varchar", "varchar(255)", Some(255), None, None, false),
@@ -471,14 +740,7 @@ mod tests {
                 scale: Some(2),
             }
         );
-        assert_eq!(
-            canonical_type("datetime", "datetime", None, None, None, false),
-            CanonicalType::TimestampUtc
-        );
-        assert_eq!(
-            canonical_type("timestamp", "timestamp", None, None, None, false),
-            CanonicalType::TimestampUtc
-        );
+
         assert_eq!(
             canonical_type("json", "json", None, None, None, false),
             CanonicalType::Json

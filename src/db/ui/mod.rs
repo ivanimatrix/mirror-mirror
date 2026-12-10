@@ -4,32 +4,38 @@
 //! ejecuta en un runtime Tokio o en hilos de fondo. La interfaz solo consume
 //! eventos y dibuja las filas visibles de la grilla.
 
-pub mod conn_modal;
-pub mod data_grid;
-pub mod schema_view;
 mod apply;
+pub mod conn_modal;
 mod data;
+pub mod data_grid;
 mod manager;
 mod messages;
 mod schema;
+pub mod schema_view;
+mod script_view;
 mod state;
 #[cfg(test)]
 mod tests;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use eframe::egui::{self, RichText, Ui};
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
-use crate::db::diff::{DataDiffEvent, SyncDirection};
+use crate::db::diff::{BlobMode, FilterOperator, KeylessMode, SyncDirection};
 use crate::db::profile::{self, DbProfile};
+use crate::db::report::ReportFormat;
 use crate::highlight;
 use crate::vault::ConnectionProfile;
-use crate::workspace::{DatabaseSide, DatabaseWorkspace};
+use crate::workspace::{
+    DatabaseFilter, DatabaseRecent, DatabaseSession, DatabaseSide, DatabaseTableRule,
+    DatabaseWorkspace,
+};
 
 use apply::{ApplyPrompt, ScriptViewer};
-use state::{DbTab, SideState, TableStatus, UiMsg};
+use state::{DbTab, FilterForm, HostKeyRetry, SideState, TableRule, TableStatus, UiMsg};
 
 pub use conn_modal::{ConnAction, ConnModal, ConnTarget, ConnectionForm, Side};
 pub use data_grid::{DataGridState, DiffFilter};
@@ -49,6 +55,18 @@ pub struct DbUiState {
     table_search: String,
     selected_table: Option<String>,
     manual_key: String,
+    blob_mode: BlobMode,
+    keyless_mode: KeylessMode,
+    trim_trailing_spaces: bool,
+    excluded_columns: BTreeSet<String>,
+    filter_left: FilterForm,
+    filter_right: FilterForm,
+    custom_queries_enabled: bool,
+    left_query: String,
+    right_query: String,
+    table_rules: BTreeMap<String, TableRule>,
+    recent_results: Vec<DatabaseRecent>,
+    report_format: ReportFormat,
     status: String,
     error: Option<String>,
     running: bool,
@@ -56,7 +74,6 @@ pub struct DbUiState {
     rx: Receiver<UiMsg>,
     tx: Sender<UiMsg>,
     runtime: Option<Runtime>,
-    data_rx: Option<tokio::sync::mpsc::Receiver<DataDiffEvent>>,
     script: Option<ScriptViewer>,
     apply_prompt: Option<ApplyPrompt>,
     /// Contador de tareas para descartar resultados obsoletos tras cancelar.
@@ -73,6 +90,8 @@ pub struct DbUiState {
     manager_test_profile: Option<String>,
     manager_test_task: Option<u64>,
     manager_delete: Option<usize>,
+    /// Clave de host desconocida pendiente de aprobación y acción a reintentar.
+    host_key_approval: Option<(crate::ssh::HostKeyInfo, HostKeyRetry)>,
     /// Última versión conocida de cada perfil guardado, por identificador.
     profile_versions: std::collections::HashMap<String, String>,
     open_requested: bool,
@@ -109,6 +128,18 @@ impl DbUiState {
             table_search: String::new(),
             selected_table: None,
             manual_key: String::new(),
+            blob_mode: BlobMode::Hash,
+            keyless_mode: KeylessMode::Exact,
+            trim_trailing_spaces: false,
+            excluded_columns: BTreeSet::new(),
+            filter_left: FilterForm::default(),
+            filter_right: FilterForm::default(),
+            custom_queries_enabled: false,
+            left_query: String::new(),
+            right_query: String::new(),
+            table_rules: BTreeMap::new(),
+            recent_results: Vec::new(),
+            report_format: ReportFormat::Html,
             status: "Elige o crea una conexión a cada lado y pulsa «Conectar y comparar esquema»."
                 .to_string(),
             error: None,
@@ -117,7 +148,6 @@ impl DbUiState {
             rx,
             tx,
             runtime: None,
-            data_rx: None,
             script: None,
             apply_prompt: None,
             task_seq: 0,
@@ -133,6 +163,7 @@ impl DbUiState {
             manager_test_profile: None,
             manager_test_task: None,
             manager_delete: None,
+            host_key_approval: None,
             profile_versions: std::collections::HashMap::new(),
             open_requested: false,
             #[cfg(test)]
@@ -156,6 +187,7 @@ impl DbUiState {
         self.modal_window_for(ctx, false);
         self.script_window(ctx);
         self.apply_window(ctx);
+        self.host_key_window(ctx);
     }
 
     /// Perfiles guardados (sin secretos), para el gestor unificado.
@@ -165,9 +197,27 @@ impl DbUiState {
 
     /// Instantánea de las dos conexiones configuradas para un workspace.
     pub fn workspace_snapshot(&self) -> DatabaseWorkspace {
+        let mut rules = self
+            .table_rules
+            .iter()
+            .map(|(name, rule)| (name.clone(), rule_to_workspace(rule)))
+            .collect::<BTreeMap<_, _>>();
+        if let Some((name, rule)) = self.current_table_rule() {
+            rules.insert(name, rule_to_workspace(&rule));
+        }
+        let recent = self.recent_results.iter().take(20).cloned().collect();
         DatabaseWorkspace {
             left: self.workspace_side(&self.left),
             right: self.workspace_side(&self.right),
+            session: DatabaseSession {
+                table: self.selected_table.clone(),
+                direction: match self.direction {
+                    SyncDirection::LeftToRight => "left_to_right".to_string(),
+                    SyncDirection::RightToLeft => "right_to_left".to_string(),
+                },
+                table_rules: rules,
+                recent,
+            },
         }
     }
 
@@ -196,6 +246,20 @@ impl DbUiState {
         let mut warnings = Vec::new();
         self.restore_workspace_side(true, workspace.left.as_ref(), &mut warnings);
         self.restore_workspace_side(false, workspace.right.as_ref(), &mut warnings);
+        self.direction = match workspace.session.direction.as_str() {
+            "right_to_left" => SyncDirection::RightToLeft,
+            _ => SyncDirection::LeftToRight,
+        };
+        self.table_rules = workspace
+            .session
+            .table_rules
+            .iter()
+            .map(|(name, rule)| (name.clone(), rule_from_workspace(rule)))
+            .collect();
+        self.recent_results = workspace.session.recent.iter().take(20).cloned().collect();
+        self.selected_table = workspace.session.table.clone();
+        let selected = self.selected_table.clone();
+        self.load_table_rule(selected.as_deref());
         self.status =
             "Workspace restaurado: revisa las conexiones y pulsa «Conectar y comparar esquema»."
                 .to_string();
@@ -325,5 +389,97 @@ impl DbUiState {
             DbTab::Schema => self.schema_tab(ui),
             DbTab::Data => self.data_tab(ui),
         }
+    }
+}
+
+fn blob_mode_key(mode: BlobMode) -> &'static str {
+    match mode {
+        BlobMode::Exclude => "exclude",
+        BlobMode::Size => "size",
+        BlobMode::Hash => "hash",
+        BlobMode::Full => "full",
+    }
+}
+
+fn blob_mode_from_key(value: &str) -> BlobMode {
+    match value {
+        "exclude" => BlobMode::Exclude,
+        "size" => BlobMode::Size,
+        "full" => BlobMode::Full,
+        _ => BlobMode::Hash,
+    }
+}
+
+fn keyless_mode_key(mode: KeylessMode) -> &'static str {
+    match mode {
+        KeylessMode::Exact => "exact",
+        KeylessMode::Checksum => "checksum",
+    }
+}
+
+fn keyless_mode_from_key(value: &str) -> KeylessMode {
+    match value {
+        "checksum" => KeylessMode::Checksum,
+        _ => KeylessMode::Exact,
+    }
+}
+
+fn filter_to_workspace(filter: &FilterForm) -> DatabaseFilter {
+    DatabaseFilter {
+        column: filter.column.clone(),
+        operator: filter.operator.label().to_string(),
+        value: filter.value.clone(),
+    }
+}
+
+fn filter_from_workspace(filter: &DatabaseFilter) -> FilterForm {
+    let operator = [
+        FilterOperator::Eq,
+        FilterOperator::NotEq,
+        FilterOperator::Less,
+        FilterOperator::LessEq,
+        FilterOperator::Greater,
+        FilterOperator::GreaterEq,
+        FilterOperator::Like,
+        FilterOperator::IsNull,
+        FilterOperator::IsNotNull,
+    ]
+    .into_iter()
+    .find(|operator| operator.label() == filter.operator)
+    .unwrap_or(FilterOperator::Eq);
+    FilterForm {
+        column: filter.column.clone(),
+        operator,
+        value: filter.value.clone(),
+    }
+}
+
+fn rule_to_workspace(rule: &TableRule) -> DatabaseTableRule {
+    DatabaseTableRule {
+        manual_key: rule.manual_key.clone(),
+        blob_mode: blob_mode_key(rule.blob_mode).to_string(),
+        keyless_mode: keyless_mode_key(rule.keyless_mode).to_string(),
+        trim_trailing_spaces: rule.trim_trailing_spaces,
+        excluded_columns: rule.excluded_columns.iter().cloned().collect(),
+        filter_left: filter_to_workspace(&rule.filter_left),
+        filter_right: filter_to_workspace(&rule.filter_right),
+        custom_queries_enabled: rule.custom_queries_enabled,
+        left_query: rule.left_query.clone(),
+        right_query: rule.right_query.clone(),
+    }
+}
+
+fn rule_from_workspace(rule: &DatabaseTableRule) -> TableRule {
+    TableRule {
+        manual_key: rule.manual_key.clone(),
+        blob_mode: blob_mode_from_key(&rule.blob_mode),
+        keyless_mode: keyless_mode_from_key(&rule.keyless_mode),
+        trim_trailing_spaces: rule.trim_trailing_spaces,
+        excluded_columns: rule.excluded_columns.iter().cloned().collect(),
+        filter_left: filter_from_workspace(&rule.filter_left),
+        filter_right: filter_from_workspace(&rule.filter_right),
+        custom_queries_enabled: rule.custom_queries_enabled,
+        left_query: rule.left_query.clone(),
+        right_query: rule.right_query.clone(),
     }
 }

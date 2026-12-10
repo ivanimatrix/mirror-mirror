@@ -286,7 +286,7 @@ pub(crate) fn describe_profile(p: &Profile, branch: &Option<String>) -> String {
 pub fn branch_of(cfg: &SourceCfg, spec: &Option<Spec>) -> Option<String> {
     match spec {
         Some(Spec::Git { dir, branch })
-            if cfg.kind == SrcKind::Local && PathBuf::from(cfg.path.trim()) == *dir =>
+            if cfg.kind == SrcKind::Local && Path::new(cfg.path.trim()) == dir.as_path() =>
         {
             Some(branch.clone())
         }
@@ -330,10 +330,7 @@ pub(crate) fn diff_indices(
         .iter()
         .enumerate()
         .filter(|(_, e)| {
-            if e.is_dir || e.status == Status::Same || is_hidden(e) || !side_matches(e, side) {
-                return false;
-            }
-            true
+            !e.is_dir && e.status != Status::Same && !is_hidden(e) && side_matches(e, side)
         })
         .map(|(i, _)| i)
         .collect()

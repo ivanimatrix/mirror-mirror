@@ -403,6 +403,7 @@ mod tests {
                 }],
                 indexes: BTreeMap::<String, Index>::new(),
                 constraints: BTreeMap::new(),
+                extras: crate::db::model::TableExtras::default(),
                 definition: Some(ddl.to_string()),
             },
         );

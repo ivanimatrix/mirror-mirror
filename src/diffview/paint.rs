@@ -1,8 +1,8 @@
 use super::paint_events::apply_events;
 use super::paint_helpers::{paint_hbar, paint_line, wrapped_selection_rects};
 use super::{
-    col_to_x, expanded_col, original_col, word_bounds, wrapped_job, x_to_col,
-    DiffAction, DiffView, Ev, Item, Kind, Search, DEFAULT_DIFF_ROW_H, GUTTER,
+    col_to_x, expanded_col, original_col, word_bounds, wrapped_job, x_to_col, DiffAction, DiffView,
+    Ev, Item, Kind, Search, DEFAULT_DIFF_ROW_H, GUTTER,
 };
 use crate::icons::{paint_icon, Icon};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
@@ -29,7 +29,11 @@ pub fn paint_diff_with_font(
     let editable = d.editable_now();
     let fg = ui.visuals().text_color();
     let dim = ui.visuals().weak_text_color();
-    let acc = if dark { Color32::from_rgb(79, 134, 247) } else { Color32::from_rgb(45, 100, 220) };
+    let acc = if dark {
+        Color32::from_rgb(79, 134, 247)
+    } else {
+        Color32::from_rgb(45, 100, 220)
+    };
     let row_h = (DEFAULT_DIFF_ROW_H + (font.size - 13.0) * 1.5).max(DEFAULT_DIFF_ROW_H);
     let a = if dark { 58 } else { 55 };
     let red = Color32::from_rgba_unmultiplied(255, 80, 80, a);
@@ -52,7 +56,11 @@ pub fn paint_diff_with_font(
     // Hay que registrar el foco como un widget de este fotograma; si no, egui lo
     // descarta al final del pase y el teclado deja de llegar al editor.
     let editor_rect = ui.available_rect_before_wrap();
-    let _focus_slot = ui.interact(editor_rect, focus_id, egui::Sense::focusable_noninteractive());
+    let _focus_slot = ui.interact(
+        editor_rect,
+        focus_id,
+        egui::Sense::focusable_noninteractive(),
+    );
     if d.focus_editor {
         ui.memory_mut(|m| m.request_focus(focus_id));
         d.focus_editor = false;
@@ -76,7 +84,12 @@ pub fn paint_diff_with_font(
     d.handle_editor_keys(ui, focused && editable);
     // Ancho real de una celda alineada al píxel. `glyph_width` devuelve el avance
     // sin redondear y acumulaba un desfase del cursor a lo largo de la línea.
-    let cw = ui.fonts(|f| f.layout_no_wrap("0000".to_owned(), font.clone(), Color32::WHITE).size().x / 4.0);
+    let cw = ui.fonts(|f| {
+        f.layout_no_wrap("0000".to_owned(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+            / 4.0
+    });
 
     let mut act = DiffAction::default();
     let mut evs: Vec<Ev> = Vec::new();
@@ -119,12 +132,11 @@ pub fn paint_diff_with_font(
                 None => {
                     let wrap_h = |text: Option<&str>| -> f32 {
                         match text {
-                            Some(t) if !t.is_empty() => ui
-                                .fonts(|f| {
-                                    f.layout_job(wrapped_job(t, font, Color32::WHITE, ww))
-                                })
-                                .size()
-                                .y,
+                            Some(t) if !t.is_empty() => {
+                                ui.fonts(|f| f.layout_job(wrapped_job(t, font, Color32::WHITE, ww)))
+                                    .size()
+                                    .y
+                            }
                             _ => 0.0,
                         }
                     };
@@ -257,11 +269,18 @@ pub fn paint_diff_with_font(
                                     ui.allocate_exact_size(vec2(row_w, h), Sense::click());
                                 let p = ui.painter().clone();
                                 let a = if resp.hovered() { 44 } else { 24 };
-                                p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(128, 128, 128, a));
+                                p.rect_filled(
+                                    rect,
+                                    0.0,
+                                    Color32::from_rgba_unmultiplied(128, 128, 128, a),
+                                );
                                 p.text(
                                     pos2(ui.clip_rect().center().x, rect.center().y),
                                     Align2::CENTER_CENTER,
-                                    format!("···  {} líneas iguales (clic para mostrarlas)  ···", end - start),
+                                    format!(
+                                        "···  {} líneas iguales (clic para mostrarlas)  ···",
+                                        end - start
+                                    ),
                                     FontId::proportional(12.0),
                                     dim,
                                 );
@@ -272,14 +291,19 @@ pub fn paint_diff_with_font(
                             }
                         };
                         let row = &dv.rows[i];
-                        let sense = if editable { Sense::click_and_drag() } else { Sense::hover() };
-                        let (rect, resp) =
-                            ui.allocate_exact_size(vec2(row_w, h), sense);
+                        let sense = if editable {
+                            Sense::click_and_drag()
+                        } else {
+                            Sense::hover()
+                        };
+                        let (rect, resp) = ui.allocate_exact_size(vec2(row_w, h), sense);
                         let p = ui.painter().clone();
                         let w = (rect.width() - gut) / 2.0;
                         let lr = Rect::from_min_size(rect.min, vec2(w, h));
-                        let gr = Rect::from_min_size(pos2(rect.min.x + w, rect.min.y), vec2(gut, h));
-                        let rr = Rect::from_min_size(pos2(rect.min.x + w + gut, rect.min.y), vec2(w, h));
+                        let gr =
+                            Rect::from_min_size(pos2(rect.min.x + w, rect.min.y), vec2(gut, h));
+                        let rr =
+                            Rect::from_min_size(pos2(rect.min.x + w + gut, rect.min.y), vec2(w, h));
                         let (lbg, rbg) = match row.kind {
                             Kind::Same => (Color32::TRANSPARENT, Color32::TRANSPARENT),
                             Kind::Changed => (red, green),
@@ -289,12 +313,16 @@ pub fn paint_diff_with_font(
                         let app_l = row.l.is_some_and(|n| dv.applied_l.contains(&(n - 1)));
                         let app_r = row.r.is_some_and(|n| dv.applied_r.contains(&(n - 1)));
                         let sp_l = if dv.highlight {
-                            row.l.and_then(|n| dv.spans_l.get(n - 1)).and_then(|o| o.as_ref())
+                            row.l
+                                .and_then(|n| dv.spans_l.get(n - 1))
+                                .and_then(|o| o.as_ref())
                         } else {
                             None
                         };
                         let sp_r = if dv.highlight {
-                            row.r.and_then(|n| dv.spans_r.get(n - 1)).and_then(|o| o.as_ref())
+                            row.r
+                                .and_then(|n| dv.spans_r.get(n - 1))
+                                .and_then(|o| o.as_ref())
                         } else {
                             None
                         };
@@ -311,7 +339,9 @@ pub fn paint_diff_with_font(
                             if dv.caret.left != left_side {
                                 continue;
                             }
-                            let Some((l1, c1, l2, c2)) = sel else { continue };
+                            let Some((l1, c1, l2, c2)) = sel else {
+                                continue;
+                            };
                             let Some(text) = text else { continue };
                             let Some(n) = line_no else { continue };
                             let l0 = n - 1;
@@ -329,12 +359,8 @@ pub fn paint_diff_with_font(
                                 (0, len)
                             };
                             if let Some(ww) = wrap_w {
-                                let galley = p.layout_job(wrapped_job(
-                                    text,
-                                    font,
-                                    Color32::WHITE,
-                                    ww,
-                                ));
+                                let galley =
+                                    p.layout_job(wrapped_job(text, font, Color32::WHITE, ww));
                                 let ea = expanded_col(text, a);
                                 let eb = expanded_col(text, b);
                                 let pc = p.with_clip_rect(pane);
@@ -362,30 +388,73 @@ pub fn paint_diff_with_font(
                                 );
                             }
                         }
-                        paint_line(&p, lr, lbg, lno.zip(ltxt), app_l, sp_l, dark, fg, dim, font, text_off, wrap_w, x_off);
-                        paint_line(&p, rr, rbg, rno.zip(rtxt), app_r, sp_r, dark, fg, dim, font, text_off, wrap_w, x_off);
+                        paint_line(
+                            &p,
+                            lr,
+                            lbg,
+                            lno.zip(ltxt),
+                            app_l,
+                            sp_l,
+                            dark,
+                            fg,
+                            dim,
+                            font,
+                            text_off,
+                            wrap_w,
+                            x_off,
+                        );
+                        paint_line(
+                            &p,
+                            rr,
+                            rbg,
+                            rno.zip(rtxt),
+                            app_r,
+                            sp_r,
+                            dark,
+                            fg,
+                            dim,
+                            font,
+                            text_off,
+                            wrap_w,
+                            x_off,
+                        );
                         // Coincidencias de la búsqueda (amarillo) y línea a la que se saltó (contorno)
                         let found = |s: &Search, row: usize| -> (bool, bool) {
                             if !s.open || s.query.is_empty() {
                                 return (false, false);
                             }
                             let hit = s.matches.binary_search(&row).is_ok();
-                            let cur = s.cur.and_then(|c| s.matches.get(c)).is_some_and(|&r| r == row);
+                            let cur = s
+                                .cur
+                                .and_then(|c| s.matches.get(c))
+                                .is_some_and(|&r| r == row);
                             (hit, cur)
                         };
                         for (pane, search) in [(lr, &dv.search_l), (rr, &dv.search_r)] {
                             let (hit, cur) = found(search, i);
                             if hit {
                                 let a = if cur { 150 } else { 70 };
-                                p.rect_filled(pane, 0.0, Color32::from_rgba_unmultiplied(255, 205, 0, a));
+                                p.rect_filled(
+                                    pane,
+                                    0.0,
+                                    Color32::from_rgba_unmultiplied(255, 205, 0, a),
+                                );
                                 if cur {
-                                    p.rect_stroke(pane, 0.0, Stroke::new(1.5_f32, Color32::from_rgb(255, 190, 0)));
+                                    p.rect_stroke(
+                                        pane,
+                                        0.0,
+                                        Stroke::new(1.5_f32, Color32::from_rgb(255, 190, 0)),
+                                    );
                                 }
                             }
                         }
                         if let Some((side_left, mrow)) = dv.goto_mark {
                             if mrow == i {
-                                p.rect_stroke(if side_left { lr } else { rr }, 0.0, Stroke::new(2.0_f32, acc));
+                                p.rect_stroke(
+                                    if side_left { lr } else { rr },
+                                    0.0,
+                                    Stroke::new(2.0_f32, acc),
+                                );
                             }
                         }
                         if let Some((s, e)) = cur_hunk {
@@ -394,12 +463,30 @@ pub fn paint_diff_with_font(
                                 let c = Color32::from_rgb(240, 160, 40);
                                 let h = rect.height();
                                 p.rect_filled(Rect::from_min_size(rect.min, vec2(2.0, h)), 0.0, c);
-                                p.rect_filled(Rect::from_min_size(pos2(rect.right() - 2.0, rect.top()), vec2(2.0, h)), 0.0, c);
+                                p.rect_filled(
+                                    Rect::from_min_size(
+                                        pos2(rect.right() - 2.0, rect.top()),
+                                        vec2(2.0, h),
+                                    ),
+                                    0.0,
+                                    c,
+                                );
                                 if i == s {
-                                    p.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)), 0.0, c);
+                                    p.rect_filled(
+                                        Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)),
+                                        0.0,
+                                        c,
+                                    );
                                 }
                                 if i + 1 == e {
-                                    p.rect_filled(Rect::from_min_size(pos2(rect.left(), rect.bottom() - 2.0), vec2(rect.width(), 2.0)), 0.0, c);
+                                    p.rect_filled(
+                                        Rect::from_min_size(
+                                            pos2(rect.left(), rect.bottom() - 2.0),
+                                            vec2(rect.width(), 2.0),
+                                        ),
+                                        0.0,
+                                        c,
+                                    );
                                 }
                             }
                         }
@@ -458,7 +545,11 @@ pub fn paint_diff_with_font(
                         }
 
                         if row.kind != Kind::Same {
-                            p.rect_filled(gr, 0.0, Color32::from_rgba_unmultiplied(128, 128, 128, 14));
+                            p.rect_filled(
+                                gr,
+                                0.0,
+                                Color32::from_rgba_unmultiplied(128, 128, 128, 14),
+                            );
                         }
 
                         // Clic y arrastre: cursor de texto, o selección de filas en el
@@ -474,8 +565,9 @@ pub fn paint_diff_with_font(
                         }) {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
                         }
-                        let (shift, cmd) = ui.input(|inp| (inp.modifiers.shift, inp.modifiers.command));
-                        let on_left = press.map_or(true, |pp| pp.x < rect.center().x);
+                        let (shift, cmd) =
+                            ui.input(|inp| (inp.modifiers.shift, inp.modifiers.command));
+                        let on_left = press.is_none_or(|pp| pp.x < rect.center().x);
                         let in_gutter = press.is_some_and(|pp| {
                             gr.contains(pp)
                                 || (pp.x >= lr.left() && pp.x < lr.left() + 44.0)
@@ -494,12 +586,7 @@ pub fn paint_diff_with_font(
                             let (n, t) = line.zip(text)?;
                             let col = if let Some(ww) = wrap_w {
                                 let galley = ui.fonts(|f| {
-                                    f.layout_job(wrapped_job(
-                                        t,
-                                        font,
-                                        Color32::WHITE,
-                                        ww,
-                                    ))
+                                    f.layout_job(wrapped_job(t, font, Color32::WHITE, ww))
                                 });
                                 let local = vec2(
                                     pos.x - (pane.left() + text_off),
@@ -508,11 +595,7 @@ pub fn paint_diff_with_font(
                                 let cur = galley.cursor_from_pos(local);
                                 original_col(t, cur.ccursor.index)
                             } else {
-                                x_to_col(
-                                    t,
-                                    pos.x - (pane.left() + text_off) + x_off,
-                                    cw,
-                                )
+                                x_to_col(t, pos.x - (pane.left() + text_off) + x_off, cw)
                             };
                             Some((left_side, n - 1, col))
                         };
@@ -565,14 +648,20 @@ pub fn paint_diff_with_font(
                         resp.context_menu(|ui| {
                             let has = dv.selection_has_changes();
                             if ui
-                                .add_enabled(has && can_r, egui::Button::new("Pasar selección a la derecha"))
+                                .add_enabled(
+                                    has && can_r,
+                                    egui::Button::new("Pasar selección a la derecha"),
+                                )
                                 .clicked()
                             {
                                 act.apply_sel = Some(true);
                                 ui.close_menu();
                             }
                             if ui
-                                .add_enabled(has && can_l, egui::Button::new("Pasar selección a la izquierda"))
+                                .add_enabled(
+                                    has && can_l,
+                                    egui::Button::new("Pasar selección a la izquierda"),
+                                )
                                 .clicked()
                             {
                                 act.apply_sel = Some(false);
@@ -582,20 +671,48 @@ pub fn paint_diff_with_font(
 
                         // Flechas para pasar el bloque completo
                         if let Ok(h) = dv.hunks.binary_search_by_key(&i, |h| h.0) {
-                            let b_right = Rect::from_min_size(pos2(gr.left() + 3.0, gr.top() + 1.0), vec2(24.0, row_h - 2.0));
-                            let b_left = Rect::from_min_size(pos2(gr.left() + 31.0, gr.top() + 1.0), vec2(24.0, row_h - 2.0));
+                            let b_right = Rect::from_min_size(
+                                pos2(gr.left() + 3.0, gr.top() + 1.0),
+                                vec2(24.0, row_h - 2.0),
+                            );
+                            let b_left = Rect::from_min_size(
+                                pos2(gr.left() + 31.0, gr.top() + 1.0),
+                                vec2(24.0, row_h - 2.0),
+                            );
                             let btns = [
-                                (b_right, Icon::ArrowR, true, can_r, "Pasar este bloque a la derecha"),
-                                (b_left, Icon::ArrowL, false, can_l, "Pasar este bloque a la izquierda"),
+                                (
+                                    b_right,
+                                    Icon::ArrowR,
+                                    true,
+                                    can_r,
+                                    "Pasar este bloque a la derecha",
+                                ),
+                                (
+                                    b_left,
+                                    Icon::ArrowL,
+                                    false,
+                                    can_l,
+                                    "Pasar este bloque a la izquierda",
+                                ),
                             ];
                             for (r, glyph, to_right, enabled, tip) in btns {
-                                let sense = if enabled { Sense::click() } else { Sense::hover() };
-                                let bresp = ui.interact(r, ui.id().with(("hunk", i, to_right)), sense);
+                                let sense = if enabled {
+                                    Sense::click()
+                                } else {
+                                    Sense::hover()
+                                };
+                                let bresp =
+                                    ui.interact(r, ui.id().with(("hunk", i, to_right)), sense);
                                 let hot = enabled && bresp.hovered();
                                 let fill = if hot {
                                     acc
                                 } else {
-                                    Color32::from_rgba_unmultiplied(128, 128, 128, if enabled { 60 } else { 20 })
+                                    Color32::from_rgba_unmultiplied(
+                                        128,
+                                        128,
+                                        128,
+                                        if enabled { 60 } else { 20 },
+                                    )
                                 };
                                 p.rect_filled(r, 4.0, fill);
                                 paint_icon(
@@ -629,8 +746,20 @@ pub fn paint_diff_with_font(
             pos2(bar_rect.left() + pane_avail + gut, bar_rect.top()),
             vec2(pane_avail, bar_h),
         );
-        paint_hbar(ui, left_rect, &mut d.h_off, max_off, ui.id().with("hbar_izq"));
-        paint_hbar(ui, right_rect, &mut d.h_off, max_off, ui.id().with("hbar_der"));
+        paint_hbar(
+            ui,
+            left_rect,
+            &mut d.h_off,
+            max_off,
+            ui.id().with("hbar_izq"),
+        );
+        paint_hbar(
+            ui,
+            right_rect,
+            &mut d.h_off,
+            max_off,
+            ui.id().with("hbar_der"),
+        );
     }
 
     d.view_first = seen_first;

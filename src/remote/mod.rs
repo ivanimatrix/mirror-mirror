@@ -3,7 +3,7 @@
 use crate::analysis::FileStat;
 use crate::scan::Meta;
 use git2::{BranchType, ObjectType, Oid, Repository, TreeWalkMode, TreeWalkResult};
-use ssh2::{CheckResult, KnownHostFileKind, Session, Sftp};
+use ssh2::{Session, Sftp};
 use std::collections::BTreeMap;
 use std::convert::TryFrom;
 use std::fs;
@@ -43,6 +43,8 @@ pub struct ConnInfo {
     pub key_path: String,
     pub passphrase: String,
     pub remote_path: String,
+    /// FTPS: negociar TLS explícito antes de autenticar. Solo afecta a FTP.
+    pub secure: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -89,7 +91,8 @@ impl Spec {
                 c.remote_path.trim_start_matches('/')
             ),
             Spec::Ftp(c) => format!(
-                "ftp://{}@{}:{}/{}",
+                "{}://{}@{}:{}/{}",
+                if c.secure { "ftps" } else { "ftp" },
                 c.user,
                 c.host,
                 c.port,
@@ -200,61 +203,6 @@ fn too_big(max: u64) -> String {
         "Archivo demasiado grande (>{} MB) para la vista de texto",
         max / (1024 * 1024)
     )
-}
-
-/// Carpeta de inicio del usuario. En Windows se prefiere `USERPROFILE` porque
-/// `HOME` puede venir de Git Bash/MSYS con una ruta tipo `/c/Users/...`, que no
-/// es la misma que usa OpenSSH para `~/.ssh/known_hosts`.
-fn home() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        let raw = std::env::var_os("USERPROFILE")
-            .filter(|v| !v.is_empty())
-            .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()))
-            .or_else(
-                || match (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH")) {
-                    (Some(drive), Some(path)) if !drive.is_empty() && !path.is_empty() => {
-                        let mut full = drive;
-                        full.push(path);
-                        Some(full)
-                    }
-                    _ => None,
-                },
-            );
-        return raw.map(|p| normalize_windows_home(PathBuf::from(p)));
-    }
-    #[cfg(not(windows))]
-    {
-        std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    }
-}
-
-/// Convierte una ruta de Git Bash (`/c/Users/...`) en una ruta de Windows.
-#[cfg(windows)]
-fn normalize_windows_home(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    let bytes = text.as_bytes();
-    if bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b'/' {
-        let drive = (bytes[1] as char).to_ascii_uppercase();
-        let rest = text[3..].replace('/', "\\");
-        return PathBuf::from(format!("{drive}:\\{rest}"));
-    }
-    path
-}
-
-fn known_hosts_path() -> Option<PathBuf> {
-    home().map(|h| h.join(".ssh").join("known_hosts"))
-}
-
-fn expand(p: &str) -> PathBuf {
-    if let Some(rest) = p.strip_prefix("~/") {
-        if let Some(h) = home() {
-            return h.join(rest);
-        }
-    }
-    PathBuf::from(p)
 }
 
 /// Une una raíz remota con una ruta relativa usando siempre '/'.

@@ -538,9 +538,9 @@ pub struct UpdateUi {
     startup_checked: bool,
     close_now: bool,
 }
-mod ui;
 #[cfg(test)]
 mod tests;
+mod ui;
 
 impl Default for UpdateUi {
     fn default() -> Self {

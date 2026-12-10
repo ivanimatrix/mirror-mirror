@@ -30,6 +30,7 @@ impl App {
             auth: c.auth,
             key_path: c.key_path.clone(),
             passphrase: c.passphrase.clone(),
+            secure: c.secure,
             path: path.clone(),
             path_edit: path,
             rows: Vec::new(),

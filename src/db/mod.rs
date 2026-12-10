@@ -13,17 +13,21 @@ pub mod error;
 pub mod introspect;
 pub mod model;
 pub mod profile;
+pub mod report;
+pub mod sql_script;
 pub mod ui;
 
-pub use connection::{DbPool, DbPoolInner, SshTunnelGuard};
+pub use connection::{ApplyOutcome, ApplyStatus, DbPool, DbPoolInner, SshTunnelGuard};
 pub use diff::{
-    build_plan, data_diff_channel, hash_values, run_data_diff, spawn_data_diff, CellDiff,
-    ChecksumStats, DataDiffEvent, DataDiffOptions, DataDiffPlan, DataSide, DiffColumn, DiffMode,
-    DiffSide, DiffStats, KeyColumn, RowDiff, StreamRow,
+    build_plan, data_diff_channel, hash_values, run_data_diff, spawn_data_diff, BlobMode, CellDiff,
+    ChecksumStats, CustomQueries, DataDiffEvent, DataDiffOptions, DataDiffPlan, DataSide,
+    DiffColumn, DiffMode, DiffSide, DiffStats, DiffStore, FilterCondition, FilterOperator,
+    FilterValue, KeyColumn, KeylessMode, ResolvedFilter, RowDiff, StoreFilter, StreamRow,
 };
 pub use diff::{diff_introspectors, diff_schemas, SchemaDiffResult, TableChange};
 pub use diff::{
-    generate_ddl_script, generate_dml_script, generate_sync_script, DmlScriptBuilder,
+    generate_ddl_script, generate_dml_script, generate_sync_script, plan_ddl, write_ddl_script,
+    DdlOperation, DdlPlan, DmlScriptBuilder, FileSink, RiskCounts, RiskLevel, ScriptSink,
     SyncDirection, SyncOptions, SyncScript, DEFAULT_INSERT_BATCH_SIZE,
 };
 pub use error::DbError;

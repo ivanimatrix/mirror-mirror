@@ -28,6 +28,17 @@ impl App {
                 )
                 .weak(),
             );
+            ui.separator();
+            ui.menu_button("Herramientas", |ui| {
+                if ui.button("Comparar binarios (hexadecimal)…").clicked() {
+                    self.tools.hex_open = true;
+                    ui.close_menu();
+                }
+                if ui.button("Comparar imágenes…").clicked() {
+                    self.tools.image_open = true;
+                    ui.close_menu();
+                }
+            });
         });
         ui.add_space(2.0);
 

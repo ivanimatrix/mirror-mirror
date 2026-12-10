@@ -98,7 +98,9 @@ impl SecretStore {
 
     fn memory(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, String>> {
         // Un pánico previo no debe impedir seguir usando el respaldo en memoria.
-        self.memory.lock().unwrap_or_else(|poison| poison.into_inner())
+        self.memory
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     fn entry(&self, account: &str) -> Result<keyring::Entry, VaultError> {
@@ -106,9 +108,7 @@ impl SecretStore {
     }
 
     fn system_store(&self, account: &str, secret: &str) -> Result<(), VaultError> {
-        self.entry(account)?
-            .set_password(secret)
-            .map_err(classify)
+        self.entry(account)?.set_password(secret).map_err(classify)
     }
 
     fn system_load(&self, account: &str) -> Result<Option<String>, VaultError> {
@@ -130,7 +130,8 @@ impl SecretStore {
     /// devuelve [`VaultError::Unavailable`] para que la interfaz avise.
     pub fn store(&self, account: &str, secret: &str) -> Result<(), VaultError> {
         if self.memory_only {
-            self.memory().insert(account.to_string(), secret.to_string());
+            self.memory()
+                .insert(account.to_string(), secret.to_string());
             return Ok(());
         }
         match self.system_store(account, secret) {
@@ -142,7 +143,8 @@ impl SecretStore {
                 // Respaldo seguro: el secreto sigue disponible en esta sesión,
                 // pero nunca se escribe en disco.
                 self.degraded.store(true, Ordering::Relaxed);
-                self.memory().insert(account.to_string(), secret.to_string());
+                self.memory()
+                    .insert(account.to_string(), secret.to_string());
                 Err(error)
             }
         }
@@ -195,12 +197,8 @@ impl SecretStore {
 fn classify(error: keyring::Error) -> VaultError {
     match error {
         keyring::Error::NoEntry => VaultError::Backend("no hay ninguna credencial guardada".into()),
-        keyring::Error::PlatformFailure(reason) => {
-            VaultError::Unavailable(reason.to_string())
-        }
-        keyring::Error::NoStorageAccess(reason) => {
-            VaultError::Unavailable(reason.to_string())
-        }
+        keyring::Error::PlatformFailure(reason) => VaultError::Unavailable(reason.to_string()),
+        keyring::Error::NoStorageAccess(reason) => VaultError::Unavailable(reason.to_string()),
         other => VaultError::Backend(other.to_string()),
     }
 }
@@ -287,7 +285,10 @@ mod tests {
     fn las_claves_conservan_el_formato_historico() {
         assert_eq!(site_key("producción"), "sitio:producción");
         assert_eq!(session_key("mi sesión", "izq"), "sesion:mi sesión:izq");
-        assert_eq!(database_key("perfil-1", "db-password"), "db:perfil-1:db-password");
+        assert_eq!(
+            database_key("perfil-1", "db-password"),
+            "db:perfil-1:db-password"
+        );
     }
 
     #[test]

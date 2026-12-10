@@ -13,7 +13,7 @@ use sqlx::{Row, TypeInfo, ValueRef};
 use crate::db::model::{normalize_f64, CanonicalType, CanonicalValue};
 use crate::db::DbError;
 
-use super::DataDiffOptions;
+use super::{BlobMode, DataDiffOptions};
 
 fn canonical_text(value: String) -> CanonicalValue {
     CanonicalValue::Text(value.into_boxed_str())
@@ -21,17 +21,27 @@ fn canonical_text(value: String) -> CanonicalValue {
 
 fn canonical_blob(value: Vec<u8>, options: &DataDiffOptions) -> CanonicalValue {
     let byte_len = value.len() as u64;
-    if byte_len > options.blob_threshold as u64 {
-        // Auditoría 2.4: SQLx ya materializa el blob para poder decodificarlo,
-        // pero la fila canónica solo conserva longitud y digest (40 bytes); el
-        // Vec se libera al terminar. Se usa la API incremental de BLAKE3 para
-        // no crear una copia adicional del búfer.
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(&value);
-        let hash = *hasher.finalize().as_bytes();
-        CanonicalValue::LargeBlob { byte_len, hash }
-    } else {
-        CanonicalValue::Bytes(value.into_boxed_slice())
+    let summarize = byte_len > options.blob_threshold as u64;
+    match options.blob_mode {
+        // El contenido completo se conserva; el usuario aceptó el coste.
+        BlobMode::Full | BlobMode::Exclude => CanonicalValue::Bytes(value.into_boxed_slice()),
+        BlobMode::Size if summarize => {
+            // No se calcula ningún hash: dos BLOB del mismo tamaño se
+            // consideran iguales. La variante propia hace visible en la grilla
+            // y en el script que el contenido no se comparó.
+            CanonicalValue::LargeBlobSize { byte_len }
+        }
+        BlobMode::Hash if summarize => {
+            // Auditoría 2.4: SQLx ya materializa el blob para poder decodificarlo,
+            // pero la fila canónica solo conserva longitud y digest (40 bytes); el
+            // Vec se libera al terminar. Se usa la API incremental de BLAKE3 para
+            // no crear una copia adicional del búfer.
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(&value);
+            let hash = *hasher.finalize().as_bytes();
+            CanonicalValue::LargeBlob { byte_len, hash }
+        }
+        _ => CanonicalValue::Bytes(value.into_boxed_slice()),
     }
 }
 
@@ -194,7 +204,7 @@ fn decode_postgres_fallback(
                 return Ok(canonical_time(value));
             }
         }
-        CanonicalType::TimestampUtc => {
+        CanonicalType::Timestamp | CanonicalType::TimestampUtc => {
             if let Ok(Some(value)) = row.try_get::<Option<NaiveDateTime>, _>(index) {
                 return Ok(canonical_datetime(value));
             }
@@ -363,7 +373,7 @@ fn decode_mysql_fallback(
                 return Ok(canonical_time(value));
             }
         }
-        CanonicalType::TimestampUtc => {
+        CanonicalType::Timestamp | CanonicalType::TimestampUtc => {
             if let Ok(Some(value)) = row.try_get::<Option<DateTime<Utc>>, _>(index) {
                 return Ok(CanonicalValue::TimestampMicros(value.timestamp_micros()));
             }
@@ -483,12 +493,14 @@ fn decode_sqlite_text(
                 ))),
             }
         }
-        CanonicalType::TimestampUtc => match parse_sqlite_datetime(&text) {
-            Some(value) => Ok(canonical_datetime(value)),
-            None => Err(DbError::DataDiff(format!(
-                "fecha/hora inválida en la columna índice {index}: {text}"
-            ))),
-        },
+        CanonicalType::Timestamp | CanonicalType::TimestampUtc => {
+            match parse_sqlite_datetime(&text) {
+                Some(value) => Ok(canonical_datetime(value)),
+                None => Err(DbError::DataDiff(format!(
+                    "fecha/hora inválida en la columna índice {index}: {text}"
+                ))),
+            }
+        }
         CanonicalType::Decimal { .. } => {
             let value = text.parse::<BigDecimal>().map_err(|error| {
                 DbError::DataDiff(format!(
@@ -563,7 +575,7 @@ fn decode_sqlite_fallback(
                 return Ok(canonical_time(value));
             }
         }
-        CanonicalType::TimestampUtc => {
+        CanonicalType::Timestamp | CanonicalType::TimestampUtc => {
             if let Ok(Some(value)) = row.try_get::<Option<NaiveDateTime>, _>(index) {
                 return Ok(canonical_datetime(value));
             }

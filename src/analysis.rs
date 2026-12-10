@@ -10,7 +10,11 @@ pub enum Eol {
     Lf,
     Crlf,
     Cr,
-    Mixto { lf: usize, crlf: usize, cr: usize },
+    Mixto {
+        lf: usize,
+        crlf: usize,
+        cr: usize,
+    },
 }
 
 impl Eol {
@@ -104,7 +108,12 @@ impl FileInfo {
         };
         let final_newline = matches!(bytes.last(), Some(b'\n') | Some(b'\r'));
         let breaks = lf + crlf + cr;
-        let lines = breaks + if bytes.is_empty() || final_newline { 0 } else { 1 };
+        let lines = breaks
+            + if bytes.is_empty() || final_newline {
+                0
+            } else {
+                1
+            };
         stat.size = bytes.len() as u64;
         FileInfo {
             stat,

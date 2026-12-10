@@ -98,6 +98,7 @@ impl App {
                 && site.user == info.user
                 && site.remote_path == info.remote_path
                 && site.port.parse::<u16>().ok() == Some(info.port)
+                && (kind != "ftp" || site.secure == info.secure)
         }) {
             return ConnectionProfile::from_site(site);
         }
@@ -130,6 +131,7 @@ impl App {
                 port: info.port,
                 user: info.user.clone(),
                 remote_path: info.remote_path.clone(),
+                secure: info.secure,
                 remember_secret: false,
             })
         }

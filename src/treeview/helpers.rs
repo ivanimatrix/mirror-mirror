@@ -33,13 +33,11 @@ pub(crate) fn tree_side(
     link: &mut Option<PathBuf>,
     font: &FontId,
     row_h: f32,
-    #[cfg(test)]
-    dbg_rows: &mut Vec<egui::Rect>,
+    #[cfg(test)] dbg_rows: &mut Vec<egui::Rect>,
 ) {
     let dark = ui.visuals().dark_mode;
     // Búsqueda por ruta de la entrada comparada, sin recorrer `entries` por fila.
-    let by_rel: HashMap<&Path, &Entry> =
-        entries.iter().map(|e| (e.rel.as_path(), e)).collect();
+    let by_rel: HashMap<&Path, &Entry> = entries.iter().map(|e| (e.rel.as_path(), e)).collect();
     let query = filter.trim().to_lowercase();
     let text_filter = !query.is_empty();
     let filtering = text_filter || only_diff;
@@ -158,11 +156,7 @@ pub(crate) fn tree_side(
                         );
                     }
                     if let Some(branch) = &info.branch {
-                        ui.label(
-                            RichText::new(format!("rama {branch}"))
-                                .weak()
-                                .size(10.0),
-                        );
+                        ui.label(RichText::new(format!("rama {branch}")).weak().size(10.0));
                     }
                     if t.gitignore.is_some() {
                         ui.checkbox(
@@ -190,7 +184,11 @@ pub(crate) fn tree_side(
                 .truncate(),
             );
             if let Some(e) = &t.error {
-                ui.label(RichText::new(e).color(warn_color(ui.visuals().dark_mode)).size(11.0));
+                ui.label(
+                    RichText::new(e)
+                        .color(warn_color(ui.visuals().dark_mode))
+                        .size(11.0),
+                );
             }
         });
 
@@ -256,7 +254,12 @@ pub(crate) fn tree_side(
                         p.rect_filled(
                             rect,
                             0.0,
-                            egui::Color32::from_rgba_unmultiplied(128, 128, 128, if dark { 22 } else { 30 }),
+                            egui::Color32::from_rgba_unmultiplied(
+                                128,
+                                128,
+                                128,
+                                if dark { 22 } else { 30 },
+                            ),
                         );
                     }
                     if selected.contains(&r.rel) {
@@ -340,13 +343,14 @@ pub(crate) fn tree_side(
                     let on_tri = |side: egui::Rect| -> bool {
                         let x0 = side.left() + 2.0 + r.depth as f32 * TREE_INDENT;
                         let x1 = side.left() + 28.0 + r.depth as f32 * TREE_INDENT;
-                        ui.input(|inp| inp.pointer.interact_pos()).is_some_and(|pp| {
-                            egui::Rect::from_min_max(
-                                egui::pos2(x0, side.top()),
-                                egui::pos2(x1, side.bottom()),
-                            )
-                            .contains(pp)
-                        })
+                        ui.input(|inp| inp.pointer.interact_pos())
+                            .is_some_and(|pp| {
+                                egui::Rect::from_min_max(
+                                    egui::pos2(x0, side.top()),
+                                    egui::pos2(x1, side.bottom()),
+                                )
+                                .contains(pp)
+                            })
                     };
                     if resp.clicked() {
                         let cmd = ui.input(|i| i.modifiers.command);
@@ -354,12 +358,9 @@ pub(crate) fn tree_side(
                         if r.is_dir && on_tri(rect) {
                             toggle = Some(r.rel.clone());
                         } else if shift {
-                            let ai = anchor
-                                .as_ref()
-                                .filter(|(l, _)| *l == left)
-                                .and_then(|(_, arel)| {
-                                    visible.iter().position(|&vi| &t.rows[vi].rel == arel)
-                                });
+                            let ai = anchor.as_ref().filter(|(l, _)| *l == left).and_then(
+                                |(_, arel)| visible.iter().position(|&vi| &t.rows[vi].rel == arel),
+                            );
                             match ai.and_then(|ai| {
                                 visible.iter().position(|&vi| vi == i).map(|ci| (ai, ci))
                             }) {
@@ -434,10 +435,7 @@ pub(crate) fn tree_side(
                             "Copiar a la izquierda"
                         };
                         if ui
-                            .add_enabled(
-                                can_other && in_this,
-                                egui::Button::new(copy_label),
-                            )
+                            .add_enabled(can_other && in_this, egui::Button::new(copy_label))
                             .clicked()
                         {
                             actions.copy = Some(left);
@@ -494,10 +492,7 @@ pub(crate) fn tree_side(
                         }
                         ui.separator();
                         if ui
-                            .add_enabled(
-                                can_this,
-                                egui::Button::new("Renombrar…"),
-                            )
+                            .add_enabled(can_this, egui::Button::new("Renombrar…"))
                             .clicked()
                         {
                             let name = r
@@ -531,10 +526,7 @@ pub(crate) fn tree_side(
                                 ui.close_menu();
                             }
                             if ui
-                                .add_enabled(
-                                    can_this,
-                                    egui::Button::new("Borrar solo este…"),
-                                )
+                                .add_enabled(can_this, egui::Button::new("Borrar solo este…"))
                                 .clicked()
                             {
                                 actions.manage = Some(ManagePrompt {
@@ -549,10 +541,7 @@ pub(crate) fn tree_side(
                                 ui.close_menu();
                             }
                         } else if ui
-                            .add_enabled(
-                                can_this,
-                                egui::Button::new("Borrar…"),
-                            )
+                            .add_enabled(can_this, egui::Button::new("Borrar…"))
                             .clicked()
                         {
                             actions.manage = Some(ManagePrompt {
@@ -575,10 +564,7 @@ pub(crate) fn tree_side(
                             ui.close_menu();
                         }
                         if ui
-                            .add_enabled(
-                                !entries.is_empty(),
-                                egui::Button::new("Sincronización…"),
-                            )
+                            .add_enabled(!entries.is_empty(), egui::Button::new("Sincronización…"))
                             .clicked()
                         {
                             actions.sync = true;

@@ -52,7 +52,7 @@ También se puede generar desde el repositorio:
 ```bash
 cd packaging/debian
 dpkg-buildpackage -us -uc -b
-# Genera ../mirror-mirror_0.1.0-1_amd64.deb
+# Genera ../mirror-mirror_0.9.4-1_amd64.deb
 ```
 O con `cargo-bundle`:
 ```bash
@@ -101,7 +101,7 @@ Requiere:
 ```bash
 hdiutil create -volname "Mirror Mirror" \
   -srcfolder "target/release/bundle/macos/MirrorMirror.app" \
-  -ov -format UDZO "MirrorMirror-0.1.0-macos.dmg"
+  -ov -format UDZO "MirrorMirror-0.9.4-macos.dmg"
 ```
 
 ### Firmar y notarizar (requiere Apple Developer Program)
@@ -117,7 +117,7 @@ export APPLE_APP_SPECIFIC_PASSWORD="xxxx-xxxx-xxxx-xxxx"
 
 packaging/macos/sign_and_notarize.sh \
   "target/release/bundle/macos/MirrorMirror.app" \
-  "MirrorMirror-0.1.0-macos.dmg" \
+  "MirrorMirror-0.9.4-macos.dmg" \
   "target/release/mirror-mirror"
 ```
 
@@ -162,7 +162,26 @@ muestra “Editor desconocido” y puede impedir la instalación.
 
 ---
 
-## CI/CD — GitHub Actions (`.github/workflows/release.yml`)
+## CI/CD — GitHub Actions
+
+### Integración continua (`.github/workflows/ci.yml`)
+
+En cada push a `main`/`master` y en Pull Requests:
+
+1. `cargo fmt --all --check`.
+2. `cargo check --locked`, `cargo test --locked` y
+   `cargo clippy --locked --all-targets -- -D warnings` en Linux, Windows y
+   macOS.
+3. Job independiente de integración SQL con PostgreSQL 16, MySQL 8 y
+   MariaDB 10.11.
+4. Job adicional con MySQL 5.7 para las versiones antiguas declaradas
+   compatibles.
+
+Las comprobaciones básicas no dependen de servicios externos. Los tests SQL
+usan `MIRROR_TEST_PG_URL`, `MIRROR_TEST_MYSQL_URL` y
+`MIRROR_TEST_MARIADB_URL`, y se omiten si no existen.
+
+### Release (`.github/workflows/release.yml`)
 
 Al pushear una etiqueta `v*`:
 1. Compila en **Linux (x86_64)**, **macOS (universal)** y **Windows (x64)**
@@ -256,7 +275,7 @@ signtool verify /pa /v MirrorMirror-<versión>-windows-setup.exe
 - [ ] Actualizar `packaging/debian/changelog`
 - [ ] Generar `assets/mirror-mirror.icns` en macOS
 - [ ] (Opcional) Configurar los secrets de firma en GitHub Actions
-- [ ] Tag: `git tag v0.1.0 && git push origin v0.1.0`
+- [ ] Tag: `git tag v0.9.4 && git push origin v0.9.4`
 - [ ] Verificar GitHub Actions y que las firmas se validen
 - [ ] Probar instaladores en VMs limpias
 - [ ] Publicar en Flathub, AUR, Homebrew, Chocolatey, Scoop, Winget
@@ -267,9 +286,26 @@ signtool verify /pa /v MirrorMirror-<versión>-windows-setup.exe
 
 | Plataforma | Requisitos |
 |------------|------------|
-| Linux | GTK 3, libdbus, keyring (GNOME Keyring / KWallet / secret-service) |
-| macOS | 10.15+ (Catalina) |
-| Windows | Windows 10/11 x64 (sin VC++ Redist) |
+| Linux | GTK 3, OpenSSL 3, libssh2, D-Bus y un servicio de llavero (GNOME Keyring / KWallet / secret-service) |
+| macOS | 10.15+ (Catalina); llavero del sistema |
+| Windows | Windows 10/11 x64, sin VC++ Redist; Administrador de credenciales |
+
+SQLite se compila incluido (`sqlite-bundled`). PostgreSQL y MySQL/MariaDB se
+conectan por red y no requieren bibliotecas cliente adicionales.
+
+## Compilar y probar desde el código
+
+Requisitos de compilación: **Rust 1.88+** y las dependencias de sistema de la
+tabla anterior. En Debian/Ubuntu:
+
+```bash
+sudo apt install build-essential cmake pkg-config libssl-dev libssh2-1-dev \
+  libgtk-3-dev libdbus-1-dev
+cargo build --release --locked
+cargo test --locked
+```
+
+Mediciones reproducibles: `docs/PERFORMANCE.md`.
 
 ---
 

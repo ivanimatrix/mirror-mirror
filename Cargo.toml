@@ -2,8 +2,13 @@
 name = "mirror-mirror"
 version = "0.9.4"
 edition = "2021"
-description = "Comparador open source de carpetas y archivos con soporte de ramas git"
+rust-version = "1.88"
+description = "Comparador open source de carpetas, archivos, ramas Git, servidores SFTP/FTP y bases de datos (PostgreSQL, MySQL/MariaDB y SQLite)"
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/ivanimatrix/mirror-mirror"
+keywords = ["diff", "compare", "ssh", "ftp", "database"]
+categories = ["command-line-utilities", "development-tools", "gui"]
 # Icono de la aplicación (Windows .ico, macOS .icns, Linux .png)
 # El .icns se genera en macOS con: iconutil -c icns assets/icon.iconset
 # include = ["assets/icon.ico", "assets/icon.iconset", "assets/icon.svg"]  # opcional para distribución
@@ -16,7 +21,7 @@ similar = "2"
 walkdir = "2"
 chrono = "0.4"
 ssh2 = "0.9"        # SFTP (libssh2)
-suppaftp = "6"      # FTP
+suppaftp = { version = "6", features = ["native-tls"] }      # FTP y FTPS (TLS explícito)
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Resaltado de sintaxis (motor de expresiones regulares en Rust puro)
@@ -31,10 +36,12 @@ ignore = "0.4.35"
 # Lectura del nombre de familia de las fuentes del sistema para el árbol.
 ttf-parser = "0.25"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "mysql", "sqlite", "sqlite-bundled", "chrono", "bigdecimal", "uuid", "json"] }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "net", "io-util", "macros", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "net", "io-util", "macros", "time", "signal"] }
 async-trait = "0.1"
 futures = "0.3"
 blake3 = "1.8"
+# Huella SHA-256 de las claves de host SSH en formato OpenSSH (base64 sin relleno).
+base64 = "0.22"
 thiserror = "2.0"
 bigdecimal = "0.4"
 tokio-util = { version = "0.7", features = ["rt"] }
@@ -80,7 +87,7 @@ name = "Mirror Mirror"
 identifier = "org.mirror_mirror.MirrorMirror"
 version = "0.9.4"
 authors = ["Ivan Imatrix <ivan@example.com>"]
-description = "Comparador de carpetas y archivos (local, SFTP, FTP, Git)"
+description = "Comparador de carpetas, archivos, Git, SFTP/FTP y bases de datos (PostgreSQL, MySQL/MariaDB y SQLite)"
 license = "MIT"
 license-file = "LICENSE"
 categories = ["public.utilities", "public.developer.tools"]

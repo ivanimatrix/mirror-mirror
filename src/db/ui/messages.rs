@@ -3,15 +3,14 @@
 use std::time::Duration;
 
 use eframe::egui;
-use tokio::sync::mpsc::error::TryRecvError as TokioTryRecvError;
 
-use crate::db::diff::DataDiffEvent;
 use crate::db::profile::{self, DbProfile, SecretKind};
 use crate::db::DbError;
 
+use super::apply::ScriptViewer;
 use super::conn_modal::ConnTarget;
 use super::schema::{build_tables, default_schema, preferred_table};
-use super::state::{DbTab, TableStatus, UiMsg};
+use super::state::{DbTab, HostKeyRetry, TableStatus, UiMsg};
 use super::DbUiState;
 
 impl DbUiState {
@@ -24,43 +23,79 @@ impl DbUiState {
         self.modal = None;
         self.script = None;
         self.apply_prompt = None;
+        self.host_key_approval = None;
         if !was_running {
             self.status = "Listo para comparar.".to_string();
         }
     }
 
-    /// Procesa los eventos pendientes de las tareas de fondo.
-    pub fn poll(&mut self, ctx: &egui::Context) {
-        // Primero se vacían los lotes de datos: el mensaje final puede llegar
-        // antes que el último `Finished` y no debe dejar filas sin consumir.
-        let mut disconnected = false;
-        let mut processed = 0usize;
-        if let Some(receiver) = self.data_rx.as_mut() {
-            while processed < 64 {
-                match receiver.try_recv() {
-                    Ok(DataDiffEvent::Chunk(rows)) => {
-                        self.grid.push_rows(rows);
-                        processed += 1;
+    /// Ventana de confirmación de una clave de host SSH desconocida.
+    ///
+    /// Muestra la huella SHA-256 y exige una aprobación explícita antes de
+    /// guardarla en `known_hosts`. Si el usuario cancela, no se conecta.
+    pub(super) fn host_key_window(&mut self, ctx: &egui::Context) {
+        let Some((info, _)) = self.host_key_approval.clone() else {
+            return;
+        };
+        let mut approve = false;
+        let mut cancel = false;
+        let mut open = true;
+        egui::Window::new("Clave de host SSH desconocida")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_max_width(520.0);
+                ui.label(info.prompt_message());
+                ui.add_space(8.0);
+                egui::Grid::new("host-key-fingerprint")
+                    .num_columns(2)
+                    .spacing([12.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.label("Servidor:");
+                        ui.monospace(crate::ssh::host_entry(&info.host, info.port));
+                        ui.end_row();
+                        ui.label("Tipo de clave:");
+                        ui.monospace(&info.key_type);
+                        ui.end_row();
+                        ui.label("Huella SHA-256:");
+                        ui.monospace(&info.fingerprint);
+                        ui.end_row();
+                    });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cancelar").clicked() {
+                        cancel = true;
                     }
-                    Ok(DataDiffEvent::Checksum(stats)) => {
-                        self.grid.checksum = Some(stats);
+                    if ui.button("Confiar en esta clave y conectar").clicked() {
+                        approve = true;
                     }
-                    Ok(DataDiffEvent::Finished(stats)) => {
-                        self.grid.finish(stats);
-                    }
-                    Err(TokioTryRecvError::Empty) => break,
-                    Err(TokioTryRecvError::Disconnected) => {
-                        disconnected = true;
-                        break;
-                    }
-                }
+                });
+            });
+        if cancel || !open {
+            self.host_key_approval = None;
+            self.error =
+                Some("Conexión cancelada: la clave del servidor no fue aprobada.".to_string());
+            return;
+        }
+        if approve {
+            let Some((info, retry)) = self.host_key_approval.take() else {
+                return;
+            };
+            crate::ssh::approve(&info);
+            match retry {
+                HostKeyRetry::Introspect => self.start_introspection(ctx),
+                HostKeyRetry::Test(side, profile) => self.start_test(side, *profile, ctx),
             }
         }
-        if disconnected {
-            self.data_rx = None;
-            self.running = false;
-        }
+    }
 
+    /// Procesa los eventos pendientes de las tareas de fondo.
+    ///
+    /// Los lotes del data diff ya no llegan aquí: la tarea de fondo los inserta
+    /// en el almacén temporal y notifica solo progreso y resultado final.
+    pub fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(message) = self.rx.try_recv() {
             self.handle_message(message);
         }
@@ -71,10 +106,7 @@ impl DbUiState {
             self.status = "Cambios aplicados. Actualizando el esquema…".to_string();
         }
 
-        if self.data_rx.is_some() {
-            // Hay más lotes pendientes: no se espera a la siguiente entrada.
-            ctx.request_repaint_after(Duration::from_millis(10));
-        } else if self.running || self.left.busy || self.right.busy {
+        if self.running || self.left.busy || self.right.busy {
             ctx.request_repaint_after(Duration::from_millis(60));
         }
     }
@@ -96,10 +128,8 @@ impl DbUiState {
                         modal.testing = false;
                         modal.test_result = Some(match &result {
                             Ok(probe) => {
-                                let version = probe
-                                    .version
-                                    .as_deref()
-                                    .unwrap_or("versión desconocida");
+                                let version =
+                                    probe.version.as_deref().unwrap_or("versión desconocida");
                                 Ok(format!(
                                     "Conexión correcta · {version} · {} esquema(s).",
                                     probe.schemas.len()
@@ -122,10 +152,7 @@ impl DbUiState {
                             );
                         }
                         state.error = None;
-                        let version = state
-                            .version
-                            .as_deref()
-                            .unwrap_or("versión desconocida");
+                        let version = state.version.as_deref().unwrap_or("versión desconocida");
                         state.status = format!(
                             "Conexión correcta - {version} - {} esquema(s)",
                             state.schemas.len()
@@ -138,6 +165,16 @@ impl DbUiState {
                         state.status.clear();
                         state.error = Some(error.clone());
                         self.status = format!("{}: {error}", side.label());
+                        if let Some(info) = crate::ssh::parse_host_key_approval(&error) {
+                            let retry = self
+                                .side_ref(side)
+                                .test_profile
+                                .clone()
+                                .map(|profile| HostKeyRetry::Test(side, Box::new(profile)));
+                            if let Some(retry) = retry {
+                                self.host_key_approval = Some((info, retry));
+                            }
+                        }
                     }
                 }
             }
@@ -179,11 +216,21 @@ impl DbUiState {
                             &introspection.result,
                         );
                         self.right.tables = self.left.tables.clone();
-                        self.selected_table = preferred_table(
+                        self.save_current_table_rule();
+                        let requested = self.selected_table.clone();
+                        let preferred = preferred_table(
                             &self.left.tables,
                             &introspection.left_meta,
                             &introspection.right_meta,
                         );
+                        self.selected_table = requested
+                            .filter(|name| {
+                                introspection.left_meta.tables.contains_key(name)
+                                    || introspection.right_meta.tables.contains_key(name)
+                            })
+                            .or(preferred);
+                        let selected_rule_table = self.selected_table.clone();
+                        self.load_table_rule(selected_rule_table.as_deref());
                         self.load_schema_view();
                         self.grid.clear(None);
                         self.tab = DbTab::Schema;
@@ -205,6 +252,9 @@ impl DbUiState {
                     Err(error) => {
                         self.left.introspector = None;
                         self.right.introspector = None;
+                        if let Some(info) = crate::ssh::parse_host_key_approval(&error) {
+                            self.host_key_approval = Some((info, HostKeyRetry::Introspect));
+                        }
                         self.error = Some(error.clone());
                         self.status = error;
                     }
@@ -219,6 +269,26 @@ impl DbUiState {
                 match result {
                     Ok(stats) => {
                         self.grid.finish(stats);
+                        if let Some(table) = self.selected_table.clone() {
+                            let recent = crate::workspace::DatabaseRecent {
+                                table: table.clone(),
+                                at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+                                mode: match stats.mode {
+                                    crate::db::diff::DiffMode::Merge => "merge",
+                                    crate::db::diff::DiffMode::Exact => "exacto",
+                                    crate::db::diff::DiffMode::Checksum => "checksum",
+                                }
+                                .to_string(),
+                                identical_rows: stats.identical_rows,
+                                left_only: stats.left_only,
+                                right_only: stats.right_only,
+                                modified: stats.modified,
+                                checksum_equal: self.grid.checksum.map(|checksum| checksum.equal),
+                            };
+                            self.recent_results.retain(|item| item.table != table);
+                            self.recent_results.insert(0, recent);
+                            self.recent_results.truncate(20);
+                        }
                         self.error = None;
                         self.status = format!(
                             "Comparación de datos completada: {} diferencia(s).",
@@ -232,6 +302,40 @@ impl DbUiState {
                     }
                 }
             }
+            UiMsg::DataProgress {
+                task,
+                left_only,
+                right_only,
+                modified,
+            } => {
+                if self.data_task != Some(task) {
+                    return;
+                }
+                self.grid.update_progress(left_only, right_only, modified);
+                if self.status.is_empty() {
+                    self.status = "Comparando datos…".to_string();
+                }
+            }
+            UiMsg::DataChecksum { task, stats } => {
+                if self.data_task != Some(task) {
+                    return;
+                }
+                self.grid.checksum = Some(stats);
+            }
+            UiMsg::ScriptReady { result } => {
+                self.running = false;
+                match result {
+                    Ok(file) => {
+                        self.script = Some(ScriptViewer::new(file));
+                        self.error = None;
+                        self.status = "Script generado. Revísalo antes de ejecutarlo.".to_string();
+                    }
+                    Err(error) => {
+                        self.error = Some(error.clone());
+                        self.status = error;
+                    }
+                }
+            }
             UiMsg::Applied { task, result } => {
                 if self.apply_task != Some(task) {
                     return;
@@ -239,9 +343,17 @@ impl DbUiState {
                 self.apply_task = None;
                 self.running = false;
                 match result {
-                    Ok(()) => {
-                        self.error = None;
-                        self.status = "Cambios aplicados. Actualizando el esquema…".to_string();
+                    Ok(outcome) => {
+                        let summary = outcome.describe();
+                        if outcome.is_success() {
+                            self.error = None;
+                            self.status = format!("{summary} Actualizando el esquema…");
+                        } else {
+                            self.error = Some(summary.clone());
+                            self.status = summary;
+                        }
+                        // Incluso un fallo puede haber dejado cambios
+                        // parciales: se refresca el esquema real.
                         self.refresh_after_apply = true;
                     }
                     Err(error) => {
@@ -307,6 +419,19 @@ impl DbUiState {
                         self.status = message.unwrap_or_else(|_| {
                             format!("Conexión correcta · {} esquema(s).", probe.schemas.len())
                         });
+                    }
+                    Err(error) => {
+                        self.error = Some(error.clone());
+                        self.status = error;
+                    }
+                }
+            }
+            UiMsg::ReportSaved(result) => {
+                self.running = false;
+                match result {
+                    Ok(text) => {
+                        self.error = None;
+                        self.status = format!("Informe guardado: {text}");
                     }
                     Err(error) => {
                         self.error = Some(error.clone());

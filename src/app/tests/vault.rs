@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
-use super::common::*;
 use super::super::*;
+use super::common::*;
 use crate::profiles::Profile;
 use crate::scan::{Entry, Meta, Status};
 use std::path::PathBuf;

@@ -54,13 +54,15 @@ impl DbIntrospector {
     pub async fn server_version(&self) -> Result<String, DbError> {
         match &self.inner {
             IntrospectorKind::Postgres(introspector) => {
-                let version: String =
-                    sqlx::query_scalar("SHOW server_version").fetch_one(introspector.pool()).await?;
+                let version: String = sqlx::query_scalar("SHOW server_version")
+                    .fetch_one(introspector.pool())
+                    .await?;
                 Ok(format!("PostgreSQL {version}"))
             }
             IntrospectorKind::MySql(introspector) => {
-                let version: String =
-                    sqlx::query_scalar("SELECT VERSION()").fetch_one(introspector.pool()).await?;
+                let version: String = sqlx::query_scalar("SELECT VERSION()")
+                    .fetch_one(introspector.pool())
+                    .await?;
                 let lower = version.to_ascii_lowercase();
                 let engine = if lower.contains("mariadb") {
                     "MariaDB"

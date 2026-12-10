@@ -35,9 +35,26 @@ pub(super) async fn run_checksum(
     let left_types = plan.types(DiffSide::Left);
     let right_types = plan.types(DiffSide::Right);
 
-    let left_checksum = checksum_side(left, &left_sql, &left_types, options, cancel, &tx).await?;
-    let right_checksum =
-        checksum_side(right, &right_sql, &right_types, options, cancel, &tx).await?;
+    let left_checksum = checksum_side(
+        left,
+        &left_sql,
+        &left_types,
+        options,
+        &plan.filter_values(DiffSide::Left),
+        cancel,
+        &tx,
+    )
+    .await?;
+    let right_checksum = checksum_side(
+        right,
+        &right_sql,
+        &right_types,
+        options,
+        &plan.filter_values(DiffSide::Right),
+        cancel,
+        &tx,
+    )
+    .await?;
     let equal = left_checksum.matches(&right_checksum);
     let left_count = left_checksum.count;
     let right_count = right_checksum.count;
@@ -61,15 +78,17 @@ pub(super) async fn run_checksum(
     Ok(stats)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn checksum_side(
     side: &DataSide,
     sql: &str,
     types: &[CanonicalType],
     options: &DataDiffOptions,
+    values: &[&super::FilterValue],
     cancel: &CancellationToken,
     tx: &mpsc::Sender<DataDiffEvent>,
 ) -> Result<ChecksumAccumulator, DbError> {
-    let mut stream = side.stream(sql);
+    let mut stream = side.stream(sql, values)?;
     let mut accumulator = ChecksumAccumulator::default();
 
     // Auditoría 2.4: memoria constante. Solo vive `values` (la fila actual) y
@@ -176,6 +195,11 @@ fn hash_value(hasher: &mut blake3::Hasher, value: &CanonicalValue) {
             hasher.update(&[7]);
             hasher.update(&byte_len.to_le_bytes());
             hasher.update(hash);
+        }
+        CanonicalValue::LargeBlobSize { byte_len } => {
+            // Etiqueta distinta: el tamaño no se presenta como contenido igual.
+            hasher.update(&[9]);
+            hasher.update(&byte_len.to_le_bytes());
         }
         CanonicalValue::TimestampMicros(value) => {
             hasher.update(&[8]);

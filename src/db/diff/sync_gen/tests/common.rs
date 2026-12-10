@@ -4,8 +4,8 @@ use crate::db::diff::data_diff::{
     hash_values, DataDiffOptions, DataDiffPlan, DiffColumn, DiffMode, KeyColumn, StreamRow,
 };
 use crate::db::model::{
-    CanonicalType, CanonicalValue, Column, Constraint, DbEngine, Index, SchemaMeta, Table,
-    TableKind,
+    CanonicalType, CanonicalValue, Column, Constraint, DbEngine, Index, IndexColumn, IndexOrigin,
+    SchemaMeta, Table, TableExtras, TableKind,
 };
 
 pub(super) fn col(
@@ -44,6 +44,7 @@ pub(super) fn table(
             .into_iter()
             .map(|constraint| (constraint.name.clone(), constraint))
             .collect(),
+        extras: TableExtras::default(),
         definition: None,
     }
 }
@@ -89,8 +90,11 @@ pub(super) fn users_schema(engine: DbEngine, schema_name: &str) -> SchemaMeta {
             vec![Index {
                 name: "ux_users_email".to_string(),
                 unique: true,
-                columns: vec!["email".to_string()],
-                partial: false,
+                columns: vec![IndexColumn::column("email")],
+                predicate: None,
+                method: None,
+                include: Vec::new(),
+                origin: IndexOrigin::Index,
             }],
             Vec::new(),
         )],
@@ -133,6 +137,10 @@ pub(super) fn users_plan() -> DataDiffPlan {
         }],
         excluded_left: Vec::new(),
         excluded_right: Vec::new(),
+        excluded_blobs: Vec::new(),
+        excluded_columns: Vec::new(),
+        left_filters: Vec::new(),
+        right_filters: Vec::new(),
         mode: DiffMode::Merge,
         options: DataDiffOptions::default(),
     }

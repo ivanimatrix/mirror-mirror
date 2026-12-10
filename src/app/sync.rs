@@ -88,9 +88,17 @@ impl App {
 
     /// Lanza la ejecución real del plan de sincronización.
     pub(crate) fn start_sync_execute(&mut self, p: &mut SyncPrompt, ctx: &egui::Context) {
-        let Some(plan) = p.plan.take() else {
+        let Some(mut plan) = p.plan.take() else {
             return;
         };
+        // Solo se ejecutan las acciones que el usuario dejó seleccionadas.
+        let selected = plan.selected.clone();
+        let mut index = 0usize;
+        plan.items.retain(|_| {
+            let keep = selected.contains(&index);
+            index += 1;
+            keep
+        });
         let (Some(spec_l), Some(spec_r)) = (self.spec_l.clone(), self.spec_r.clone()) else {
             return;
         };

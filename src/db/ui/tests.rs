@@ -41,6 +41,7 @@ fn meta(names: &[&str]) -> SchemaMeta {
                 }],
                 indexes: BTreeMap::<String, Index>::new(),
                 constraints: BTreeMap::new(),
+                extras: crate::db::model::TableExtras::default(),
                 definition: None,
             },
         );
@@ -157,7 +158,11 @@ fn la_comparacion_muestra_la_version_del_motor() {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(state.schema.is_some(), "la introspección no terminó: {}", state.status);
+    assert!(
+        state.schema.is_some(),
+        "la introspección no terminó: {}",
+        state.status
+    );
     for version in [&state.left.version, &state.right.version] {
         let version = version.as_deref().unwrap_or("");
         assert!(
@@ -377,13 +382,18 @@ fn flujo_sqlite_completo_desde_la_ui() {
         draw_main(&mut state, ctx, &mut open);
     });
 
-    state.generate_script(true);
+    state.generate_script(&ctx, true);
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while std::time::Instant::now() < deadline && state.script.is_none() {
+        state.poll(&ctx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let script = state.script.as_ref().expect("script generado");
-    assert!(script.sql.contains("BEGIN;"));
-    assert!(script.sql.contains("COMMIT;"));
-    assert!(script.sql.contains("INSERT INTO"));
-    assert!(script.sql.contains("UPDATE"));
-    assert!(script.sql.contains("DELETE"));
+    assert!(script.text().contains("BEGIN;"));
+    assert!(script.text().contains("COMMIT;"));
+    assert!(script.text().contains("INSERT INTO"));
+    assert!(script.text().contains("UPDATE"));
+    assert!(script.text().contains("DELETE"));
     let _ = ctx.run(Default::default(), |ctx| {
         draw_main(&mut state, ctx, &mut open);
     });
@@ -734,18 +744,18 @@ fn modal_de_conexion_se_dibuja() {
 
 #[test]
 fn visor_de_script_se_dibuja() {
-    let script = crate::db::diff::SyncScript {
-        sql: "BEGIN;\nCREATE TABLE t (id INT);\nCOMMIT;\n".to_string(),
-        warnings: (0..80)
+    let file = super::apply::ScriptFile::for_tests(
+        "BEGIN;\nCREATE TABLE t (id INT);\nCOMMIT;\n",
+        (0..80)
             .map(|index| format!("advertencia de prueba {index}"))
             .collect(),
-        statements: 1,
-    };
-    let mut viewer = ScriptViewer::new(script);
+        1,
+    );
+    let mut viewer = ScriptViewer::new(file);
     let ctx = egui::Context::default();
     let _ = ctx.run(Default::default(), |ctx| {
         let action = viewer.show(ctx);
         assert!(!action.close);
     });
-    assert!(viewer.line_ranges.len() >= 3);
+    assert!(viewer.line_count() >= 3);
 }

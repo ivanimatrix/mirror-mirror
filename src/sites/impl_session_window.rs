@@ -472,18 +472,9 @@ impl App {
         }
 
         match act {
-            Some(SessionManagerAct::Add) => {
-                self.session_selected = None;
-                self.open_session_editor(None);
-            }
             Some(SessionManagerAct::Edit(i)) => {
                 self.session_selected = Some(i);
                 self.open_session_editor(Some(i));
-            }
-            Some(SessionManagerAct::Delete(i)) => {
-                self.delete_session_at(i);
-                self.session_selected = None;
-                self.session_editor = None;
             }
             Some(SessionManagerAct::Load(i)) => {
                 self.session_manager = false;

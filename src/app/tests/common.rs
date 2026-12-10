@@ -1,7 +1,7 @@
 use super::super::*;
+use super::{egui, App};
 use crate::scan::{Entry, Meta, Status};
 use std::path::PathBuf;
-use super::{egui, App};
 
 pub(super) fn entry(
     rel: &str,
@@ -18,6 +18,7 @@ pub(super) fn entry(
         right,
         status,
         has_diff: status != Status::Same,
+        relocation: None,
     }
 }
 

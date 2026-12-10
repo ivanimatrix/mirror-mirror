@@ -98,7 +98,10 @@ impl App {
                 "Filtra las filas ya cargadas. Ctrl+F abre el buscador de carpetas y archivos.",
             );
             if !self.tree_filter.is_empty()
-                && ui.small_button("×").on_hover_text("Quitar filtro").clicked()
+                && ui
+                    .small_button("×")
+                    .on_hover_text("Quitar filtro")
+                    .clicked()
             {
                 self.tree_filter.clear();
             }
@@ -251,7 +254,9 @@ impl App {
                 });
             if ui
                 .add_enabled(single_both, egui::Button::new("Ver diferencias"))
-                .on_hover_text("Abre la comparación del elemento seleccionado (también Enter o doble clic)")
+                .on_hover_text(
+                    "Abre la comparación del elemento seleccionado (también Enter o doble clic)",
+                )
                 .clicked()
             {
                 if let Some(rel) = self.tree_selected.iter().next().cloned() {
@@ -294,10 +299,8 @@ impl App {
 
         let entries = &self.entries;
         let diffs = paths_with_diffs(entries);
-        let statuses: HashMap<PathBuf, Status> = entries
-            .iter()
-            .map(|e| (e.rel.clone(), e.status))
-            .collect();
+        let statuses: HashMap<PathBuf, Status> =
+            entries.iter().map(|e| (e.rel.clone(), e.status)).collect();
         let can_l = writable_l;
         let can_r = writable_r;
         let info_l = self.tree_pane_info(true);

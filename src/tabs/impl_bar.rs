@@ -32,12 +32,8 @@ impl App {
             });
 
             // Tooltip con las carpetas actualmente comparadas
-            if self.spec_l.is_some() && self.spec_r.is_some() {
-                let tip = format!(
-                    "{}\n{}",
-                    self.spec_l.as_ref().unwrap().describe(),
-                    self.spec_r.as_ref().unwrap().describe()
-                );
+            if let (Some(left), Some(right)) = (&self.spec_l, &self.spec_r) {
+                let tip = format!("{}\n{}", left.describe(), right.describe());
                 if folder_tab_resp.hovered() {
                     folder_tab_resp.clone().on_hover_text(tip);
                 }
@@ -57,9 +53,14 @@ impl App {
             // Dibujar fondo de la pestaña (seleccionada / hover)
             let p = ui.painter();
             let folder_selected = self.active == 0 && !self.db_compare_open;
-            let folder_visuals = ui.style().interact_selectable(&folder_tab_resp, folder_selected);
+            let folder_visuals = ui
+                .style()
+                .interact_selectable(&folder_tab_resp, folder_selected);
             let folder_bg_rect = folder_tab_rect.expand(folder_visuals.expansion);
-            if folder_selected || folder_tab_resp.hovered() || folder_tab_resp.highlighted() || folder_tab_resp.has_focus()
+            if folder_selected
+                || folder_tab_resp.hovered()
+                || folder_tab_resp.highlighted()
+                || folder_tab_resp.has_focus()
             {
                 p.rect(
                     folder_bg_rect,
@@ -74,8 +75,9 @@ impl App {
             let icon_sz = tab_h;
             // Centrar el icono horizontalmente
             let icon_x = folder_tab_rect.center().x - icon_sz / 2.0;
-            let icon_rect = Rect::from_min_size(pos2(icon_x, cy - icon_sz / 2.0), vec2(icon_sz, icon_sz));
-            
+            let icon_rect =
+                Rect::from_min_size(pos2(icon_x, cy - icon_sz / 2.0), vec2(icon_sz, icon_sz));
+
             // Icono de carpeta abierta
             let icon_color = folder_visuals.text_color();
             crate::icons::paint_icon(p, icon_rect, crate::icons::Icon::FolderOpen, icon_color);

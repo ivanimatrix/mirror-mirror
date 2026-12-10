@@ -133,6 +133,9 @@ pub struct FtpProfile {
     pub user: String,
     #[serde(default)]
     pub remote_path: String,
+    /// FTPS: negociar TLS explícito antes de autenticar.
+    #[serde(default)]
+    pub secure: bool,
     #[serde(default)]
     pub remember_secret: bool,
 }
@@ -326,6 +329,7 @@ impl ConnectionProfile {
                 port,
                 user: profile.user.clone(),
                 remote_path: profile.remote_path.clone(),
+                secure: profile.secure,
                 remember_secret: profile.remember_pw,
             }),
             _ => Self::LocalPath {
@@ -337,7 +341,7 @@ impl ConnectionProfile {
 
     /// Vuelve al formato guardado en `sites.json` (solo orígenes de carpeta).
     pub fn to_site(&self) -> Option<Profile> {
-        let (name, kind, path, host, port, user, auth, key_path, remote_path, remember_pw) =
+        let (name, kind, path, host, port, user, auth, key_path, remote_path, secure, remember_pw) =
             match self {
                 Self::LocalPath { meta, path } => (
                     meta.name.clone(),
@@ -350,6 +354,7 @@ impl ConnectionProfile {
                     String::new(),
                     String::new(),
                     false,
+                    false,
                 ),
                 Self::Sftp(profile) => (
                     profile.meta.name.clone(),
@@ -361,6 +366,7 @@ impl ConnectionProfile {
                     profile.auth.as_site_str(),
                     profile.key_path.clone().unwrap_or_default(),
                     profile.remote_path.clone(),
+                    false,
                     profile.remember_secret,
                 ),
                 Self::Ftp(profile) => (
@@ -373,6 +379,7 @@ impl ConnectionProfile {
                     "password",
                     String::new(),
                     profile.remote_path.clone(),
+                    profile.secure,
                     profile.remember_secret,
                 ),
                 Self::GitRepo { .. } | Self::Database(_) => return None,
@@ -387,6 +394,7 @@ impl ConnectionProfile {
             auth: auth.into(),
             key_path,
             remote_path,
+            secure,
             remember_pw,
             group: self.meta().group.clone(),
             color: self.meta().color.clone(),
@@ -511,7 +519,10 @@ mod tests {
         assert_eq!(unified.protocol_label(), "SFTP (SSH)");
         assert_eq!(unified.meta().group, "Producción");
         assert_eq!(unified.meta().color.as_deref(), Some("prod"));
-        assert_eq!(unified.meta().last_used.as_deref(), Some("2026-01-01 10:00"));
+        assert_eq!(
+            unified.meta().last_used.as_deref(),
+            Some("2026-01-01 10:00")
+        );
         assert!(unified.detail().contains("ivan@example.com:2222"));
 
         let restored = unified.to_site().expect("volver a sitio");
@@ -554,8 +565,7 @@ mod tests {
     fn los_perfiles_unificados_sobreviven_el_json() {
         let sftp = ConnectionProfile::from_site(&site());
         let json = serde_json::to_string(&sftp).expect("serializar sitio");
-        let restored: ConnectionProfile =
-            serde_json::from_str(&json).expect("deserializar sitio");
+        let restored: ConnectionProfile = serde_json::from_str(&json).expect("deserializar sitio");
         assert_eq!(restored, sftp);
         assert_eq!(restored.protocol(), "sftp");
         assert_eq!(restored.meta().group, "Producción");

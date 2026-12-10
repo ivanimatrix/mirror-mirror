@@ -10,7 +10,11 @@ impl App {
         // En modo árbol el panel refleja la carpeta del formulario (recién
         // listada), no los orígenes de la comparación anterior, que aún se
         // puede consultar con «Ver la comparación anterior».
-        let listed = if self.tree_mode { cfg.to_spec().ok() } else { None };
+        let listed = if self.tree_mode {
+            cfg.to_spec().ok()
+        } else {
+            None
+        };
         let spec = listed.as_ref().or(spec.as_ref());
         let (protocol, mut path, mut branch) = match spec {
             Some(remote::Spec::Local(p)) => ("LOCAL", p.display().to_string(), None),
@@ -75,7 +79,11 @@ impl App {
             self.tree_gen_r += 1;
             self.tree_gen_r
         };
-        let tree = if left { &mut self.tree_l } else { &mut self.tree_r };
+        let tree = if left {
+            &mut self.tree_l
+        } else {
+            &mut self.tree_r
+        };
         tree.loading = true;
         tree.error = None;
         tree.label = spec.describe();
@@ -138,7 +146,11 @@ impl App {
             if msg.gen != current {
                 continue;
             }
-            let tree = if msg.left { &mut self.tree_l } else { &mut self.tree_r };
+            let tree = if msg.left {
+                &mut self.tree_l
+            } else {
+                &mut self.tree_r
+            };
             tree.loading_dirs.remove(&msg.dir);
             let is_root = msg.dir.as_os_str().is_empty();
             if is_root {
@@ -208,7 +220,11 @@ impl App {
             } else {
                 self.spec_r.as_ref()
             });
-            let tree = if left { &mut self.tree_l } else { &mut self.tree_r };
+            let tree = if left {
+                &mut self.tree_l
+            } else {
+                &mut self.tree_r
+            };
             tree.rows = rows;
             tree.label = label;
             tree.gitignore = gitignore;
@@ -225,7 +241,11 @@ impl App {
     /// Pide en segundo plano el contenido de las carpetas desplegadas que aún
     /// no se han cargado. Así el árbol crece solo cuando el usuario lo pide.
     pub(super) fn ensure_tree_loaded(&mut self, left: bool, ctx: &egui::Context) {
-        let tree = if left { &mut self.tree_l } else { &mut self.tree_r };
+        let tree = if left {
+            &mut self.tree_l
+        } else {
+            &mut self.tree_r
+        };
         if tree.loading {
             return;
         }
@@ -245,11 +265,19 @@ impl App {
         if want.is_empty() {
             return;
         }
-        let spec = if left { self.spec_l.clone() } else { self.spec_r.clone() };
+        let spec = if left {
+            self.spec_l.clone()
+        } else {
+            self.spec_r.clone()
+        };
         let Some(spec) = spec else {
             return;
         };
-        let gen = if left { self.tree_gen_l } else { self.tree_gen_r };
+        let gen = if left {
+            self.tree_gen_l
+        } else {
+            self.tree_gen_r
+        };
         for dir in want {
             tree.loading_dirs.insert(dir.clone());
             let tx = self.tree_tx.clone();

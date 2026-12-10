@@ -56,18 +56,93 @@ impl DataSide {
         }
     }
 
-    pub(super) fn stream(&self, sql: &str) -> RowStream<'_> {
-        match self {
+    pub(super) fn stream(
+        &self,
+        sql: &str,
+        values: &[&super::FilterValue],
+    ) -> Result<RowStream<'_>, DbError> {
+        Ok(match self {
             DataSide::Postgres(pool) => {
-                RowStream::Postgres(sqlx::query(sqlx::AssertSqlSafe(sql.to_owned())).fetch(pool))
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()));
+                for value in values {
+                    query = bind_postgres(query, value);
+                }
+                RowStream::Postgres(query.fetch(pool))
             }
             DataSide::MySql(pool) => {
-                RowStream::MySql(sqlx::query(sqlx::AssertSqlSafe(sql.to_owned())).fetch(pool))
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()));
+                for value in values {
+                    query = bind_mysql(query, value);
+                }
+                RowStream::MySql(query.fetch(pool))
             }
             DataSide::Sqlite(pool) => {
-                RowStream::Sqlite(sqlx::query(sqlx::AssertSqlSafe(sql.to_owned())).fetch(pool))
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()));
+                for value in values {
+                    query = bind_sqlite(query, value);
+                }
+                RowStream::Sqlite(query.fetch(pool))
             }
+        })
+    }
+}
+
+fn bind_postgres<'q>(
+    query: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>,
+    value: &super::FilterValue,
+) -> sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments> {
+    match value {
+        super::FilterValue::Null => query.bind(Option::<String>::None),
+        super::FilterValue::Bool(value) => query.bind(*value),
+        super::FilterValue::Int(value) => query.bind(*value),
+        super::FilterValue::Decimal(value) => query.bind(value.clone()),
+        super::FilterValue::Float(value) => query.bind(*value),
+        super::FilterValue::Text(value) => query.bind(value.clone()),
+        super::FilterValue::Date(value) => query.bind(*value),
+        super::FilterValue::Time(value) => query.bind(*value),
+        super::FilterValue::DateTime(value) => query.bind(*value),
+        super::FilterValue::Uuid(value) => query.bind(*value),
+        super::FilterValue::Json(value) => query.bind(value.clone()),
+    }
+}
+
+fn bind_mysql<'q>(
+    query: sqlx::query::Query<'q, sqlx::MySql, sqlx::mysql::MySqlArguments>,
+    value: &super::FilterValue,
+) -> sqlx::query::Query<'q, sqlx::MySql, sqlx::mysql::MySqlArguments> {
+    match value {
+        super::FilterValue::Null => query.bind(Option::<String>::None),
+        super::FilterValue::Bool(value) => query.bind(*value),
+        super::FilterValue::Int(value) => query.bind(*value),
+        super::FilterValue::Decimal(value) => query.bind(value.clone()),
+        super::FilterValue::Float(value) => query.bind(*value),
+        super::FilterValue::Text(value) => query.bind(value.clone()),
+        super::FilterValue::Date(value) => query.bind(*value),
+        super::FilterValue::Time(value) => query.bind(*value),
+        super::FilterValue::DateTime(value) => query.bind(*value),
+        super::FilterValue::Uuid(value) => query.bind(value.to_string()),
+        super::FilterValue::Json(value) => query.bind(value.clone()),
+    }
+}
+
+fn bind_sqlite<'q>(
+    query: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>,
+    value: &super::FilterValue,
+) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
+    match value {
+        super::FilterValue::Null => query.bind(Option::<String>::None),
+        super::FilterValue::Bool(value) => query.bind(*value),
+        super::FilterValue::Int(value) => query.bind(*value),
+        super::FilterValue::Decimal(value) => query.bind(value.to_string()),
+        super::FilterValue::Float(value) => query.bind(*value),
+        super::FilterValue::Text(value) => query.bind(value.clone()),
+        super::FilterValue::Date(value) => query.bind(value.format("%Y-%m-%d").to_string()),
+        super::FilterValue::Time(value) => query.bind(value.format("%H:%M:%S%.6f").to_string()),
+        super::FilterValue::DateTime(value) => {
+            query.bind(value.format("%Y-%m-%d %H:%M:%S%.6f").to_string())
         }
+        super::FilterValue::Uuid(value) => query.bind(value.to_string()),
+        super::FilterValue::Json(value) => query.bind(value.clone()),
     }
 }
 
@@ -187,6 +262,9 @@ pub async fn run_data_diff(
     match plan.mode {
         DiffMode::Merge => run_merge(&left, &right, &plan, &options, cancel, tx).await,
         DiffMode::Checksum => run_checksum(&left, &right, &plan, &options, cancel, tx).await,
+        DiffMode::Exact => {
+            super::exact::run_exact(&left, &right, &plan, &options, cancel, tx).await
+        }
     }
 }
 
@@ -204,8 +282,8 @@ async fn run_merge(
     let right_types = plan.types(DiffSide::Right);
     let key_indices = plan.key_indices()?;
 
-    let mut left_stream = left.stream(&left_sql);
-    let mut right_stream = right.stream(&right_sql);
+    let mut left_stream = left.stream(&left_sql, &plan.filter_values(DiffSide::Left))?;
+    let mut right_stream = right.stream(&right_sql, &plan.filter_values(DiffSide::Right))?;
     // Auditoría 2.4: solo se retienen la fila actual de cada lado
     // (`current_*`) y la clave anterior por lado (`previous_*`, una fila cada
     // una). En ningún momento se acumula el conjunto completo de filas.
@@ -417,14 +495,14 @@ async fn next_stream_row(
 /// Auditoría 2.4: el búfer nunca supera `chunk_size` elementos; al llenarse se
 /// envía por el canal acotado. La cota global es aproximadamente
 /// `channel_capacity * chunk_size` diferencias en vuelo, no el total de filas.
-struct ChunkSender {
+pub(super) struct ChunkSender {
     tx: mpsc::Sender<DataDiffEvent>,
     buffer: Vec<RowDiff>,
     chunk_size: usize,
 }
 
 impl ChunkSender {
-    fn new(tx: mpsc::Sender<DataDiffEvent>, chunk_size: usize) -> Self {
+    pub(super) fn new(tx: mpsc::Sender<DataDiffEvent>, chunk_size: usize) -> Self {
         let chunk_size = chunk_size.max(1);
         Self {
             tx,
@@ -433,7 +511,7 @@ impl ChunkSender {
         }
     }
 
-    async fn push(&mut self, diff: RowDiff) -> Result<bool, DbError> {
+    pub(super) async fn push(&mut self, diff: RowDiff) -> Result<bool, DbError> {
         self.buffer.push(diff);
         if self.buffer.len() >= self.chunk_size {
             self.flush().await
@@ -442,7 +520,7 @@ impl ChunkSender {
         }
     }
 
-    async fn flush(&mut self) -> Result<bool, DbError> {
+    pub(super) async fn flush(&mut self) -> Result<bool, DbError> {
         if self.buffer.is_empty() {
             return Ok(true);
         }

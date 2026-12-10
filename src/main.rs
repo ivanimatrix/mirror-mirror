@@ -6,25 +6,27 @@ mod dbcompare;
 mod diffview;
 mod gitinfo;
 mod help;
+mod hex_diff;
+mod image_diff;
 pub use mirror_mirror::highlight;
 pub use mirror_mirror::icons;
 pub use mirror_mirror::vault;
 pub use mirror_mirror::workspace;
+pub use mirror_mirror::{fsio, ssh};
 mod preferences;
 pub use mirror_mirror::profiles;
 mod remote;
 mod scan;
 pub mod sites;
 mod structured_diff;
+mod structured_extra;
 mod tabs;
 mod treeview;
 mod update;
 
-use chrono;
 use gitinfo::GitInfo;
 use icons::{icon_button, menu_icon_item, paint_icon, Icon};
 use profiles::{Profile, Session};
-use regex;
 use remote::{Auth, ConnInfo, Fs, Spec, CANCELLED};
 use scan::{Entry, Meta, Status};
 use sites::{SessionEditor, SiteEditor};
@@ -145,6 +147,8 @@ struct App {
     ext_prompt: Option<ExtChange>,
     /// Última revisión de cambios externos (se revisa una vez por segundo).
     last_watch: Option<Instant>,
+    /// Herramientas auxiliares: visor hexadecimal e imágenes.
+    tools: ToolsState,
     /// Listado inmediato de cada carpeta (antes de comparar).
     tree_l: SideTree,
     tree_r: SideTree,
@@ -164,6 +168,8 @@ struct App {
     entry_rx: Receiver<EntryMsg>,
     /// Host cuya clave SSH cambió y el usuario puede actualizar.
     host_key_prompt: Option<(String, u16)>,
+    /// Clave de host desconocida pendiente de confirmación explícita.
+    host_key_approval: Option<crate::ssh::HostKeyInfo>,
     msg: String,
     dark: bool,
     autostart: bool,
@@ -216,7 +222,6 @@ struct App {
     pub(crate) vault_confirm_delete: Option<vault::VaultTarget>,
     pub(crate) vault_msg: Option<String>,
 }
-
 
 fn main() -> eframe::Result<()> {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();

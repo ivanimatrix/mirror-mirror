@@ -19,6 +19,8 @@
 //! (hashes y reducción sin orden), `decode` (decodificación de filas) y
 //! `stream` (canales, merge-join y emisión de eventos).
 
+use bigdecimal::BigDecimal;
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use sqlx::mysql::MySqlPool;
 use sqlx::postgres::PgPool;
 use sqlx::sqlite::SqlitePool;
@@ -28,15 +30,20 @@ use crate::db::model::{quote_ident as quote_ident_sql, CanonicalType, CanonicalV
 use crate::db::{DbEngine, DbError};
 
 mod checksum;
+mod codec;
 mod decode;
+mod exact;
 mod plan;
+mod store;
 mod stream;
 
 #[cfg(test)]
 mod tests;
 
 pub use checksum::{hash_values, ChecksumStats};
+pub use exact::run_exact;
 pub use plan::build_plan;
+pub use store::{DiffStore, StoreFilter};
 pub use stream::{data_diff_channel, run_data_diff, spawn_data_diff};
 
 pub const DEFAULT_BLOB_THRESHOLD: usize = 65_536;
@@ -60,6 +67,168 @@ pub enum DiffMode {
     Merge,
     /// Igualdad global mediante `COUNT(*)` + XOR de hashes.
     Checksum,
+    /// Comparación exacta de multiconjuntos mediante SQLite temporal.
+    Exact,
+}
+
+/// Estrategia cuando no hay clave única.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeylessMode {
+    /// Multiconjunto exacto (ordenamiento externo en SQLite).
+    #[default]
+    Exact,
+    /// Checksum probabilístico de memoria constante.
+    Checksum,
+}
+
+impl KeylessMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            KeylessMode::Exact => "exacta (multiconjunto)",
+            KeylessMode::Checksum => "checksum (probabilística)",
+        }
+    }
+}
+
+/// Tratamiento de columnas BLOB durante la comparación.
+///
+/// El valor por defecto compara el contenido de los BLOB pequeños y usa
+/// longitud + BLAKE3 para los grandes, de modo que dos BLOB distintos nunca se
+/// presentan como iguales. Los demás modos son explícitos: el usuario acepta
+/// la pérdida de precisión (tamaño) o el coste de memoria (contenido).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BlobMode {
+    /// Excluye las columnas BLOB de la proyección: no se comparan ni se
+    /// sincronizan, y la interfaz lo advierte.
+    Exclude,
+    /// Compara únicamente la longitud de los BLOB grandes. El contenido no se
+    /// compara y la interfaz lo marca en cada celda.
+    Size,
+    /// Compara longitud + hash BLAKE3 de los BLOB grandes (por defecto).
+    #[default]
+    Hash,
+    /// Compara el contenido completo, sin umbral. Puede consumir mucha RAM.
+    Full,
+}
+
+impl BlobMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            BlobMode::Exclude => "excluir",
+            BlobMode::Size => "solo tamaño",
+            BlobMode::Hash => "hash (recomendado)",
+            BlobMode::Full => "contenido completo",
+        }
+    }
+
+    /// Descripción para la interfaz y las advertencias del script.
+    pub fn description(self) -> &'static str {
+        match self {
+            BlobMode::Exclude => {
+                "Los BLOB no se leen ni se comparan: tampoco se sincronizan. Las columnas BLOB quedan fuera del diff."
+            }
+            BlobMode::Size => {
+                "Solo se compara la longitud: dos BLOB del mismo tamaño se consideran iguales aunque su contenido difiera."
+            }
+            BlobMode::Hash => {
+                "BLOB pequeños por contenido y grandes por longitud + BLAKE3. El contenido de los grandes no se muestra ni se sincroniza."
+            }
+            BlobMode::Full => {
+                "Se lee y compara el contenido completo, también en DML. Puede consumir mucha memoria con BLOB grandes."
+            }
+        }
+    }
+}
+
+/// Operador de filtro por lado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FilterOperator {
+    #[default]
+    Eq,
+    NotEq,
+    Less,
+    LessEq,
+    Greater,
+    GreaterEq,
+    Like,
+    IsNull,
+    IsNotNull,
+}
+
+impl FilterOperator {
+    pub fn label(self) -> &'static str {
+        match self {
+            FilterOperator::Eq => "=",
+            FilterOperator::NotEq => "!=",
+            FilterOperator::Less => "<",
+            FilterOperator::LessEq => "<=",
+            FilterOperator::Greater => ">",
+            FilterOperator::GreaterEq => ">=",
+            FilterOperator::Like => "LIKE",
+            FilterOperator::IsNull => "IS NULL",
+            FilterOperator::IsNotNull => "IS NOT NULL",
+        }
+    }
+
+    fn needs_value(self) -> bool {
+        !matches!(self, FilterOperator::IsNull | FilterOperator::IsNotNull)
+    }
+
+    fn sql(self) -> &'static str {
+        match self {
+            FilterOperator::Eq => "=",
+            FilterOperator::NotEq => "<>",
+            FilterOperator::Less => "<",
+            FilterOperator::LessEq => "<=",
+            FilterOperator::Greater => ">",
+            FilterOperator::GreaterEq => ">=",
+            FilterOperator::Like => "LIKE",
+            FilterOperator::IsNull => "IS NULL",
+            FilterOperator::IsNotNull => "IS NOT NULL",
+        }
+    }
+}
+
+/// Condición estructurada introducida por el usuario.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterCondition {
+    pub column: String,
+    pub operator: FilterOperator,
+    /// Valor como texto; se convierte al tipo de la columna antes de enlazarlo.
+    pub value: Option<String>,
+}
+
+/// Valor ya convertido al tipo de la columna, listo para enlazar como parámetro.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FilterValue {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Decimal(BigDecimal),
+    Float(f64),
+    Text(String),
+    Date(NaiveDate),
+    Time(NaiveTime),
+    DateTime(NaiveDateTime),
+    Uuid(sqlx::types::Uuid),
+    Json(String),
+}
+
+impl Eq for FilterValue {}
+
+/// Filtro resuelto contra el tipo real de la columna.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedFilter {
+    pub column: String,
+    pub operator: FilterOperator,
+    pub value: Option<FilterValue>,
+}
+
+/// Consultas SQL independientes para cada lado (`SELECT` frente a `SELECT`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CustomQueries {
+    pub left: Option<String>,
+    pub right: Option<String>,
 }
 
 /// Opciones configurables del motor de datos.
@@ -67,7 +236,12 @@ pub enum DiffMode {
 pub struct DataDiffOptions {
     /// Ignora espacios finales en valores de texto (`CHAR(N)` vs `VARCHAR(N)`).
     pub trim_trailing_spaces: bool,
-    /// Los BLOB mayores que este tamaño se guardan como `LargeBlob`.
+    /// Estrategia para tablas sin clave única.
+    pub keyless_mode: KeylessMode,
+    /// Tratamiento de las columnas BLOB.
+    pub blob_mode: BlobMode,
+    /// Los BLOB mayores que este tamaño se resumen (hash o tamaño) en lugar de
+    /// conservar el contenido completo.
     pub blob_threshold: usize,
     /// Filas máximas por lote emitido.
     pub chunk_size: usize,
@@ -76,16 +250,30 @@ pub struct DataDiffOptions {
     /// Clave manual de ordenamiento. Solo se usa si la tabla no tiene
     /// `PRIMARY KEY` ni una clave `UNIQUE NOT NULL` utilizable en ambos lados.
     pub key_columns: Option<Vec<String>>,
+    /// Columnas comunes que no se comparan ni se sincronizan.
+    pub excluded_columns: Vec<String>,
+    /// Condiciones `WHERE` aplicadas solo al lado izquierdo.
+    pub left_filters: Vec<FilterCondition>,
+    /// Condiciones `WHERE` aplicadas solo al lado derecho.
+    pub right_filters: Vec<FilterCondition>,
+    /// Consultas independientes por lado (sustituyen a la lectura de tablas).
+    pub custom_queries: CustomQueries,
 }
 
 impl Default for DataDiffOptions {
     fn default() -> Self {
         Self {
             trim_trailing_spaces: false,
+            keyless_mode: KeylessMode::Exact,
+            blob_mode: BlobMode::Hash,
             blob_threshold: DEFAULT_BLOB_THRESHOLD,
             chunk_size: DEFAULT_CHUNK_SIZE,
             channel_capacity: DEFAULT_CHANNEL_CAPACITY,
             key_columns: None,
+            excluded_columns: Vec::new(),
+            left_filters: Vec::new(),
+            right_filters: Vec::new(),
+            custom_queries: CustomQueries::default(),
         }
     }
 }
@@ -164,8 +352,17 @@ pub struct DataDiffPlan {
     pub right_table: String,
     pub columns: Vec<DiffColumn>,
     pub key: Vec<KeyColumn>,
+    /// Columnas que solo existen a la izquierda.
     pub excluded_left: Vec<String>,
+    /// Columnas que solo existen a la derecha.
     pub excluded_right: Vec<String>,
+    /// Columnas BLOB excluidas explícitamente por [`BlobMode::Exclude`].
+    pub excluded_blobs: Vec<String>,
+    /// Columnas comunes excluidas por el usuario.
+    pub excluded_columns: Vec<String>,
+    /// Filtros ya validados contra el tipo de cada columna.
+    pub left_filters: Vec<ResolvedFilter>,
+    pub right_filters: Vec<ResolvedFilter>,
     pub mode: DiffMode,
     pub options: DataDiffOptions,
 }
@@ -198,8 +395,41 @@ impl DataDiffPlan {
             .map(|column| quote_ident(engine, &column.name))
             .collect::<Vec<_>>()
             .join(", ");
-        let from = qualified_table(engine, self.schema(side), self.table(side));
-        let mut sql = format!("SELECT {columns} FROM {from}");
+        let custom = match side {
+            DiffSide::Left => self.options.custom_queries.left.as_deref(),
+            DiffSide::Right => self.options.custom_queries.right.as_deref(),
+        };
+        let mut sql = match custom.filter(|query| !query.trim().is_empty()) {
+            Some(query) => format!(
+                "SELECT {columns} FROM ({}) AS {}",
+                query.trim().trim_end_matches(';'),
+                quote_ident(engine, "mirror_mirror_query")
+            ),
+            None => format!(
+                "SELECT {columns} FROM {}",
+                qualified_table(engine, self.schema(side), self.table(side))
+            ),
+        };
+        let filters = self.filters(side);
+        if !filters.is_empty() {
+            sql.push_str(" WHERE ");
+            let mut parts = Vec::with_capacity(filters.len());
+            let mut placeholder = 0usize;
+            for filter in filters {
+                let column = quote_ident(engine, &filter.column);
+                if filter.operator.needs_value() {
+                    placeholder += 1;
+                    let marker = match engine {
+                        DbEngine::Postgres => format!("${placeholder}"),
+                        DbEngine::MySql | DbEngine::Sqlite => "?".to_string(),
+                    };
+                    parts.push(format!("{column} {} {marker}", filter.operator.sql()));
+                } else {
+                    parts.push(format!("{column} {}", filter.operator.sql()));
+                }
+            }
+            sql.push_str(&parts.join(" AND "));
+        }
 
         if self.mode == DiffMode::Merge && !self.key.is_empty() {
             let order = self
@@ -214,7 +444,23 @@ impl DataDiffPlan {
         sql
     }
 
-    fn types(&self, side: DiffSide) -> Vec<CanonicalType> {
+    /// Filtros resueltos del lado indicado.
+    pub fn filters(&self, side: DiffSide) -> &[ResolvedFilter] {
+        match side {
+            DiffSide::Left => &self.left_filters,
+            DiffSide::Right => &self.right_filters,
+        }
+    }
+
+    /// Valores que deben enlazarse con los marcadores de [`Self::select_sql`].
+    pub fn filter_values(&self, side: DiffSide) -> Vec<&FilterValue> {
+        self.filters(side)
+            .iter()
+            .filter_map(|filter| filter.value.as_ref())
+            .collect()
+    }
+
+    pub(super) fn types(&self, side: DiffSide) -> Vec<CanonicalType> {
         self.columns
             .iter()
             .map(|column| match side {

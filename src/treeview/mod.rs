@@ -7,12 +7,10 @@ use crate::icons::{paint_icon, Icon};
 use crate::remote;
 use crate::scan::{Entry, Meta, Status};
 use crate::{
-    paint_side, side_matches, status_text, App, DeletePrompt, DiffSide, ManageAct,
-    ManagePrompt, PropertiesDialog, warn_color,
+    paint_side, side_matches, status_text, warn_color, App, DeletePrompt, DiffSide, ManageAct,
+    ManagePrompt, PropertiesDialog,
 };
-use eframe::egui::{
-    self, vec2, Align, FontId, Frame, Layout, Margin, RichText, Sense, Stroke, Ui,
-};
+use eframe::egui::{self, vec2, Align, FontId, Frame, Layout, Margin, RichText, Sense, Stroke, Ui};
 use ignore::gitignore::Gitignore;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};

@@ -1,24 +1,123 @@
 use super::*;
-// ───────────────────────────── FTP ─────────────────────────────
+// ───────────────────────────── FTP / FTPS ─────────────────────────────
+
+/// Cliente FTP que puede hablar en claro o con TLS explícito (FTPS).
+///
+/// FTPS usa TLS explícito: se conecta al puerto habitual, se negocia `AUTH
+/// TLS` y solo después se envía el usuario y la contraseña. La verificación
+/// del certificado la hace `native-tls` con los certificados del sistema.
+enum FtpClient {
+    Plain(FtpStream),
+    Secure(suppaftp::NativeTlsFtpStream),
+}
+
+impl FtpClient {
+    fn list(&mut self, path: Option<&str>) -> suppaftp::FtpResult<Vec<String>> {
+        match self {
+            FtpClient::Plain(ftp) => ftp.list(path),
+            FtpClient::Secure(ftp) => ftp.list(path),
+        }
+    }
+
+    fn pwd(&mut self) -> suppaftp::FtpResult<String> {
+        match self {
+            FtpClient::Plain(ftp) => ftp.pwd(),
+            FtpClient::Secure(ftp) => ftp.pwd(),
+        }
+    }
+
+    fn mkdir(&mut self, path: &str) -> suppaftp::FtpResult<()> {
+        match self {
+            FtpClient::Plain(ftp) => ftp.mkdir(path),
+            FtpClient::Secure(ftp) => ftp.mkdir(path),
+        }
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> suppaftp::FtpResult<()> {
+        match self {
+            FtpClient::Plain(ftp) => ftp.rename(from, to),
+            FtpClient::Secure(ftp) => ftp.rename(from, to),
+        }
+    }
+
+    fn rm(&mut self, path: &str) -> suppaftp::FtpResult<()> {
+        match self {
+            FtpClient::Plain(ftp) => ftp.rm(path),
+            FtpClient::Secure(ftp) => ftp.rm(path),
+        }
+    }
+
+    fn rmdir(&mut self, path: &str) -> suppaftp::FtpResult<()> {
+        match self {
+            FtpClient::Plain(ftp) => ftp.rmdir(path),
+            FtpClient::Secure(ftp) => ftp.rmdir(path),
+        }
+    }
+
+    fn retr_as_buffer(&mut self, path: &str) -> suppaftp::FtpResult<std::io::Cursor<Vec<u8>>> {
+        match self {
+            FtpClient::Plain(ftp) => ftp.retr_as_buffer(path),
+            FtpClient::Secure(ftp) => ftp.retr_as_buffer(path),
+        }
+    }
+
+    fn put_file(
+        &mut self,
+        path: &str,
+        reader: &mut std::io::Cursor<&[u8]>,
+    ) -> suppaftp::FtpResult<u64> {
+        match self {
+            FtpClient::Plain(ftp) => ftp.put_file(path, reader),
+            FtpClient::Secure(ftp) => ftp.put_file(path, reader),
+        }
+    }
+}
 
 pub(crate) struct FtpFs {
-    ftp: FtpStream,
+    ftp: FtpClient,
     root: String,
 }
 
 pub(crate) fn connect_ftp(c: &ConnInfo) -> Result<FtpFs, String> {
     let addr = resolve(&c.host, c.port)?;
-    let mut ftp = FtpStream::connect_timeout(addr, Duration::from_secs(15))
-        .map_err(|e| format!("No se pudo conectar a {}:{}: {e}", c.host, c.port))?;
+    let mut ftp = if c.secure {
+        // FTPS con certificado verificado: `TlsConnector::new` usa las raíces
+        // del sistema y rechaza certificados inválidos o suplantados.
+        let plain = suppaftp::NativeTlsFtpStream::connect_timeout(addr, Duration::from_secs(15))
+            .map_err(|e| format!("No se pudo conectar a {}:{}: {e}", c.host, c.port))?;
+        let connector = suppaftp::native_tls::TlsConnector::new()
+            .map_err(|e| format!("No se pudo preparar TLS para FTPS: {e}"))?;
+        let secure = plain
+            .into_secure(suppaftp::NativeTlsConnector::from(connector), &c.host)
+            .map_err(|e| format!("No se pudo negociar FTPS con {}: {e}", c.host))?;
+        FtpClient::Secure(secure)
+    } else {
+        let plain = FtpStream::connect_timeout(addr, Duration::from_secs(15))
+            .map_err(|e| format!("No se pudo conectar a {}:{}: {e}", c.host, c.port))?;
+        FtpClient::Plain(plain)
+    };
     let (user, pass) = if c.user.is_empty() {
         ("anonymous", "anonymous@")
     } else {
         (c.user.as_str(), c.password.as_str())
     };
-    ftp.login(user, pass)
-        .map_err(|e| format!("Autenticación FTP fallida: {e}"))?;
-    ftp.transfer_type(FileType::Binary)
-        .map_err(|e| format!("FTP (modo binario): {e}"))?;
+    // En FTPS la autenticación viaja ya cifrada.
+    match &mut ftp {
+        FtpClient::Plain(ftp) => ftp
+            .login(user, pass)
+            .map_err(|e| format!("Autenticación FTP fallida: {e}"))?,
+        FtpClient::Secure(ftp) => ftp
+            .login(user, pass)
+            .map_err(|e| format!("Autenticación FTPS fallida: {e}"))?,
+    }
+    match &mut ftp {
+        FtpClient::Plain(ftp) => ftp
+            .transfer_type(FileType::Binary)
+            .map_err(|e| format!("FTP (modo binario): {e}"))?,
+        FtpClient::Secure(ftp) => ftp
+            .transfer_type(FileType::Binary)
+            .map_err(|e| format!("FTPS (modo binario): {e}"))?,
+    }
     Ok(FtpFs {
         ftp,
         root: c.remote_path.trim().to_string(),
@@ -26,7 +125,7 @@ pub(crate) fn connect_ftp(c: &ConnInfo) -> Result<FtpFs, String> {
 }
 
 fn list_ftp(
-    ftp: &mut FtpStream,
+    ftp: &mut FtpClient,
     root: &str,
     dir: &Path,
     out: &mut Listing,
@@ -71,7 +170,7 @@ fn list_ftp(
 }
 
 /// Borra recursivamente una carpeta remota FTP.
-fn remove_dir_ftp(ftp: &mut FtpStream, abs: &str) -> Result<(), String> {
+fn remove_dir_ftp(ftp: &mut FtpClient, abs: &str) -> Result<(), String> {
     let lines = ftp.list(Some(abs)).map_err(|e| format!("{abs}: {e}"))?;
     for line in lines {
         let Ok(f) = FtpEntry::try_from(line.as_str()) else {
@@ -245,4 +344,3 @@ impl Fs for FtpFs {
             .map_err(|e| format!("{a} → {b}: {e}"))
     }
 }
-

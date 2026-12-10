@@ -4,7 +4,9 @@
 //! (salen como cuadros vacíos), así que los iconos se dibujan con líneas y
 //! polígonos: se ven igual en cualquier sistema.
 
-use eframe::egui::{pos2, vec2, Color32, FontId, Painter, Rect, Response, Sense, Shape, Stroke, Ui};
+use eframe::egui::{
+    pos2, vec2, Color32, FontId, Painter, Rect, Response, Sense, Shape, Stroke, Ui,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
@@ -46,12 +48,18 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
     let st = Stroke::new((s * 0.28).max(1.4), color);
     let line = |a: (f32, f32), b: (f32, f32)| {
         p.line_segment(
-            [pos2(c.x + a.0 * s, c.y + a.1 * s), pos2(c.x + b.0 * s, c.y + b.1 * s)],
+            [
+                pos2(c.x + a.0 * s, c.y + a.1 * s),
+                pos2(c.x + b.0 * s, c.y + b.1 * s),
+            ],
             st,
         );
     };
     let tri = |pts: [(f32, f32); 3]| {
-        let points = pts.iter().map(|q| pos2(c.x + q.0 * s, c.y + q.1 * s)).collect();
+        let points = pts
+            .iter()
+            .map(|q| pos2(c.x + q.0 * s, c.y + q.1 * s))
+            .collect();
         p.add(Shape::convex_polygon(points, color, Stroke::NONE));
     };
 
@@ -84,10 +92,8 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::FolderClosed => {
             // Carpeta sólida con pestaña.
-            let body = Rect::from_min_size(
-                pos2(c.x - 0.85 * s, c.y - 0.3 * s),
-                vec2(1.7 * s, 1.05 * s),
-            );
+            let body =
+                Rect::from_min_size(pos2(c.x - 0.85 * s, c.y - 0.3 * s), vec2(1.7 * s, 1.05 * s));
             let tab = Rect::from_min_size(
                 pos2(c.x - 0.85 * s, c.y - 0.62 * s),
                 vec2(0.65 * s, 0.35 * s),
@@ -98,10 +104,8 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::FolderOpen => {
             // Carpeta abierta: parte trasera atenuada y solapa delantera.
             let back = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 150);
-            let body = Rect::from_min_size(
-                pos2(c.x - 0.85 * s, c.y - 0.45 * s),
-                vec2(1.7 * s, 1.0 * s),
-            );
+            let body =
+                Rect::from_min_size(pos2(c.x - 0.85 * s, c.y - 0.45 * s), vec2(1.7 * s, 1.0 * s));
             let tab = Rect::from_min_size(
                 pos2(c.x - 0.85 * s, c.y - 0.77 * s),
                 vec2(0.65 * s, 0.35 * s),
@@ -197,14 +201,15 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             let r_outer = s * 0.6;
             let r_inner = s * 0.35;
             let arrow_len = (r_outer - r_inner) * 0.7;
-            
+
             // Flecha superior (horario)
             let cx = c.x;
             let cy = c.y;
             // Arco superior
             let mut prev: Option<(f32, f32)> = None;
             for k in 0..=16 {
-                let a = -std::f32::consts::PI * 0.5 + std::f32::consts::PI * (k as f32 / 16.0) * 1.5;
+                let a =
+                    -std::f32::consts::PI * 0.5 + std::f32::consts::PI * (k as f32 / 16.0) * 1.5;
                 let q = (cx + r_outer * a.cos(), cy + r_outer * a.sin());
                 if let Some(pq) = prev {
                     p.line_segment([pos2(pq.0, pq.1), pos2(q.0, q.1)], st);
@@ -214,14 +219,24 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             // Punta de flecha superior
             let a = std::f32::consts::PI * 0.25;
             let tip = (cx + r_outer * a.cos(), cy + r_outer * a.sin());
-            let base1 = (cx + (r_outer - arrow_len) * (a + 0.5).cos(), cy + (r_outer - arrow_len) * (a + 0.5).sin());
-            let base2 = (cx + (r_outer - arrow_len) * (a - 0.5).cos(), cy + (r_outer - arrow_len) * (a - 0.5).sin());
+            let base1 = (
+                cx + (r_outer - arrow_len) * (a + 0.5).cos(),
+                cy + (r_outer - arrow_len) * (a + 0.5).sin(),
+            );
+            let base2 = (
+                cx + (r_outer - arrow_len) * (a - 0.5).cos(),
+                cy + (r_outer - arrow_len) * (a - 0.5).sin(),
+            );
             p.add(Shape::convex_polygon(
-                vec![pos2(tip.0, tip.1), pos2(base1.0, base1.1), pos2(base2.0, base2.1)],
+                vec![
+                    pos2(tip.0, tip.1),
+                    pos2(base1.0, base1.1),
+                    pos2(base2.0, base2.1),
+                ],
                 color,
                 Stroke::NONE,
             ));
-            
+
             // Flecha inferior (antihorario)
             prev = None;
             for k in 0..=16 {
@@ -235,10 +250,20 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             // Punta de flecha inferior
             let a = -std::f32::consts::PI * 0.25;
             let tip = (cx + r_outer * a.cos(), cy + r_outer * a.sin());
-            let base1 = (cx + (r_outer - arrow_len) * (a + 0.5).cos(), cy + (r_outer - arrow_len) * (a + 0.5).sin());
-            let base2 = (cx + (r_outer - arrow_len) * (a - 0.5).cos(), cy + (r_outer - arrow_len) * (a - 0.5).sin());
+            let base1 = (
+                cx + (r_outer - arrow_len) * (a + 0.5).cos(),
+                cy + (r_outer - arrow_len) * (a + 0.5).sin(),
+            );
+            let base2 = (
+                cx + (r_outer - arrow_len) * (a - 0.5).cos(),
+                cy + (r_outer - arrow_len) * (a - 0.5).sin(),
+            );
             p.add(Shape::convex_polygon(
-                vec![pos2(tip.0, tip.1), pos2(base1.0, base1.1), pos2(base2.0, base2.1)],
+                vec![
+                    pos2(tip.0, tip.1),
+                    pos2(base1.0, base1.1),
+                    pos2(base2.0, base2.1),
+                ],
                 color,
                 Stroke::NONE,
             ));
@@ -249,9 +274,11 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
 /// Botón con icono vectorial y texto. Las flechas hacia la derecha van después del texto;
 /// el resto, antes. Si `enabled` es falso se ve atenuado y no responde al clic.
 pub fn icon_button(ui: &mut Ui, icon: Icon, text: &str, enabled: bool) -> Response {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_string(), FontId::proportional(14.0), Color32::PLACEHOLDER);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_string(),
+        FontId::proportional(14.0),
+        Color32::PLACEHOLDER,
+    );
     let icon_sz = 14.0;
     let gap = 6.0;
     let pad = vec2(12.0, 5.0);
@@ -260,7 +287,11 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, text: &str, enabled: bool) -> Respon
         pad.x * 2.0 + icon_sz + gap + text_size.x,
         text_size.y.max(icon_sz) + pad.y * 2.0,
     );
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
 
     if ui.is_rect_visible(rect) {
@@ -269,15 +300,32 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, text: &str, enabled: bool) -> Respon
         } else {
             ui.visuals().widgets.noninteractive
         };
-        let color = if enabled { v.text_color() } else { ui.visuals().weak_text_color() };
+        let color = if enabled {
+            v.text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
         let p = ui.painter();
-        p.rect(rect.expand(v.expansion), v.rounding, v.weak_bg_fill, v.bg_stroke);
+        p.rect(
+            rect.expand(v.expansion),
+            v.rounding,
+            v.weak_bg_fill,
+            v.bg_stroke,
+        );
 
         let inner = rect.shrink2(pad);
         let cy = inner.center().y;
         let icon_after = matches!(icon, Icon::ArrowR | Icon::TriR);
-        let icon_x = if icon_after { inner.right() - icon_sz } else { inner.left() };
-        let text_x = if icon_after { inner.left() } else { inner.left() + icon_sz + gap };
+        let icon_x = if icon_after {
+            inner.right() - icon_sz
+        } else {
+            inner.left()
+        };
+        let text_x = if icon_after {
+            inner.left()
+        } else {
+            inner.left() + icon_sz + gap
+        };
         paint_icon(
             p,
             Rect::from_min_size(pos2(icon_x, cy - icon_sz / 2.0), vec2(icon_sz, icon_sz)),
@@ -334,7 +382,11 @@ pub fn menu_icon_item(ui: &mut Ui, icon: Icon, text: &str, enabled: bool) -> Res
     );
     size.y = size.y.max(ui.spacing().interact_size.y);
 
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
 
     if ui.is_rect_visible(rect) {
@@ -409,10 +461,8 @@ mod tests {
                     Icon::Neq,
                 ];
                 for (k, icon) in icons.into_iter().enumerate() {
-                    let rect = Rect::from_min_size(
-                        pos2(10.0 + k as f32 * 30.0, 10.0),
-                        vec2(16.0, 16.0),
-                    );
+                    let rect =
+                        Rect::from_min_size(pos2(10.0 + k as f32 * 30.0, 10.0), vec2(16.0, 16.0));
                     paint_icon(&p, rect, icon, Color32::WHITE);
                 }
             });

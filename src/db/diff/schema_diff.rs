@@ -166,7 +166,7 @@ mod tests {
     /// Crea una base SQLite en memoria con el DDL indicado y devuelve su
     /// introspector. Se usa una sola conexión para que todas las sentencias
     /// compartan la misma base en memoria.
-    async fn memory_db(ddl: &str) -> SqliteIntrospector {
+    pub(super) async fn memory_db(ddl: &str) -> SqliteIntrospector {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
@@ -181,7 +181,7 @@ mod tests {
         SqliteIntrospector::from_pool(pool)
     }
 
-    async fn introspect(introspector: &SqliteIntrospector) -> SchemaMeta {
+    pub(super) async fn introspect(introspector: &SqliteIntrospector) -> SchemaMeta {
         introspector
             .introspect_schema("main", &CancellationToken::new())
             .await
@@ -338,4 +338,92 @@ mod tests {
         let schemas = db.list_schemas().await.expect("listar esquemas");
         assert!(schemas.iter().any(|schema| schema == "main"));
     }
+}
+
+#[cfg(test)]
+mod advanced_tests {
+    use super::tests_support::*;
+    use super::*;
+    use crate::db::model::CanonicalType;
+
+    #[tokio::test]
+    async fn sqlite_no_pierde_collation_generadas_ni_checks() {
+        let ddl = "CREATE TABLE t (\
+                       id INTEGER PRIMARY KEY AUTOINCREMENT,\
+                       name TEXT COLLATE NOCASE,\
+                       doble INTEGER GENERATED ALWAYS AS (id * 2) STORED,\
+                       CONSTRAINT ck_positivo CHECK (id > 0)\
+                   );";
+        let db = memory_db(ddl).await;
+        let meta = introspect(&db).await;
+        let table = meta.tables.get("t").expect("tabla t");
+        let ddl = table.canonical_ddl();
+
+        assert!(ddl.contains("AUTO_INCREMENT"));
+        assert!(ddl.contains("COLLATE NOCASE"));
+        assert!(ddl.contains("GENERATED ALWAYS AS (id * 2) STORED"));
+        assert!(ddl.contains("CONSTRAINT \"ck_positivo\" CHECK (id > 0)"));
+        assert!(table.extras.checks.contains_key("ck_positivo"));
+        assert!(table.extras.primary_key_name.is_none());
+    }
+
+    #[tokio::test]
+    async fn sqlite_detecta_indices_por_expresion_y_parciales() {
+        let ddl = "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, active INTEGER);\
+                   CREATE INDEX ix_lower ON t (lower(name) DESC) WHERE active = 1;";
+        let left = memory_db(ddl).await;
+        let right = memory_db(ddl).await;
+        let left_meta = introspect(&left).await;
+        let right_meta = introspect(&right).await;
+        assert!(diff_schemas(&left_meta, &right_meta).is_equal());
+
+        let table = left_meta.tables.get("t").expect("tabla t");
+        let index = table.indexes.get("ix_lower").expect("índice");
+        assert_eq!(index.predicate.as_deref(), Some("active = 1"));
+        assert!(index.columns[0].descending);
+        assert!(index.columns[0].expression.as_deref().is_some());
+        let canonical = table.canonical_ddl();
+        assert!(canonical.contains("WHERE active = 1"));
+        assert!(canonical.contains("DESC"));
+    }
+
+    #[tokio::test]
+    async fn sqlite_una_collation_distinta_marca_diferencia() {
+        let left = memory_db("CREATE TABLE t (name TEXT COLLATE NOCASE);").await;
+        let right = memory_db("CREATE TABLE t (name TEXT COLLATE BINARY);").await;
+        let result = diff_schemas(&introspect(&left).await, &introspect(&right).await);
+        assert_eq!(result.modified_tables(), vec!["t"]);
+        assert!(result.left_ddl.contains("COLLATE NOCASE"));
+        assert!(result.right_ddl.contains("COLLATE BINARY"));
+    }
+
+    #[tokio::test]
+    async fn un_check_distinto_no_se_considera_igual() {
+        let left = memory_db("CREATE TABLE t (id INTEGER CHECK (id > 0));").await;
+        let right = memory_db("CREATE TABLE t (id INTEGER CHECK (id >= 0));").await;
+        let result = diff_schemas(&introspect(&left).await, &introspect(&right).await);
+        assert_eq!(result.modified_tables(), vec!["t"]);
+    }
+
+    #[tokio::test]
+    async fn tipos_desconocidos_conservan_su_texto() {
+        let left = memory_db("CREATE TABLE t (g GEOMETRY, u UINT64);").await;
+        let right = memory_db("CREATE TABLE t (g GEOMETRY, u UINT64);").await;
+        let result = diff_schemas(&introspect(&left).await, &introspect(&right).await);
+        assert!(result.is_equal());
+        let table = introspect(&left)
+            .await
+            .tables
+            .get("t")
+            .cloned()
+            .expect("tabla");
+        assert!(table.columns.iter().any(
+            |column| matches!(&column.data_type, CanonicalType::Unknown(raw) if raw == "GEOMETRY")
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests_support {
+    pub(super) use super::tests::{introspect, memory_db};
 }

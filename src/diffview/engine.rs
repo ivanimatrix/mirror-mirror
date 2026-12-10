@@ -1,6 +1,5 @@
 use super::{
-    line_cells, Caret, DiffView, Item, Kind, Row, Search, Snap, HISTORY_MAX,
-    HISTORY_MAX_BYTES,
+    line_cells, Caret, DiffView, Item, Kind, Row, Search, Snap, HISTORY_MAX, HISTORY_MAX_BYTES,
 };
 use similar::{capture_diff_slices, Algorithm, DiffOp};
 use std::collections::{BTreeSet, HashMap};
@@ -155,7 +154,11 @@ impl DiffView {
 
     /// Materializa las líneas desde el buffer de edición si quedaron desfasadas.
     fn sync_lines(&mut self, left: bool) {
-        let stale = if left { self.lines_stale_l } else { self.lines_stale_r };
+        let stale = if left {
+            self.lines_stale_l
+        } else {
+            self.lines_stale_r
+        };
         if !stale {
             return;
         }
@@ -210,7 +213,11 @@ impl DiffView {
 
             for op in ops {
                 match op {
-                    DiffOp::Equal { old_index, new_index, len } => {
+                    DiffOp::Equal {
+                        old_index,
+                        new_index,
+                        len,
+                    } => {
                         for i in 0..len {
                             rows.push(Row {
                                 l: left(old_index + i),
@@ -219,23 +226,54 @@ impl DiffView {
                             });
                         }
                     }
-                    DiffOp::Delete { old_index, old_len, .. } => {
+                    DiffOp::Delete {
+                        old_index, old_len, ..
+                    } => {
                         for i in 0..old_len {
                             removed += 1;
-                            rows.push(Row { l: left(old_index + i), r: None, kind: Kind::Removed });
+                            rows.push(Row {
+                                l: left(old_index + i),
+                                r: None,
+                                kind: Kind::Removed,
+                            });
                         }
                     }
-                    DiffOp::Insert { new_index, new_len, .. } => {
+                    DiffOp::Insert {
+                        new_index, new_len, ..
+                    } => {
                         for i in 0..new_len {
                             added += 1;
-                            rows.push(Row { l: None, r: right(new_index + i), kind: Kind::Added });
+                            rows.push(Row {
+                                l: None,
+                                r: right(new_index + i),
+                                kind: Kind::Added,
+                            });
                         }
                     }
-                    DiffOp::Replace { old_index, old_len, new_index, new_len } => {
+                    DiffOp::Replace {
+                        old_index,
+                        old_len,
+                        new_index,
+                        new_len,
+                    } => {
                         for i in 0..old_len.max(new_len) {
-                            let l = if i < old_len { removed += 1; left(old_index + i) } else { None };
-                            let r = if i < new_len { added += 1; right(new_index + i) } else { None };
-                            rows.push(Row { l, r, kind: Kind::Changed });
+                            let l = if i < old_len {
+                                removed += 1;
+                                left(old_index + i)
+                            } else {
+                                None
+                            };
+                            let r = if i < new_len {
+                                added += 1;
+                                right(new_index + i)
+                            } else {
+                                None
+                            };
+                            rows.push(Row {
+                                l,
+                                r,
+                                kind: Kind::Changed,
+                            });
                         }
                     }
                 }
@@ -262,8 +300,18 @@ impl DiffView {
         self.hunks = hunks;
         self.added = added;
         self.removed = removed;
-        self.max_cells_l = self.lines_l.iter().map(|s| line_cells(s)).max().unwrap_or(0);
-        self.max_cells_r = self.lines_r.iter().map(|s| line_cells(s)).max().unwrap_or(0);
+        self.max_cells_l = self
+            .lines_l
+            .iter()
+            .map(|s| line_cells(s))
+            .max()
+            .unwrap_or(0);
+        self.max_cells_r = self
+            .lines_r
+            .iter()
+            .map(|s| line_cells(s))
+            .max()
+            .unwrap_or(0);
         self.wrap_cache = None;
         self.expanded.clear();
         self.rebuild_view();
@@ -294,8 +342,12 @@ impl DiffView {
         let ctx = self.context;
         let mut keep = vec![false; n];
         let mark = |keep: &mut Vec<bool>, s: usize, e: usize| {
-            for k in s.saturating_sub(ctx)..(e + ctx).min(n) {
-                keep[k] = true;
+            let start = s.saturating_sub(ctx);
+            let end = (e + ctx).min(n);
+            if start < end {
+                for flag in &mut keep[start..end] {
+                    *flag = true;
+                }
             }
         };
         for &(s, e) in &self.hunks {
@@ -309,8 +361,11 @@ impl DiffView {
             }
         }
         for &(s, e) in &self.expanded {
-            for k in s..e.min(n) {
-                keep[k] = true;
+            let end = e.min(n);
+            if s < end {
+                for flag in &mut keep[s..end] {
+                    *flag = true;
+                }
             }
         }
         let mut items = Vec::new();
@@ -356,8 +411,7 @@ impl DiffView {
     /// archivos grandes, 50 instantáneas completas serían cientos de MB.
     pub(super) fn trim_history(&mut self) {
         let over = |v: &[Snap]| -> bool {
-            v.len() > HISTORY_MAX
-                || v.iter().map(|s| s.bytes).sum::<usize>() > HISTORY_MAX_BYTES
+            v.len() > HISTORY_MAX || v.iter().map(|s| s.bytes).sum::<usize>() > HISTORY_MAX_BYTES
         };
         while self.history.len() > 1 && over(&self.history) {
             self.history.remove(0);

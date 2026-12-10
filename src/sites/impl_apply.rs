@@ -118,7 +118,9 @@ impl App {
                     // Campo vacío: se conserva la contraseña que ya hubiera (también al renombrar).
                     let existing = profiles::load_secret(&key).ok().flatten().or_else(|| {
                         old_name.as_ref().filter(|o| **o != name).and_then(|o| {
-                            profiles::load_secret(&crate::vault::site_key(o)).ok().flatten()
+                            profiles::load_secret(&crate::vault::site_key(o))
+                                .ok()
+                                .flatten()
                         })
                     });
                     match existing {

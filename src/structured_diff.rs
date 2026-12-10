@@ -18,6 +18,12 @@ pub enum StructuredKind {
     Yaml,
     Toml,
     Csv { delimiter: u8 },
+    Xml,
+    Html,
+    Ini,
+    Properties,
+    Markdown,
+    Sql,
 }
 
 /// Detecta el formato por la extensión de la ruta o del nombre del archivo.
@@ -29,6 +35,12 @@ pub fn detect_kind(path: &str) -> Option<StructuredKind> {
         "toml" => Some(StructuredKind::Toml),
         "csv" => Some(StructuredKind::Csv { delimiter: b',' }),
         "tsv" | "tab" => Some(StructuredKind::Csv { delimiter: b'\t' }),
+        "xml" | "xsd" | "svg" => Some(StructuredKind::Xml),
+        "html" | "htm" | "xhtml" => Some(StructuredKind::Html),
+        "ini" | "cfg" | "conf" => Some(StructuredKind::Ini),
+        "properties" | "props" => Some(StructuredKind::Properties),
+        "md" | "markdown" | "mdown" => Some(StructuredKind::Markdown),
+        "sql" => Some(StructuredKind::Sql),
         _ => None,
     }
 }
@@ -60,6 +72,30 @@ pub fn normalize_pair(
             let dr = detect_delimiter(right, dr);
             normalize_csv_pair(left, right, dl, dr)
         }
+        (StructuredKind::Xml, StructuredKind::Xml) => Ok((
+            crate::structured_extra::normalize_xml(left)?,
+            crate::structured_extra::normalize_xml(right)?,
+        )),
+        (StructuredKind::Html, StructuredKind::Html) => Ok((
+            crate::structured_extra::normalize_html(left)?,
+            crate::structured_extra::normalize_html(right)?,
+        )),
+        (StructuredKind::Ini, StructuredKind::Ini) => Ok((
+            crate::structured_extra::normalize_ini(left)?,
+            crate::structured_extra::normalize_ini(right)?,
+        )),
+        (StructuredKind::Properties, StructuredKind::Properties) => Ok((
+            crate::structured_extra::normalize_properties(left)?,
+            crate::structured_extra::normalize_properties(right)?,
+        )),
+        (StructuredKind::Markdown, StructuredKind::Markdown) => Ok((
+            crate::structured_extra::normalize_markdown(left)?,
+            crate::structured_extra::normalize_markdown(right)?,
+        )),
+        (StructuredKind::Sql, StructuredKind::Sql) => Ok((
+            crate::structured_extra::normalize_sql_structure(left)?,
+            crate::structured_extra::normalize_sql_structure(right)?,
+        )),
         _ => Err("Los dos archivos deben tener el mismo tipo estructurado".into()),
     }
 }
@@ -68,8 +104,7 @@ pub fn normalize_pair(
 
 /// JSON con claves ordenadas recursivamente e indentación canónica de 2 espacios.
 pub fn normalize_json(text: &str) -> Result<String, String> {
-    let mut value: Value =
-        serde_json::from_str(text).map_err(|e| format!("JSON inválido: {e}"))?;
+    let mut value: Value = serde_json::from_str(text).map_err(|e| format!("JSON inválido: {e}"))?;
     sort_json(&mut value);
     let mut out = serde_json::to_string_pretty(&value)
         .map_err(|e| format!("No se pudo serializar el JSON: {e}"))?;
@@ -83,8 +118,8 @@ pub fn normalize_yaml(text: &str) -> Result<String, String> {
         serde_yaml::from_str(text).map_err(|e| format!("YAML inválido: {e}"))?;
     let mut value = yaml_to_json(value)?;
     sort_json(&mut value);
-    let mut out = serde_yaml::to_string(&value)
-        .map_err(|e| format!("No se pudo serializar el YAML: {e}"))?;
+    let mut out =
+        serde_yaml::to_string(&value).map_err(|e| format!("No se pudo serializar el YAML: {e}"))?;
     if !out.ends_with('\n') {
         out.push('\n');
     }
@@ -133,9 +168,12 @@ fn yaml_to_json(value: serde_yaml::Value) -> Result<Value, String> {
         serde_yaml::Value::Bool(b) => Value::Bool(b),
         serde_yaml::Value::Number(n) => yaml_number_to_json(n),
         serde_yaml::Value::String(s) => Value::String(s),
-        serde_yaml::Value::Sequence(items) => {
-            Value::Array(items.into_iter().map(yaml_to_json).collect::<Result<_, _>>()?)
-        }
+        serde_yaml::Value::Sequence(items) => Value::Array(
+            items
+                .into_iter()
+                .map(yaml_to_json)
+                .collect::<Result<_, _>>()?,
+        ),
         serde_yaml::Value::Mapping(map) => {
             let mut out = Map::new();
             for (key, child) in map {
@@ -259,7 +297,7 @@ pub fn normalize_csv_pair(
 fn detect_delimiter(text: &str, fallback: u8) -> u8 {
     let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
     let mut best = (fallback, 0usize);
-    for candidate in [b',', b';', b'\t', b'|'] {
+    for candidate in *b",;\t|" {
         let count = count_unquoted(first, candidate as char);
         if count > best.1 {
             best = (candidate, count);
@@ -404,6 +442,9 @@ fn render_table(table: &[Vec<String>], widths: &[usize]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::structured_extra::{
+        normalize_html, normalize_ini, normalize_markdown, normalize_sql_structure, normalize_xml,
+    };
 
     #[test]
     fn json_ignora_el_orden_de_claves() {
@@ -467,5 +508,82 @@ mod tests {
     #[test]
     fn extension_no_soportada_es_error() {
         assert!(normalize_pair("a", "b", "a.txt", "b.txt").is_err());
+    }
+
+    #[test]
+    fn xml_normaliza_atributos_y_espacios_sin_perder_orden() {
+        let a = r#"<?xml version="1.0"?><raiz b="2" a="1"><hijo> texto </hijo></raiz>"#;
+        let b = "<raiz a='1' b='2'>\n  <hijo>texto</hijo>\n</raiz>";
+        let (na, nb) = normalize_pair(a, b, "a.xml", "b.xml").unwrap();
+        assert_eq!(na, nb);
+        assert!(na.contains("<raiz a=\"1\" b=\"2\">"));
+        assert!(na.contains("#text: texto"));
+        assert!(normalize_xml("<a><b></a>").is_err());
+        assert!(normalize_xml("<a>").is_err());
+    }
+
+    #[test]
+    fn html_ignora_mayusculas_y_ordena_atributos() {
+        let a = r#"<!doctype html><HTML><BODY Class="x" id="y"><P>Hola</P></BODY></HTML>"#;
+        let b = r#"<html><body id="y" class="x"><p>Hola</p></body></html>"#;
+        let (na, nb) = normalize_pair(a, b, "a.html", "b.html").unwrap();
+        assert_eq!(na, nb);
+        assert!(na.contains("<html>"));
+        assert!(normalize_html("sin etiquetas").is_err());
+    }
+
+    #[test]
+    fn ini_ordena_secciones_y_claves_pero_conserva_duplicados() {
+        let a = "[db]\nhost=a\nport=1\n[app]\nname=x\n";
+        let b = "[app]\nname=x\n[db]\nport=1\nhost=a\n";
+        let (na, nb) = normalize_pair(a, b, "a.ini", "b.ini").unwrap();
+        assert_eq!(na, nb);
+        let duplicated = normalize_ini("[s]\na=1\na=2\n").unwrap();
+        assert!(duplicated.contains("a=1") && duplicated.contains("a=2"));
+        assert!(normalize_ini("[s]\nsin_separador\n").is_err());
+    }
+
+    #[test]
+    fn properties_resuelve_continuaciones() {
+        let a = "a=1\nb=linea \\\n  continuada\n";
+        let b = "b=linea continuada\na=1\n";
+        let (na, nb) = normalize_pair(a, b, "a.properties", "b.properties").unwrap();
+        assert_eq!(na, nb);
+        assert!(na.contains("b=linea continuada"));
+    }
+
+    #[test]
+    fn markdown_compara_bloques_y_conserva_codigo() {
+        let a = "# Título\n\n- uno\n- dos\n\n```rust\nfn main() {}\n```\n";
+        let b = "# Título\n- uno\n- dos\n```rust\nfn main() {}\n```\n";
+        let left = normalize_markdown(a).unwrap();
+        let right = normalize_markdown(b).unwrap();
+        assert_eq!(left, right);
+        assert!(left.contains("H1: Título"));
+        assert!(left.contains("CODE[rust]:"));
+        assert!(normalize_markdown("```\nsin cerrar").is_err());
+    }
+
+    #[test]
+    fn sql_normaliza_palabras_clave_y_comentarios() {
+        let a = "select id, 'Texto' from usuarios -- comentario\nwhere id != 1;";
+        let b = "SELECT id, 'Texto' FROM usuarios WHERE id <> 1;";
+        let (na, nb) = normalize_pair(a, b, "a.sql", "b.sql").unwrap();
+        assert_eq!(na, nb);
+        assert!(na.contains("'Texto'"));
+        assert!(normalize_sql_structure("-- solo comentario").is_err());
+    }
+
+    #[test]
+    fn detecta_los_nuevos_formatos() {
+        assert_eq!(detect_kind("a.xml"), Some(StructuredKind::Xml));
+        assert_eq!(detect_kind("a.html"), Some(StructuredKind::Html));
+        assert_eq!(detect_kind("a.ini"), Some(StructuredKind::Ini));
+        assert_eq!(
+            detect_kind("a.properties"),
+            Some(StructuredKind::Properties)
+        );
+        assert_eq!(detect_kind("a.md"), Some(StructuredKind::Markdown));
+        assert_eq!(detect_kind("a.sql"), Some(StructuredKind::Sql));
     }
 }

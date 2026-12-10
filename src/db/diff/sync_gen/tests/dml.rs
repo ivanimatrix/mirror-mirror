@@ -122,6 +122,10 @@ fn delete_usa_clave_compuesta() {
         ],
         excluded_left: Vec::new(),
         excluded_right: Vec::new(),
+        excluded_blobs: Vec::new(),
+        excluded_columns: Vec::new(),
+        left_filters: Vec::new(),
+        right_filters: Vec::new(),
         mode: DiffMode::Merge,
         options: DataDiffOptions::default(),
     };
@@ -173,6 +177,10 @@ fn omite_blob_grande_con_comentario() {
         }],
         excluded_left: Vec::new(),
         excluded_right: Vec::new(),
+        excluded_blobs: Vec::new(),
+        excluded_columns: Vec::new(),
+        left_filters: Vec::new(),
+        right_filters: Vec::new(),
         mode: DiffMode::Merge,
         options: DataDiffOptions::default(),
     };
@@ -196,7 +204,7 @@ fn omite_blob_grande_con_comentario() {
     .expect("script con BLOB grande");
     assert!(script
         .sql
-        .contains("-- OMITIDO: BLOB > 64KB en pk=1 (columna payload)"));
+        .contains("-- OMITIDO: BLOB no transferible en pk=1 (columna payload)"));
     assert!(script
         .sql
         .contains(r#"INSERT INTO "main"."files" ("id") VALUES"#));
@@ -243,6 +251,10 @@ fn dml_formatea_date_time_y_timestamp_utc() {
         }],
         excluded_left: Vec::new(),
         excluded_right: Vec::new(),
+        excluded_blobs: Vec::new(),
+        excluded_columns: Vec::new(),
+        left_filters: Vec::new(),
+        right_filters: Vec::new(),
         mode: DiffMode::Merge,
         options: DataDiffOptions::default(),
     };
@@ -311,6 +323,10 @@ fn dml_formatea_time_fuera_del_rango_de_chrono() {
         }],
         excluded_left: Vec::new(),
         excluded_right: Vec::new(),
+        excluded_blobs: Vec::new(),
+        excluded_columns: Vec::new(),
+        left_filters: Vec::new(),
+        right_filters: Vec::new(),
         mode: DiffMode::Merge,
         options: DataDiffOptions::default(),
     };
@@ -335,7 +351,7 @@ fn dml_formatea_time_fuera_del_rango_de_chrono() {
         vec![CanonicalValue::Int(2)],
         vec![
             CanonicalValue::Int(2),
-            CanonicalValue::TimestampMicros((838 * 3600 + 59 * 60 + 59) * 1_000_000 + 999_999),
+            CanonicalValue::TimestampMicros((838 * 3600 + 59 * 60 + 58) * 1_000_000 + 999_999),
         ],
     );
     let script = generate_dml_script(
@@ -345,7 +361,7 @@ fn dml_formatea_time_fuera_del_rango_de_chrono() {
         &SyncOptions::default(),
     )
     .expect("TIME de 838 horas");
-    assert!(script.sql.contains("'838:59:59.999999'"));
+    assert!(script.sql.contains("'838:59:58.999999'"));
 }
 
 #[test]
@@ -359,7 +375,9 @@ fn mysql_escapa_barra_invertida_y_salto_de_linea() {
         &SyncOptions::default(),
     )
     .expect("texto MySQL");
-    assert!(script.sql.contains(r"'a\\b\nc''d'"));
+    assert!(script
+        .sql
+        .contains("CONVERT(X'615c620a632764' USING utf8mb4)"));
 }
 
 #[test]
@@ -389,6 +407,10 @@ fn dml_renderiza_blobs_pequenos_por_dialecto() {
         }],
         excluded_left: Vec::new(),
         excluded_right: Vec::new(),
+        excluded_blobs: Vec::new(),
+        excluded_columns: Vec::new(),
+        left_filters: Vec::new(),
+        right_filters: Vec::new(),
         mode: DiffMode::Merge,
         options: DataDiffOptions::default(),
     };
@@ -407,7 +429,7 @@ fn dml_renderiza_blobs_pequenos_por_dialecto() {
         &SyncOptions::default(),
     )
     .expect("bytes PostgreSQL");
-    assert!(postgres.sql.contains(r"'\xdead'::bytea"));
+    assert!(postgres.sql.contains(r"decode('dead', 'hex')"));
 
     let sqlite = generate_dml_script(
         &plan,
@@ -455,6 +477,10 @@ fn dml_renderiza_floats_finitos_y_especiales() {
         }],
         excluded_left: Vec::new(),
         excluded_right: Vec::new(),
+        excluded_blobs: Vec::new(),
+        excluded_columns: Vec::new(),
+        left_filters: Vec::new(),
+        right_filters: Vec::new(),
         mode: DiffMode::Merge,
         options: DataDiffOptions::default(),
     };
@@ -495,10 +521,9 @@ fn dml_renderiza_floats_finitos_y_especiales() {
         &[RowDiff::LeftOnly(nan)],
         DbEngine::MySql,
         &SyncOptions::default(),
-    )
-    .expect("NaN MySQL");
-    assert!(mysql.sql.contains("NULL"));
-    assert!(!mysql.warnings.is_empty());
+    );
+    let error = mysql.expect_err("MySQL no puede representar NaN");
+    assert!(error.to_string().contains("NaN"));
 }
 
 #[test]
@@ -516,7 +541,11 @@ fn fila_sin_columnas_insertables_se_omite() {
         key: Vec::new(),
         excluded_left: Vec::new(),
         excluded_right: Vec::new(),
-        mode: DiffMode::Checksum,
+        excluded_blobs: Vec::new(),
+        excluded_columns: Vec::new(),
+        left_filters: Vec::new(),
+        right_filters: Vec::new(),
+        mode: DiffMode::Merge,
         options: DataDiffOptions::default(),
     };
     let row = row(
@@ -595,6 +624,10 @@ fn comentario_de_blob_sanitiza_saltos_de_linea_en_la_clave() {
         }],
         excluded_left: Vec::new(),
         excluded_right: Vec::new(),
+        excluded_blobs: Vec::new(),
+        excluded_columns: Vec::new(),
+        left_filters: Vec::new(),
+        right_filters: Vec::new(),
         mode: DiffMode::Merge,
         options: DataDiffOptions::default(),
     };
@@ -651,6 +684,10 @@ fn dml_fuerza_collation_binaria_en_claves_de_texto() {
         }],
         excluded_left: Vec::new(),
         excluded_right: Vec::new(),
+        excluded_blobs: Vec::new(),
+        excluded_columns: Vec::new(),
+        left_filters: Vec::new(),
+        right_filters: Vec::new(),
         mode: DiffMode::Merge,
         options: DataDiffOptions::default(),
     };
@@ -748,4 +785,156 @@ async fn dml_sqlite_generado_inserta_actualiza_y_elimina() {
         rows,
         vec![(1, "nuevo".to_string()), (3, "actualizado".to_string())]
     );
+}
+
+#[test]
+fn el_sink_de_archivo_produce_el_mismo_texto_que_el_buffer() {
+    use crate::db::diff::sync_gen::{DmlScriptBuilder, FileSink, ScriptSink};
+
+    let plan = users_plan();
+    let diffs = vec![
+        RowDiff::LeftOnly(users_row(1, "nuevo", true, ts())),
+        RowDiff::RightOnly(users_row(2, "borrar", false, ts())),
+        RowDiff::Modified {
+            pk: vec![CanonicalValue::Int(3)].into_boxed_slice(),
+            left: users_row(3, "después", true, ts()),
+            right: users_row(3, "antes", true, ts()),
+            diff_cols: vec![1],
+        },
+    ];
+    let expected = generate_dml_script(&plan, &diffs, DbEngine::Postgres, &SyncOptions::default())
+        .expect("script en memoria");
+
+    let mut out = Vec::new();
+    let mut sink = FileSink::new(&mut out);
+    sink.begin().expect("BEGIN");
+    {
+        let mut builder = DmlScriptBuilder::new(
+            &plan,
+            DbEngine::Postgres,
+            &SyncOptions::default(),
+            &mut sink,
+        );
+        builder.write_header().expect("cabecera");
+        for diff in &diffs {
+            builder.push(diff).expect("diferencia");
+        }
+        builder.finish().expect("fin");
+    }
+    sink.finish().expect("COMMIT");
+    let statements = sink.statement_count();
+    let warnings = sink.warnings().to_vec();
+    let out = sink.into_inner();
+
+    assert_eq!(
+        String::from_utf8(out.to_vec()).expect("UTF-8"),
+        expected.sql
+    );
+    assert_eq!(statements, expected.statements);
+    assert_eq!(warnings, expected.warnings);
+}
+
+#[test]
+fn literales_no_alteran_nul_ni_caracteres_de_control() {
+    let plan = users_plan();
+
+    // PostgreSQL no puede representar NUL en texto: debe fallar, no borrarlo.
+    let with_nul = row(
+        vec![CanonicalValue::Int(1)],
+        vec![
+            CanonicalValue::Int(1),
+            CanonicalValue::Text("a\0b".into()),
+            CanonicalValue::Bool(true),
+            CanonicalValue::TimestampMicros(ts()),
+        ],
+    );
+    let error = generate_dml_script(
+        &plan,
+        &[RowDiff::LeftOnly(with_nul)],
+        DbEngine::Postgres,
+        &SyncOptions::default(),
+    )
+    .expect_err("NUL en PostgreSQL");
+    assert!(error.to_string().contains("NUL"));
+
+    // MySQL emite el texto como binario UTF-8: funciona con cualquier
+    // sql_mode, incluido NO_BACKSLASH_ESCAPES.
+    let with_controls = row(
+        vec![CanonicalValue::Int(1)],
+        vec![
+            CanonicalValue::Int(1),
+            CanonicalValue::Text("a\\b\nc\0d".into()),
+            CanonicalValue::Bool(true),
+            CanonicalValue::TimestampMicros(ts()),
+        ],
+    );
+    let script = generate_dml_script(
+        &plan,
+        &[RowDiff::LeftOnly(with_controls)],
+        DbEngine::MySql,
+        &SyncOptions::default(),
+    )
+    .expect("texto MySQL con controles");
+    // 61 5c 62 0a 63 00 64
+    assert!(script
+        .sql
+        .contains("CONVERT(X'615c620a630064' USING utf8mb4)"));
+}
+
+#[test]
+fn timestamp_naive_y_con_zona_se_distinguen() {
+    let plan = DataDiffPlan {
+        left_schema: "main".to_string(),
+        right_schema: "main".to_string(),
+        left_table: "events".to_string(),
+        right_table: "events".to_string(),
+        columns: vec![
+            DiffColumn {
+                name: "id".to_string(),
+                left_type: CanonicalType::Int64,
+                right_type: CanonicalType::Int64,
+            },
+            DiffColumn {
+                name: "naive".to_string(),
+                left_type: CanonicalType::Timestamp,
+                right_type: CanonicalType::Timestamp,
+            },
+            DiffColumn {
+                name: "zoned".to_string(),
+                left_type: CanonicalType::TimestampUtc,
+                right_type: CanonicalType::TimestampUtc,
+            },
+        ],
+        key: vec![KeyColumn {
+            name: "id".to_string(),
+            left_type: CanonicalType::Int64,
+            right_type: CanonicalType::Int64,
+            nullable: false,
+        }],
+        excluded_left: Vec::new(),
+        excluded_right: Vec::new(),
+        excluded_blobs: Vec::new(),
+        excluded_columns: Vec::new(),
+        left_filters: Vec::new(),
+        right_filters: Vec::new(),
+        mode: DiffMode::Merge,
+        options: DataDiffOptions::default(),
+    };
+    let row = row(
+        vec![CanonicalValue::Int(1)],
+        vec![
+            CanonicalValue::Int(1),
+            CanonicalValue::TimestampMicros(ts()),
+            CanonicalValue::TimestampMicros(ts()),
+        ],
+    );
+    let script = generate_dml_script(
+        &plan,
+        &[RowDiff::LeftOnly(row)],
+        DbEngine::Postgres,
+        &SyncOptions::default(),
+    )
+    .expect("timestamps");
+    assert!(script.sql.contains("'2024-01-02 03:04:05.123456'"));
+    assert!(script.sql.contains("'2024-01-02 03:04:05.123456+00:00'"));
 }

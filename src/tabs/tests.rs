@@ -1,5 +1,6 @@
 use super::*;
 #[cfg(test)]
+#[allow(clippy::module_inception)]
 mod tests {
     use super::*;
 
@@ -258,7 +259,10 @@ mod tests {
             .expect("debe guardar");
         assert_eq!(saved, 1);
         let texto = std::fs::read_to_string(&pb).unwrap();
-        assert!(texto.contains("editado"), "el archivo guardado tiene la edición");
+        assert!(
+            texto.contains("editado"),
+            "el archivo guardado tiene la edición"
+        );
 
         app.apply_view_switch(ViewTarget::Database, &egui::Context::default());
         assert!(app.db_compare_open);

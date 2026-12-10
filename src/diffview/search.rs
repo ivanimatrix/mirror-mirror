@@ -2,15 +2,27 @@ use super::{item_row, DiffView, Item, Search};
 
 impl DiffView {
     pub fn search(&self, left: bool) -> &Search {
-        if left { &self.search_l } else { &self.search_r }
+        if left {
+            &self.search_l
+        } else {
+            &self.search_r
+        }
     }
 
     pub fn search_mut(&mut self, left: bool) -> &mut Search {
-        if left { &mut self.search_l } else { &mut self.search_r }
+        if left {
+            &mut self.search_l
+        } else {
+            &mut self.search_r
+        }
     }
 
     pub fn total_lines(&self, left: bool) -> usize {
-        if left { self.lines_l.len() } else { self.lines_r.len() }
+        if left {
+            self.lines_l.len()
+        } else {
+            self.lines_r.len()
+        }
     }
 
     /// Busca el texto en el lado indicado. Las coincidencias son filas de la vista, así
@@ -28,7 +40,11 @@ impl DiffView {
                 let line = if left { row.l } else { row.r };
                 if let Some(n) = line {
                     if let Some(t) = lines.get(n - 1) {
-                        let hit = if case { t.contains(&needle) } else { t.to_lowercase().contains(&needle) };
+                        let hit = if case {
+                            t.contains(&needle)
+                        } else {
+                            t.to_lowercase().contains(&needle)
+                        };
                         if hit {
                             matches.push(i);
                         }
@@ -115,7 +131,8 @@ impl DiffView {
         }
         let it = self.item_of_row(row);
         if matches!(self.items.get(it), Some(Item::Gap { .. })) {
-            self.expanded.push((row.saturating_sub(3), (row + 4).min(self.rows.len())));
+            self.expanded
+                .push((row.saturating_sub(3), (row + 4).min(self.rows.len())));
             self.rebuild_view();
         }
     }
@@ -151,7 +168,10 @@ impl DiffView {
                 return (r, true);
             }
         }
-        (self.items.get(self.view_first).map(item_row).unwrap_or(0), false)
+        (
+            self.items.get(self.view_first).map(item_row).unwrap_or(0),
+            false,
+        )
     }
 
     fn go_hunk(&mut self, idx: usize) {
@@ -221,7 +241,7 @@ impl DiffView {
                 return Some(i);
             }
             let dist = n.abs_diff(target);
-            if best.map_or(true, |(d, _)| dist < d) {
+            if best.is_none_or(|(d, _)| dist < d) {
                 best = Some((dist, i));
             }
         }

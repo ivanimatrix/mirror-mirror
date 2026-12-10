@@ -230,4 +230,3 @@ impl Fs for GitFs {
         false
     }
 }
-

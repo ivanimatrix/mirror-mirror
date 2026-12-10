@@ -1,419 +1,420 @@
 #![allow(unused_imports)]
-use super::common::*;
 use super::super::*;
+use super::common::*;
 use crate::scan::{Entry, Meta, Status};
 use std::path::PathBuf;
 
-    #[test]
-    fn ui_filtro_local_del_arbol() {
-        use super::egui;
-        use crate::treeview::{SideTree, TreeRow};
-        use egui::Modifiers;
+#[test]
+fn ui_filtro_local_del_arbol() {
+    use super::egui;
+    use crate::treeview::{SideTree, TreeRow};
+    use egui::Modifiers;
 
-        let rows = vec![
-            TreeRow {
-                rel: PathBuf::from("a.txt"),
-                is_dir: false,
-                size: 1,
-                modified: None,
-                depth: 0,
-            },
-            TreeRow {
-                rel: PathBuf::from("sub"),
-                is_dir: true,
-                size: 0,
-                modified: None,
-                depth: 0,
-            },
-            TreeRow {
-                rel: PathBuf::from("sub/b.txt"),
-                is_dir: false,
-                size: 1,
-                modified: None,
-                depth: 1,
-            },
-        ];
-
-        let mut app = super::App::new();
-        app.tree_mode = true;
-        app.tree_l = SideTree {
-            rows: rows.clone(),
-            label: "izquierda".into(),
-            ..Default::default()
-        };
-        app.tree_r = SideTree {
-            rows,
-            label: "derecha".into(),
-            ..Default::default()
-        };
-
-        let ctx = egui::Context::default();
-        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
-        assert_eq!(
-            app.dbg.rows.len(),
-            4,
-            "sin filtro se ven a.txt y la carpeta sub (plegada) por lado"
-        );
-
-        app.tree_filter = "a.txt".into();
-        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
-        assert_eq!(
-            app.dbg.rows.len(),
-            2,
-            "el filtro local debe ocultar las filas que no coinciden en cada lado"
-        );
-
-        // Al filtrar por una carpeta se muestran también sus descendientes,
-        // aunque estuviera plegada.
-        app.tree_filter = "sub".into();
-        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
-        assert_eq!(
-            app.dbg.rows.len(),
-            4,
-            "el filtro abre los ancestros de las coincidencias"
-        );
-
-        app.tree_filter.clear();
-        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
-        assert_eq!(
-            app.dbg.rows.len(),
-            4,
-            "al limpiar el filtro vuelve el plegado real"
-        );
-    }
-
-    #[test]
-    fn ui_modo_arbol_se_muestra_tras_una_comparacion_previa() {
-        use super::egui;
-        use crate::treeview::{SideTree, TreeRow};
-        use egui::Modifiers;
-
-        let mut app = super::App::new();
-        // Hay una comparación anterior cargada (p. ej. de un sitio remoto).
-        app.entries = vec![Entry {
-            rel: PathBuf::from("anterior.txt"),
-            is_dir: false,
-            depth: 0,
-            left: Some(Meta::default()),
-            right: Some(Meta::default()),
-            status: Status::Same,
-            has_diff: false,
-        }];
-        // El usuario acaba de elegir "Este equipo" y se listó otra carpeta.
-        app.tree_mode = true;
-        let rows = vec![TreeRow {
-            rel: PathBuf::from("nuevo.txt"),
+    let rows = vec![
+        TreeRow {
+            rel: PathBuf::from("a.txt"),
             is_dir: false,
             size: 1,
             modified: None,
             depth: 0,
-        }];
-        app.tree_l = SideTree {
-            rows: rows.clone(),
-            label: "izquierda".into(),
-            ..Default::default()
-        };
-        app.tree_r = SideTree {
-            rows,
-            label: "derecha".into(),
-            ..Default::default()
-        };
+        },
+        TreeRow {
+            rel: PathBuf::from("sub"),
+            is_dir: true,
+            size: 0,
+            modified: None,
+            depth: 0,
+        },
+        TreeRow {
+            rel: PathBuf::from("sub/b.txt"),
+            is_dir: false,
+            size: 1,
+            modified: None,
+            depth: 1,
+        },
+    ];
 
-        let ctx = egui::Context::default();
-        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    let mut app = super::App::new();
+    app.tree_mode = true;
+    app.tree_l = SideTree {
+        rows: rows.clone(),
+        label: "izquierda".into(),
+        ..Default::default()
+    };
+    app.tree_r = SideTree {
+        rows,
+        label: "derecha".into(),
+        ..Default::default()
+    };
 
-        // Debe mostrarse el árbol recién listado (una fila por lado), no la
-        // única fila de la comparación anterior.
-        assert_eq!(
-            app.dbg.rows.len(),
-            2,
-            "el modo árbol debe mostrarse aunque exista una comparación previa"
-        );
+    let ctx = egui::Context::default();
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    assert_eq!(
+        app.dbg.rows.len(),
+        4,
+        "sin filtro se ven a.txt y la carpeta sub (plegada) por lado"
+    );
+
+    app.tree_filter = "a.txt".into();
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    assert_eq!(
+        app.dbg.rows.len(),
+        2,
+        "el filtro local debe ocultar las filas que no coinciden en cada lado"
+    );
+
+    // Al filtrar por una carpeta se muestran también sus descendientes,
+    // aunque estuviera plegada.
+    app.tree_filter = "sub".into();
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    assert_eq!(
+        app.dbg.rows.len(),
+        4,
+        "el filtro abre los ancestros de las coincidencias"
+    );
+
+    app.tree_filter.clear();
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    assert_eq!(
+        app.dbg.rows.len(),
+        4,
+        "al limpiar el filtro vuelve el plegado real"
+    );
+}
+
+#[test]
+fn ui_modo_arbol_se_muestra_tras_una_comparacion_previa() {
+    use super::egui;
+    use crate::treeview::{SideTree, TreeRow};
+    use egui::Modifiers;
+
+    let mut app = super::App::new();
+    // Hay una comparación anterior cargada (p. ej. de un sitio remoto).
+    app.entries = vec![Entry {
+        rel: PathBuf::from("anterior.txt"),
+        is_dir: false,
+        depth: 0,
+        left: Some(Meta::default()),
+        right: Some(Meta::default()),
+        status: Status::Same,
+        has_diff: false,
+        relocation: None,
+    }];
+    // El usuario acaba de elegir "Este equipo" y se listó otra carpeta.
+    app.tree_mode = true;
+    let rows = vec![TreeRow {
+        rel: PathBuf::from("nuevo.txt"),
+        is_dir: false,
+        size: 1,
+        modified: None,
+        depth: 0,
+    }];
+    app.tree_l = SideTree {
+        rows: rows.clone(),
+        label: "izquierda".into(),
+        ..Default::default()
+    };
+    app.tree_r = SideTree {
+        rows,
+        label: "derecha".into(),
+        ..Default::default()
+    };
+
+    let ctx = egui::Context::default();
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+
+    // Debe mostrarse el árbol recién listado (una fila por lado), no la
+    // única fila de la comparación anterior.
+    assert_eq!(
+        app.dbg.rows.len(),
+        2,
+        "el modo árbol debe mostrarse aunque exista una comparación previa"
+    );
+}
+
+#[test]
+fn ui_enlace_entre_paneles_del_arbol() {
+    use super::egui;
+    use crate::treeview::{SideTree, TreeRow};
+    use egui::Modifiers;
+
+    let rows = vec![
+        TreeRow {
+            rel: PathBuf::from("a.txt"),
+            is_dir: false,
+            size: 1,
+            modified: None,
+            depth: 0,
+        },
+        TreeRow {
+            rel: PathBuf::from("b.txt"),
+            is_dir: false,
+            size: 1,
+            modified: None,
+            depth: 0,
+        },
+    ];
+    let mut app = super::App::new();
+    app.tree_mode = true;
+    app.tree_l = SideTree {
+        rows: rows.clone(),
+        label: "izquierda".into(),
+        ..Default::default()
+    };
+    app.tree_r = SideTree {
+        rows,
+        label: "derecha".into(),
+        ..Default::default()
+    };
+
+    let ctx = egui::Context::default();
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    assert_eq!(app.dbg.rows.len(), 4);
+    assert!(app.tree_r.scroll_to.is_none());
+
+    // Clic simple en la primera fila de la izquierda: el panel derecho
+    // debe desplazarse hasta la misma ruta.
+    let rect = app.dbg.rows[0];
+    ui_click(&mut app, &ctx, rect.center(), false, false, false);
+    assert_eq!(
+        app.tree_r.scroll_to,
+        Some(PathBuf::from("a.txt")),
+        "el clic en un lado debe enlazar y desplazar el contraparte"
+    );
+    assert!(app.tree_selected.contains(&PathBuf::from("a.txt")));
+}
+
+#[test]
+fn ui_ventana_de_ayuda() {
+    use super::egui;
+    let mut app = super::App::new();
+    app.show_help = true;
+    let ctx = egui::Context::default();
+    super::install_fonts(&ctx);
+    let base = || super::egui::RawInput {
+        screen_rect: Some(super::egui::Rect::from_min_size(
+            super::egui::pos2(0.0, 0.0),
+            super::egui::vec2(1200.0, 900.0),
+        )),
+        ..Default::default()
+    };
+    // Primer frame: la ventana se dibuja y permanece abierta.
+    let _ = ctx.run(base(), |ctx| app.help_window(ctx));
+    assert!(app.show_help, "sin Escape ni Cerrar la ayuda sigue abierta");
+
+    // Segundo frame con Escape: se cierra.
+    let mut input = base();
+    input.events.push(super::egui::Event::Key {
+        key: super::egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: super::egui::Modifiers::default(),
+    });
+    let _ = ctx.run(input, |ctx| app.help_window(ctx));
+    assert!(!app.show_help, "Escape cierra la ventana de ayuda");
+}
+
+#[test]
+fn ui_vista_comparar_base_de_datos() {
+    use super::egui;
+    let mut app = super::App::new();
+    app.db_compare_open = true;
+    let ctx = egui::Context::default();
+    super::install_fonts(&ctx);
+    let base = || super::egui::RawInput {
+        screen_rect: Some(super::egui::Rect::from_min_size(
+            super::egui::pos2(0.0, 0.0),
+            super::egui::vec2(1200.0, 900.0),
+        )),
+        ..Default::default()
+    };
+    // Primer frame: la vista de base de datos ocupa el panel central.
+    let _ = ctx.run(base(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.db_compare_view(ui));
+        app.db_compare_child_windows(ctx);
+    });
+    assert!(
+        app.db_compare_open,
+        "la vista de base de datos ocupa el panel central"
+    );
+
+    // Escape ya no cambia de vista: el cambio se hace desde el menú.
+    let mut input = base();
+    input.events.push(super::egui::Event::Key {
+        key: super::egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: super::egui::Modifiers::default(),
+    });
+    let _ = ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.db_compare_view(ui));
+        app.db_compare_child_windows(ctx);
+    });
+    assert!(
+        app.db_compare_open,
+        "Escape no cambia de vista; se cambia desde Archivo > Nueva comparación"
+    );
+}
+
+#[test]
+fn ui_carpetas_y_base_de_datos_se_reemplazan() {
+    use super::egui;
+    let mut app = super::App::new();
+    assert!(!app.db_compare_open, "la app abre en la vista de carpetas");
+    assert_eq!(app.active, 0);
+
+    let ctx = egui::Context::default();
+    super::install_fonts(&ctx);
+    let base = || super::egui::RawInput {
+        screen_rect: Some(super::egui::Rect::from_min_size(
+            super::egui::pos2(0.0, 0.0),
+            super::egui::vec2(1200.0, 900.0),
+        )),
+        ..Default::default()
+    };
+    for _ in 0..3 {
+        let _ = ctx.run(base(), |ctx| {
+            egui::TopBottomPanel::top("top_cycle_test").show(ctx, |ui| app.top_bar(ui));
+        });
     }
+    assert!(
+        app.dbg.compare_button.is_some(),
+        "la vista de carpetas muestra el botón Comparar"
+    );
 
-    #[test]
-    fn ui_enlace_entre_paneles_del_arbol() {
-        use super::egui;
-        use crate::treeview::{SideTree, TreeRow};
-        use egui::Modifiers;
+    app.db_compare_open = true;
+    let _ = ctx.run(base(), |ctx| {
+        egui::TopBottomPanel::top("top_cycle_test").show(ctx, |ui| app.top_bar(ui));
+    });
+    assert!(
+        app.dbg.compare_button.is_none(),
+        "la vista de BD reemplaza los paneles de carpetas"
+    );
 
-        let rows = vec![
+    app.db_compare_open = false;
+    app.active = 0;
+    let _ = ctx.run(base(), |ctx| {
+        egui::TopBottomPanel::top("top_cycle_test").show(ctx, |ui| app.top_bar(ui));
+    });
+    assert!(
+        app.dbg.compare_button.is_some(),
+        "la vista de carpetas vuelve con su botón Comparar"
+    );
+}
+
+#[test]
+fn ui_administrar_sitios() {
+    use super::egui;
+    use crate::profiles::Profile;
+    let mut app = super::App::new();
+    app.sites = vec![Profile {
+        name: "producción".into(),
+        kind: "sftp".into(),
+        host: "servidor.com".into(),
+        port: "22".into(),
+        user: "ivan".into(),
+        auth: "password".into(),
+        remote_path: "/srv/proyecto".into(),
+        last_used: Some("2026-12-05 12:42".into()),
+        ..Default::default()
+    }];
+    app.site_manager = true;
+    let ctx = egui::Context::default();
+    super::install_fonts(&ctx);
+    let input = super::egui::RawInput {
+        screen_rect: Some(super::egui::Rect::from_min_size(
+            super::egui::pos2(0.0, 0.0),
+            super::egui::vec2(1280.0, 840.0),
+        )),
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.site_windows(ctx));
+    assert!(app.site_manager, "la ventana sigue abierta sin Escape");
+}
+
+#[test]
+fn ui_buscador_modal_nuevo() {
+    use super::egui;
+    let mut app = super::App::new();
+    let mut p = super::SearchPrompt::new();
+    p.query = "config".into();
+    app.search_prompt = Some(p);
+    let ctx = egui::Context::default();
+    super::install_fonts(&ctx);
+    let input = super::egui::RawInput {
+        screen_rect: Some(super::egui::Rect::from_min_size(
+            super::egui::pos2(0.0, 0.0),
+            super::egui::vec2(1280.0, 840.0),
+        )),
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.search_window(ctx));
+    assert!(
+        app.search_prompt.is_some(),
+        "el buscador sigue abierto sin Escape"
+    );
+}
+
+#[test]
+fn preview_diff_solo_cambios() {
+    let a = "uno\ndos\ntres\ncuatro\n";
+    let b = "uno\ndos CAMBIADO\ntres\ncuatro\n";
+    let lines = super::diff_preview(a, b);
+    assert!(!lines.is_empty());
+    assert!(
+        lines.iter().all(|l| l.kind != 0),
+        "la vista previa no debe incluir líneas iguales"
+    );
+    assert!(lines.iter().any(|l| l.kind == 1), "debe haber eliminadas");
+    assert!(lines.iter().any(|l| l.kind == 2), "debe haber añadidas");
+    // El texto igual («uno», «tres», «cuatro») no aparece.
+    assert!(lines
+        .iter()
+        .all(|l| l.text != "uno" && l.text != "tres" && l.text != "cuatro"));
+}
+
+#[test]
+fn busqueda_por_expresion_regular() {
+    use crate::treeview::{SideTree, TreeRow};
+    let mut app = super::App::new();
+    app.tree_l = SideTree {
+        rows: vec![
             TreeRow {
-                rel: PathBuf::from("a.txt"),
+                rel: PathBuf::from("src/main.rs"),
                 is_dir: false,
                 size: 1,
                 modified: None,
                 depth: 0,
             },
             TreeRow {
-                rel: PathBuf::from("b.txt"),
+                rel: PathBuf::from("docs/guia.md"),
                 is_dir: false,
                 size: 1,
                 modified: None,
                 depth: 0,
             },
-        ];
-        let mut app = super::App::new();
-        app.tree_mode = true;
-        app.tree_l = SideTree {
-            rows: rows.clone(),
-            label: "izquierda".into(),
-            ..Default::default()
-        };
-        app.tree_r = SideTree {
-            rows,
-            label: "derecha".into(),
-            ..Default::default()
-        };
-
-        let ctx = egui::Context::default();
-        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
-        assert_eq!(app.dbg.rows.len(), 4);
-        assert!(app.tree_r.scroll_to.is_none());
-
-        // Clic simple en la primera fila de la izquierda: el panel derecho
-        // debe desplazarse hasta la misma ruta.
-        let rect = app.dbg.rows[0];
-        ui_click(&mut app, &ctx, rect.center(), false, false, false);
-        assert_eq!(
-            app.tree_r.scroll_to,
-            Some(PathBuf::from("a.txt")),
-            "el clic en un lado debe enlazar y desplazar el contraparte"
-        );
-        assert!(app.tree_selected.contains(&PathBuf::from("a.txt")));
-    }
-
-    #[test]
-    fn ui_ventana_de_ayuda() {
-        use super::egui;
-        let mut app = super::App::new();
-        app.show_help = true;
-        let ctx = egui::Context::default();
-        super::install_fonts(&ctx);
-        let base = || super::egui::RawInput {
-            screen_rect: Some(super::egui::Rect::from_min_size(
-                super::egui::pos2(0.0, 0.0),
-                super::egui::vec2(1200.0, 900.0),
-            )),
-            ..Default::default()
-        };
-        // Primer frame: la ventana se dibuja y permanece abierta.
-        let _ = ctx.run(base(), |ctx| app.help_window(ctx));
-        assert!(app.show_help, "sin Escape ni Cerrar la ayuda sigue abierta");
-
-        // Segundo frame con Escape: se cierra.
-        let mut input = base();
-        input.events.push(super::egui::Event::Key {
-            key: super::egui::Key::Escape,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: super::egui::Modifiers::default(),
-        });
-        let _ = ctx.run(input, |ctx| app.help_window(ctx));
-        assert!(!app.show_help, "Escape cierra la ventana de ayuda");
-    }
-
-    #[test]
-    fn ui_vista_comparar_base_de_datos() {
-        use super::egui;
-        let mut app = super::App::new();
-        app.db_compare_open = true;
-        let ctx = egui::Context::default();
-        super::install_fonts(&ctx);
-        let base = || super::egui::RawInput {
-            screen_rect: Some(super::egui::Rect::from_min_size(
-                super::egui::pos2(0.0, 0.0),
-                super::egui::vec2(1200.0, 900.0),
-            )),
-            ..Default::default()
-        };
-        // Primer frame: la vista de base de datos ocupa el panel central.
-        let _ = ctx.run(base(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.db_compare_view(ui));
-            app.db_compare_child_windows(ctx);
-        });
-        assert!(
-            app.db_compare_open,
-            "la vista de base de datos ocupa el panel central"
-        );
-
-        // Escape ya no cambia de vista: el cambio se hace desde el menú.
-        let mut input = base();
-        input.events.push(super::egui::Event::Key {
-            key: super::egui::Key::Escape,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: super::egui::Modifiers::default(),
-        });
-        let _ = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.db_compare_view(ui));
-            app.db_compare_child_windows(ctx);
-        });
-        assert!(
-            app.db_compare_open,
-            "Escape no cambia de vista; se cambia desde Archivo > Nueva comparación"
-        );
-    }
-
-    #[test]
-    fn ui_carpetas_y_base_de_datos_se_reemplazan() {
-        use super::egui;
-        let mut app = super::App::new();
-        assert!(!app.db_compare_open, "la app abre en la vista de carpetas");
-        assert_eq!(app.active, 0);
-
-        let ctx = egui::Context::default();
-        super::install_fonts(&ctx);
-        let base = || super::egui::RawInput {
-            screen_rect: Some(super::egui::Rect::from_min_size(
-                super::egui::pos2(0.0, 0.0),
-                super::egui::vec2(1200.0, 900.0),
-            )),
-            ..Default::default()
-        };
-        for _ in 0..3 {
-            let _ = ctx.run(base(), |ctx| {
-                egui::TopBottomPanel::top("top_cycle_test").show(ctx, |ui| app.top_bar(ui));
-            });
-        }
-        assert!(
-            app.dbg.compare_button.is_some(),
-            "la vista de carpetas muestra el botón Comparar"
-        );
-
-        app.db_compare_open = true;
-        let _ = ctx.run(base(), |ctx| {
-            egui::TopBottomPanel::top("top_cycle_test").show(ctx, |ui| app.top_bar(ui));
-        });
-        assert!(
-            app.dbg.compare_button.is_none(),
-            "la vista de BD reemplaza los paneles de carpetas"
-        );
-
-        app.db_compare_open = false;
-        app.active = 0;
-        let _ = ctx.run(base(), |ctx| {
-            egui::TopBottomPanel::top("top_cycle_test").show(ctx, |ui| app.top_bar(ui));
-        });
-        assert!(
-            app.dbg.compare_button.is_some(),
-            "la vista de carpetas vuelve con su botón Comparar"
-        );
-    }
-
-    #[test]
-    fn ui_administrar_sitios() {
-        use super::egui;
-        use crate::profiles::Profile;
-        let mut app = super::App::new();
-        app.sites = vec![Profile {
-            name: "producción".into(),
-            kind: "sftp".into(),
-            host: "servidor.com".into(),
-            port: "22".into(),
-            user: "ivan".into(),
-            auth: "password".into(),
-            remote_path: "/srv/proyecto".into(),
-            last_used: Some("2026-12-05 12:42".into()),
-            ..Default::default()
-        }];
-        app.site_manager = true;
-        let ctx = egui::Context::default();
-        super::install_fonts(&ctx);
-        let input = super::egui::RawInput {
-            screen_rect: Some(super::egui::Rect::from_min_size(
-                super::egui::pos2(0.0, 0.0),
-                super::egui::vec2(1280.0, 840.0),
-            )),
-            ..Default::default()
-        };
-        let _ = ctx.run(input, |ctx| app.site_windows(ctx));
-        assert!(app.site_manager, "la ventana sigue abierta sin Escape");
-    }
-
-    #[test]
-    fn ui_buscador_modal_nuevo() {
-        use super::egui;
-        let mut app = super::App::new();
-        let mut p = super::SearchPrompt::new();
-        p.query = "config".into();
-        app.search_prompt = Some(p);
-        let ctx = egui::Context::default();
-        super::install_fonts(&ctx);
-        let input = super::egui::RawInput {
-            screen_rect: Some(super::egui::Rect::from_min_size(
-                super::egui::pos2(0.0, 0.0),
-                super::egui::vec2(1280.0, 840.0),
-            )),
-            ..Default::default()
-        };
-        let _ = ctx.run(input, |ctx| app.search_window(ctx));
-        assert!(
-            app.search_prompt.is_some(),
-            "el buscador sigue abierto sin Escape"
-        );
-    }
-
-    #[test]
-    fn preview_diff_solo_cambios() {
-        let a = "uno\ndos\ntres\ncuatro\n";
-        let b = "uno\ndos CAMBIADO\ntres\ncuatro\n";
-        let lines = super::diff_preview(a, b);
-        assert!(!lines.is_empty());
-        assert!(
-            lines.iter().all(|l| l.kind != 0),
-            "la vista previa no debe incluir líneas iguales"
-        );
-        assert!(lines.iter().any(|l| l.kind == 1), "debe haber eliminadas");
-        assert!(lines.iter().any(|l| l.kind == 2), "debe haber añadidas");
-        // El texto igual («uno», «tres», «cuatro») no aparece.
-        assert!(lines
-            .iter()
-            .all(|l| l.text != "uno" && l.text != "tres" && l.text != "cuatro"));
-    }
-
-    #[test]
-    fn busqueda_por_expresion_regular() {
-        use crate::treeview::{SideTree, TreeRow};
-        let mut app = super::App::new();
-        app.tree_l = SideTree {
-            rows: vec![
-                TreeRow {
-                    rel: PathBuf::from("src/main.rs"),
-                    is_dir: false,
-                    size: 1,
-                    modified: None,
-                    depth: 0,
-                },
-                TreeRow {
-                    rel: PathBuf::from("docs/guia.md"),
-                    is_dir: false,
-                    size: 1,
-                    modified: None,
-                    depth: 0,
-                },
-                TreeRow {
-                    rel: PathBuf::from("src/lib.rs"),
-                    is_dir: false,
-                    size: 1,
-                    modified: None,
-                    depth: 0,
-                },
-            ],
-            label: "izquierda".into(),
-            ..Default::default()
-        };
-        // Patrón válido: solo los .rs de src.
-        let (m, err) = app.search_matches("^src/.*\\.rs$", true, false);
-        assert!(err.is_none());
-        assert_eq!(m.len(), 2);
-        // Patrón inválido: devuelve error y sin resultados.
-        let (m2, err2) = app.search_matches("([", true, false);
-        assert!(m2.is_empty());
-        assert!(err2.is_some());
-        // Literal sigue funcionando.
-        let (m3, _) = app.search_matches("guia", false, false);
-        assert_eq!(m3.len(), 1);
-    }
+            TreeRow {
+                rel: PathBuf::from("src/lib.rs"),
+                is_dir: false,
+                size: 1,
+                modified: None,
+                depth: 0,
+            },
+        ],
+        label: "izquierda".into(),
+        ..Default::default()
+    };
+    // Patrón válido: solo los .rs de src.
+    let (m, err) = app.search_matches("^src/.*\\.rs$", true, false);
+    assert!(err.is_none());
+    assert_eq!(m.len(), 2);
+    // Patrón inválido: devuelve error y sin resultados.
+    let (m2, err2) = app.search_matches("([", true, false);
+    assert!(m2.is_empty());
+    assert!(err2.is_some());
+    // Literal sigue funcionando.
+    let (m3, _) = app.search_matches("guia", false, false);
+    assert_eq!(m3.len(), 1);
+}

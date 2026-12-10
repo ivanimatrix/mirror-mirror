@@ -12,7 +12,11 @@ impl DiffView {
     /// Ajusta el cursor y el ancla a líneas y columnas existentes.
     pub fn clamp_caret(&mut self) {
         let left = self.caret.left;
-        let n = if left { self.lines_l.len() } else { self.lines_r.len() };
+        let n = if left {
+            self.lines_l.len()
+        } else {
+            self.lines_r.len()
+        };
         let n = n.max(1);
         let clamp = |line: usize, col: usize, s: &Self| {
             let line = line.min(n - 1);
@@ -55,7 +59,11 @@ impl DiffView {
     /// Texto seleccionado del lado del cursor.
     pub fn selected_text(&self) -> Option<String> {
         let (l1, c1, l2, c2) = self.selection_bounds()?;
-        let lines = if self.caret.left { &self.lines_l } else { &self.lines_r };
+        let lines = if self.caret.left {
+            &self.lines_l
+        } else {
+            &self.lines_r
+        };
         let get = |i: usize| lines.get(i).map(String::as_str).unwrap_or("");
         if l1 == l2 {
             return Some(slice_chars(get(l1), c1, c2));
@@ -76,10 +84,18 @@ impl DiffView {
         let left = self.caret.left;
         let structural = l1 != l2;
         {
-            let lines = if left { &mut self.lines_l } else { &mut self.lines_r };
+            let lines = if left {
+                &mut self.lines_l
+            } else {
+                &mut self.lines_r
+            };
             if l1 == l2 {
                 let s = lines.get(l1)?.clone();
-                lines[l1] = format!("{}{}", slice_chars(&s, 0, c1), slice_chars(&s, c2, usize::MAX));
+                lines[l1] = format!(
+                    "{}{}",
+                    slice_chars(&s, 0, c1),
+                    slice_chars(&s, c2, usize::MAX)
+                );
             } else {
                 let first = lines.get(l1)?.clone();
                 let last = lines.get(l2)?.clone();
@@ -137,7 +153,11 @@ impl DiffView {
             self.recompute();
         } else {
             let line = self.caret.line;
-            let spans = if left { &mut self.spans_l } else { &mut self.spans_r };
+            let spans = if left {
+                &mut self.spans_l
+            } else {
+                &mut self.spans_r
+            };
             if let Some(sp) = spans.get_mut(line) {
                 *sp = None;
             }
@@ -167,7 +187,9 @@ impl DiffView {
         }
         self.clamp_caret();
         let left = self.caret.left;
-        let mut structural = self.selection_bounds().is_some_and(|(l1, _, l2, _)| l1 != l2);
+        let mut structural = self
+            .selection_bounds()
+            .is_some_and(|(l1, _, l2, _)| l1 != l2);
         if self.selection_bounds().is_some() {
             self.push_edit_history(left, now);
             self.delete_selection_raw();
@@ -178,7 +200,11 @@ impl DiffView {
         let col = self.caret.col;
         let parts: Vec<&str> = text.split('\n').collect();
         {
-            let lines = if left { &mut self.lines_l } else { &mut self.lines_r };
+            let lines = if left {
+                &mut self.lines_l
+            } else {
+                &mut self.lines_r
+            };
             if lines.is_empty() {
                 lines.push(String::new());
             }
@@ -227,7 +253,11 @@ impl DiffView {
         if col > 0 {
             self.push_edit_history(left, now);
             {
-                let lines = if left { &mut self.lines_l } else { &mut self.lines_r };
+                let lines = if left {
+                    &mut self.lines_l
+                } else {
+                    &mut self.lines_r
+                };
                 if let Some(s) = lines.get_mut(line) {
                     let a = char_to_byte(s, col - 1);
                     let b = char_to_byte(s, col);
@@ -238,7 +268,11 @@ impl DiffView {
         } else if line > 0 {
             self.push_edit_history(left, now);
             {
-                let lines = if left { &mut self.lines_l } else { &mut self.lines_r };
+                let lines = if left {
+                    &mut self.lines_l
+                } else {
+                    &mut self.lines_r
+                };
                 if line < lines.len() {
                     let cur = lines.remove(line);
                     let prev_len = lines[line - 1].chars().count();
@@ -276,7 +310,11 @@ impl DiffView {
         if col < len {
             self.push_edit_history(left, now);
             {
-                let lines = if left { &mut self.lines_l } else { &mut self.lines_r };
+                let lines = if left {
+                    &mut self.lines_l
+                } else {
+                    &mut self.lines_r
+                };
                 if let Some(s) = lines.get_mut(line) {
                     let a = char_to_byte(s, col);
                     let b = char_to_byte(s, col + 1);
@@ -284,13 +322,21 @@ impl DiffView {
                 }
             }
         } else {
-            let count = if left { self.lines_l.len() } else { self.lines_r.len() };
+            let count = if left {
+                self.lines_l.len()
+            } else {
+                self.lines_r.len()
+            };
             if line + 1 >= count {
                 return;
             }
             self.push_edit_history(left, now);
             {
-                let lines = if left { &mut self.lines_l } else { &mut self.lines_r };
+                let lines = if left {
+                    &mut self.lines_l
+                } else {
+                    &mut self.lines_r
+                };
                 let next = lines.remove(line + 1);
                 lines[line].push_str(&next);
             }
@@ -309,7 +355,11 @@ impl DiffView {
         let extend = extend && self.caret.left == left;
         self.caret.left = left;
         self.focus_left = left;
-        let n = if left { self.lines_l.len() } else { self.lines_r.len() };
+        let n = if left {
+            self.lines_l.len()
+        } else {
+            self.lines_r.len()
+        };
         let line = line.min(n.saturating_sub(1));
         let col = col.min(self.line_len(left, line));
         self.caret.line = line;
@@ -327,7 +377,11 @@ impl DiffView {
 
     pub fn select_all(&mut self) {
         let left = self.caret.left;
-        let n = if left { self.lines_l.len() } else { self.lines_r.len() };
+        let n = if left {
+            self.lines_l.len()
+        } else {
+            self.lines_r.len()
+        };
         let last = n.saturating_sub(1);
         self.caret.left = left;
         self.caret.anchor_line = 0;
@@ -364,11 +418,9 @@ impl DiffView {
     }
 
     fn move_h(&mut self, delta: isize, extend: bool) {
-        if !extend {
-            if self.selection_bounds().is_some() {
-                self.collapse_to(delta > 0);
-                return;
-            }
+        if !extend && self.selection_bounds().is_some() {
+            self.collapse_to(delta > 0);
+            return;
         }
         let line = self.caret.line;
         let col = self.caret.col;
@@ -384,7 +436,11 @@ impl DiffView {
         } else if col < len {
             self.set_caret_pos(line, col + 1, extend);
         } else {
-            let count = if self.caret.left { self.lines_l.len() } else { self.lines_r.len() };
+            let count = if self.caret.left {
+                self.lines_l.len()
+            } else {
+                self.lines_r.len()
+            };
             if line + 1 < count {
                 self.set_caret_pos(line + 1, 0, extend);
             }
@@ -397,7 +453,11 @@ impl DiffView {
             self.collapse_to(delta > 0);
         }
         let left = self.caret.left;
-        let n = if left { self.lines_l.len() } else { self.lines_r.len() };
+        let n = if left {
+            self.lines_l.len()
+        } else {
+            self.lines_r.len()
+        };
         if n == 0 {
             return;
         }
@@ -414,7 +474,11 @@ impl DiffView {
 
     fn doc_edge(&mut self, start: bool, extend: bool) {
         let left = self.caret.left;
-        let n = if left { self.lines_l.len() } else { self.lines_r.len() };
+        let n = if left {
+            self.lines_l.len()
+        } else {
+            self.lines_r.len()
+        };
         let line = if start { 0 } else { n.saturating_sub(1) };
         let col = if start { 0 } else { self.line_len(left, line) };
         self.set_caret_pos(line, col, extend);
@@ -422,7 +486,11 @@ impl DiffView {
     }
 
     fn line_edge(&mut self, start: bool, extend: bool) {
-        let col = if start { 0 } else { self.line_len(self.caret.left, self.caret.line) };
+        let col = if start {
+            0
+        } else {
+            self.line_len(self.caret.left, self.caret.line)
+        };
         self.set_caret_pos(self.caret.line, col, extend);
         self.caret.preferred_col = None;
     }
@@ -434,7 +502,10 @@ impl DiffView {
         let left = self.caret.left;
         let lines = if left { &self.lines_l } else { &self.lines_r };
         let line = self.caret.line.min(lines.len().saturating_sub(1));
-        let text: Vec<char> = lines.get(line).map(|s| s.chars().collect()).unwrap_or_default();
+        let text: Vec<char> = lines
+            .get(line)
+            .map(|s| s.chars().collect())
+            .unwrap_or_default();
         let mut col = self.caret.col.min(text.len());
         if right {
             while col < text.len() && text[col].is_alphanumeric() {
@@ -492,7 +563,11 @@ impl DiffView {
 
     fn copy_selection(&self, ui: &Ui) {
         let text = self.selected_text().unwrap_or_else(|| {
-            let lines = if self.caret.left { &self.lines_l } else { &self.lines_r };
+            let lines = if self.caret.left {
+                &self.lines_l
+            } else {
+                &self.lines_r
+            };
             lines.get(self.caret.line).cloned().unwrap_or_default()
         });
         ui.ctx().copy_text(text);
@@ -538,7 +613,12 @@ impl DiffView {
                     self.cut_selection(ui, now);
                     consumed.push(idx);
                 }
-                egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
                     // Alt+Flecha y otras combinaciones son atajos globales de la pestaña.
                     if modifiers.alt {
                         continue;
@@ -546,25 +626,70 @@ impl DiffView {
                     let shift = modifiers.shift;
                     let handled = if modifiers.command {
                         match key {
-                            egui::Key::A => { self.select_all(); true }
-                            egui::Key::C => { self.copy_selection(ui); true }
-                            egui::Key::X => { self.cut_selection(ui, now); true }
-                            egui::Key::Home => { self.doc_edge(true, shift); true }
-                            egui::Key::End => { self.doc_edge(false, shift); true }
-                            egui::Key::ArrowLeft => { self.word_h(false, shift); true }
-                            egui::Key::ArrowRight => { self.word_h(true, shift); true }
-                            egui::Key::ArrowUp => { self.paragraph_v(true, shift); true }
-                            egui::Key::ArrowDown => { self.paragraph_v(false, shift); true }
+                            egui::Key::A => {
+                                self.select_all();
+                                true
+                            }
+                            egui::Key::C => {
+                                self.copy_selection(ui);
+                                true
+                            }
+                            egui::Key::X => {
+                                self.cut_selection(ui, now);
+                                true
+                            }
+                            egui::Key::Home => {
+                                self.doc_edge(true, shift);
+                                true
+                            }
+                            egui::Key::End => {
+                                self.doc_edge(false, shift);
+                                true
+                            }
+                            egui::Key::ArrowLeft => {
+                                self.word_h(false, shift);
+                                true
+                            }
+                            egui::Key::ArrowRight => {
+                                self.word_h(true, shift);
+                                true
+                            }
+                            egui::Key::ArrowUp => {
+                                self.paragraph_v(true, shift);
+                                true
+                            }
+                            egui::Key::ArrowDown => {
+                                self.paragraph_v(false, shift);
+                                true
+                            }
                             _ => false,
                         }
                     } else {
                         match key {
-                            egui::Key::ArrowLeft => { self.move_h(-1, shift); true }
-                            egui::Key::ArrowRight => { self.move_h(1, shift); true }
-                            egui::Key::ArrowUp => { self.move_v(-1, shift); true }
-                            egui::Key::ArrowDown => { self.move_v(1, shift); true }
-                            egui::Key::Home => { self.line_edge(true, shift); true }
-                            egui::Key::End => { self.line_edge(false, shift); true }
+                            egui::Key::ArrowLeft => {
+                                self.move_h(-1, shift);
+                                true
+                            }
+                            egui::Key::ArrowRight => {
+                                self.move_h(1, shift);
+                                true
+                            }
+                            egui::Key::ArrowUp => {
+                                self.move_v(-1, shift);
+                                true
+                            }
+                            egui::Key::ArrowDown => {
+                                self.move_v(1, shift);
+                                true
+                            }
+                            egui::Key::Home => {
+                                self.line_edge(true, shift);
+                                true
+                            }
+                            egui::Key::End => {
+                                self.line_edge(false, shift);
+                                true
+                            }
                             egui::Key::PageUp => {
                                 self.move_v(-(self.view_len.max(5) as isize), shift);
                                 true
@@ -573,10 +698,22 @@ impl DiffView {
                                 self.move_v(self.view_len.max(5) as isize, shift);
                                 true
                             }
-                            egui::Key::Backspace => { self.backspace(now); true }
-                            egui::Key::Delete => { self.delete_forward(now); true }
-                            egui::Key::Enter => { self.insert_text("\n", now); true }
-                            egui::Key::Tab => { self.insert_text("\t", now); true }
+                            egui::Key::Backspace => {
+                                self.backspace(now);
+                                true
+                            }
+                            egui::Key::Delete => {
+                                self.delete_forward(now);
+                                true
+                            }
+                            egui::Key::Enter => {
+                                self.insert_text("\n", now);
+                                true
+                            }
+                            egui::Key::Tab => {
+                                self.insert_text("\t", now);
+                                true
+                            }
                             egui::Key::Escape => {
                                 self.collapse_to(true);
                                 true

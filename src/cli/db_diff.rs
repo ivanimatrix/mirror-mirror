@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
 
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
@@ -12,8 +14,8 @@ use url::Url;
 use crate::cli::DbDiffArgs;
 use crate::db::diff::{
     build_plan, data_diff_channel, diff_schemas, generate_ddl_script, run_data_diff, ChecksumStats,
-    DataDiffEvent, DataDiffOptions, DataDiffPlan, DataSide, DmlScriptBuilder, SyncDirection,
-    SyncOptions,
+    DataDiffEvent, DataDiffOptions, DataDiffPlan, DataSide, DmlScriptBuilder, FileSink, ScriptSink,
+    SyncDirection, SyncOptions,
 };
 use crate::db::introspect::DbIntrospector;
 use crate::db::profile::{self, DbProfile};
@@ -54,7 +56,7 @@ pub struct TableReport {
 
 struct DbOutcome {
     report: DbReport,
-    script: String,
+    script_path: PathBuf,
 }
 
 /// Ejecuta el subcomando `db-diff`.
@@ -76,9 +78,10 @@ pub fn run(args: DbDiffArgs) -> Result<bool, String> {
     print_report(&outcome.report);
 
     if let Some(path) = &args.export_sql {
-        write_script(path, &outcome.script)?;
+        write_script(path, &outcome.script_path)?;
         println!("Parche SQL escrito en {}", path.display());
     }
+    let _ = fs::remove_file(&outcome.script_path);
 
     Ok(outcome.report.has_differences)
 }
@@ -154,7 +157,7 @@ fn print_report(report: &DbReport) {
     }
 }
 
-fn write_script(path: &Path, script: &str) -> Result<(), String> {
+fn write_script(path: &Path, source: &Path) -> Result<(), String> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -162,8 +165,16 @@ fn write_script(path: &Path, script: &str) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|error| format!("no se pudo crear «{}»: {error}", parent.display()))?;
     }
-    fs::write(path, script)
-        .map_err(|error| format!("no se pudo escribir «{}»: {error}", path.display()))
+    let mut input = File::open(source)
+        .map_err(|error| format!("no se pudo abrir «{}»: {error}", source.display()))?;
+    crate::fsio::write_atomic_with(path, false, |output| {
+        std::io::copy(&mut input, output).map(|_| ())
+    })
+    .map_err(|error| format!("no se pudo escribir «{}»: {error}", path.display()))
+}
+
+fn io_error(context: &str, error: std::io::Error) -> DbError {
+    DbError::SyncGen(format!("{context}: {error}"))
 }
 
 async fn diff_async(
@@ -172,6 +183,15 @@ async fn diff_async(
     right_profile: DbProfile,
 ) -> Result<DbOutcome, DbError> {
     let cancel = CancellationToken::new();
+    // Ctrl-C en la terminal cancela introspección y comparación en curso.
+    {
+        let cancel = cancel.clone();
+        tokio::spawn(async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                cancel.cancel();
+            }
+        });
+    }
     let left = DbIntrospector::connect(&left_profile, &cancel).await?;
     let right = DbIntrospector::connect(&right_profile, &cancel).await?;
 
@@ -202,21 +222,32 @@ async fn diff_async(
     let ddl = generate_ddl_script(&left_meta, &right_meta, &options)?;
     warnings.extend(ddl.warnings.iter().cloned());
 
-    let mut script = String::new();
-    script.push_str("-- Generado por mirror-mirror db-diff\n");
-    script.push_str(&format!(
-        "-- Izquierda: {}\n",
+    let script_path = temp_script_path();
+    let file = File::create(&script_path)
+        .map_err(|error| io_error("no se pudo crear el script temporal", error))?;
+    let mut out = BufWriter::new(file);
+    let mut statements = ddl.statements;
+    writeln!(out, "-- Generado por mirror-mirror db-diff")
+        .map_err(|error| io_error("no se pudo escribir el script", error))?;
+    writeln!(
+        out,
+        "-- Izquierda: {}",
         sql_comment(&format!("{} (esquema {})", left_profile.name, left_schema))
-    ));
-    script.push_str(&format!(
-        "-- Derecha:   {}\n",
+    )
+    .map_err(|error| io_error("no se pudo escribir el script", error))?;
+    writeln!(
+        out,
+        "-- Derecha:   {}",
         sql_comment(&format!(
             "{} (esquema {})",
             right_profile.name, right_schema
         ))
-    ));
-    script.push_str(&format!("-- Sentido: {}\n\n", options.direction.label()));
-    script.push_str(&ddl.sql);
+    )
+    .map_err(|error| io_error("no se pudo escribir el script", error))?;
+    writeln!(out, "-- Sentido: {}\n", options.direction.label())
+        .map_err(|error| io_error("no se pudo escribir el script", error))?;
+    out.write_all(ddl.sql.as_bytes())
+        .map_err(|error| io_error("no se pudo escribir el script", error))?;
 
     let mut tables = Vec::new();
     let mut data_differences = false;
@@ -256,17 +287,31 @@ async fn diff_async(
             .await?;
             if result.table.identical {
                 // El DML vacío no aporta nada al parche.
+                if let Some(path) = &result.dml_path {
+                    let _ = fs::remove_file(path);
+                }
             } else {
                 data_differences = true;
-                if result.table.checksum_equal.is_some() {
+                if plan.mode != crate::db::diff::DiffMode::Merge {
                     warnings.push(format!(
-                        "{table}: sin clave única; se omite el DML de datos (solo checksum)"
+                        "{table}: sin clave única; comparación {}; se omite el DML por fila",
+                        match plan.mode {
+                            crate::db::diff::DiffMode::Exact => "exacta (multiconjunto)",
+                            crate::db::diff::DiffMode::Checksum => "checksum (probabilística)",
+                            crate::db::diff::DiffMode::Merge => "merge",
+                        }
                     ));
                 }
-            }
-            if !result.table.identical && !result.sql.is_empty() {
-                script.push('\n');
-                script.push_str(&result.sql);
+                if let Some(path) = &result.dml_path {
+                    let mut dml = File::open(path)
+                        .map_err(|error| io_error("no se pudo abrir el DML temporal", error))?;
+                    writeln!(out)
+                        .map_err(|error| io_error("no se pudo escribir el script", error))?;
+                    std::io::copy(&mut dml, &mut out)
+                        .map_err(|error| io_error("no se pudo copiar el DML", error))?;
+                    let _ = fs::remove_file(path);
+                    statements += result.statements;
+                }
             }
             warnings.extend(result.warnings);
             tables.push(result.table);
@@ -275,9 +320,14 @@ async fn diff_async(
 
     let has_differences = !schema_equal || data_differences;
     if !has_differences {
-        script.push_str("-- Sin diferencias.\n");
+        out.write_all(b"-- Sin diferencias.\n")
+            .map_err(|error| io_error("no se pudo escribir el script", error))?;
     }
-    let sql_statements = count_statements(&script);
+    out.flush()
+        .map_err(|error| io_error("no se pudo vaciar el script", error))?;
+    out.get_ref()
+        .sync_all()
+        .map_err(|error| io_error("no se pudo sincronizar el script", error))?;
 
     Ok(DbOutcome {
         report: DbReport {
@@ -290,16 +340,28 @@ async fn diff_async(
             schema_changes,
             tables,
             warnings: dedupe(warnings),
-            sql_statements,
+            sql_statements: statements,
             has_differences,
         },
-        script,
+        script_path,
     })
+}
+
+fn temp_script_path() -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "mirror-mirror-cli-db-{}-{}.sql",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default()
+    ))
 }
 
 struct TableRun {
     table: TableReport,
-    sql: String,
+    dml_path: Option<PathBuf>,
+    statements: usize,
     warnings: Vec<String>,
 }
 
@@ -319,34 +381,73 @@ async fn run_table_diff(
             async move { run_data_diff(left, right, runner_plan, &runner_cancel, tx).await },
         );
 
-    let mut builder = DmlScriptBuilder::new(plan, target_engine, options);
-    let mut checksum: Option<ChecksumStats> = None;
-    while let Some(event) = rx.recv().await {
-        match event {
-            DataDiffEvent::Chunk(diffs) => {
-                for diff in &diffs {
-                    if let Err(error) = builder.push(diff) {
-                        handle.abort();
-                        return Err(error);
+    // El DML de cada tabla se escribe en su propio temporal: si la tabla no
+    // tiene diferencias se descarta sin añadir nada al parche. Las tablas sin
+    // clave única no admiten DML por fila (no hay WHERE seguro).
+    let (dml_path, warnings, dml_statements, checksum) =
+        if plan.mode == crate::db::diff::DiffMode::Merge {
+            let path = temp_script_path();
+            let file = File::create(&path)
+                .map_err(|error| io_error("no se pudo crear el DML temporal", error))?;
+            let mut sink = FileSink::new(BufWriter::new(file));
+            sink.begin()?;
+            let mut checksum: Option<ChecksumStats> = None;
+            {
+                let mut builder = DmlScriptBuilder::new(plan, target_engine, options, &mut sink);
+                builder.write_header()?;
+                while let Some(event) = rx.recv().await {
+                    match event {
+                        DataDiffEvent::Chunk(diffs) => {
+                            for diff in &diffs {
+                                if let Err(error) = builder.push(diff) {
+                                    handle.abort();
+                                    let _ = fs::remove_file(&path);
+                                    return Err(error);
+                                }
+                            }
+                        }
+                        DataDiffEvent::Checksum(stats) => checksum = Some(stats),
+                        DataDiffEvent::Finished(_) => {}
                     }
                 }
+                builder.finish()?;
             }
-            DataDiffEvent::Checksum(stats) => checksum = Some(stats),
-            DataDiffEvent::Finished(_) => {}
-        }
-    }
+            let warnings = sink.warnings().to_vec();
+            let statements = sink.statement_count();
+            sink.finish()?;
+            let mut writer = sink.into_inner();
+            writer
+                .flush()
+                .map_err(|error| io_error("no se pudo vaciar el DML temporal", error))?;
+            let file = writer.into_inner().map_err(|error| {
+                DbError::SyncGen(format!("no se pudo cerrar el DML temporal: {error}"))
+            })?;
+            file.sync_all()
+                .map_err(|error| io_error("no se pudo sincronizar el DML temporal", error))?;
+            drop(file);
+            (Some(path), warnings, statements, checksum)
+        } else {
+            let mut checksum: Option<ChecksumStats> = None;
+            while let Some(event) = rx.recv().await {
+                if let DataDiffEvent::Checksum(stats) = event {
+                    checksum = Some(stats);
+                }
+            }
+            (None, Vec::new(), 0, checksum)
+        };
 
     let stats = match handle.await {
         Ok(result) => result?,
         Err(error) => {
+            if let Some(path) = &dml_path {
+                let _ = fs::remove_file(path);
+            }
             return Err(DbError::DataDiff(format!(
                 "la tarea de comparación de «{}» falló: {error}",
                 plan.left_table
-            )))
+            )));
         }
     };
-    let dml = builder.finish()?;
-
     let checksum_equal = checksum.as_ref().map(|stats| stats.equal);
     let identical = match checksum {
         Some(stats) => stats.equal,
@@ -358,6 +459,7 @@ async fn run_table_diff(
             mode: match plan.mode {
                 crate::db::diff::DiffMode::Merge => "merge",
                 crate::db::diff::DiffMode::Checksum => "checksum",
+                crate::db::diff::DiffMode::Exact => "exacto",
             },
             identical,
             identical_rows: stats.identical_rows,
@@ -368,8 +470,9 @@ async fn run_table_diff(
             total_right: stats.total_right,
             checksum_equal,
         },
-        sql: if identical { String::new() } else { dml.sql },
-        warnings: dml.warnings,
+        dml_path,
+        statements: dml_statements,
+        warnings,
     })
 }
 
@@ -437,20 +540,6 @@ fn dedupe(mut values: Vec<String>) -> Vec<String> {
 
 fn sql_comment(text: &str) -> String {
     text.replace(['\n', '\r'], " ").replace('\0', " ")
-}
-
-fn count_statements(script: &str) -> usize {
-    script
-        .lines()
-        .map(str::trim)
-        .filter(|line| {
-            !line.is_empty()
-                && !line.starts_with("--")
-                && line.ends_with(';')
-                && *line != "BEGIN;"
-                && *line != "COMMIT;"
-        })
-        .count()
 }
 
 /// Resuelve un perfil guardado (por nombre o id) o una URI de conexión.
@@ -541,7 +630,7 @@ fn network_profile(uri: &str) -> Result<DbProfile, String> {
     let mut profile = DbProfile::new(
         format!(
             "cli-uri-{}",
-            blake3::hash(uri.split('@').last().unwrap_or(uri).as_bytes()).to_hex()
+            blake3::hash(uri.split('@').next_back().unwrap_or(uri).as_bytes()).to_hex()
         ),
         format!("{} {host}/{database}", engine.name()),
         engine,

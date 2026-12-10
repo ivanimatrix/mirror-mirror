@@ -1,196 +1,35 @@
-//! Ventanas de aplicación de DDL: confirmación, dry run y visor de script.
+//! Ventanas de aplicación de DDL: confirmación, riesgo, dry run y estado real.
 
-use eframe::egui::{self, text::LayoutJob, FontId, RichText, TextFormat, Ui};
+use eframe::egui::{self, RichText};
 use tokio_util::sync::CancellationToken;
 
 use crate::db::connection::DbPool;
-use crate::db::diff::{
-    generate_ddl_script, generate_sync_script, SyncDirection, SyncOptions,
-    DEFAULT_INSERT_BATCH_SIZE,
-};
+use crate::db::diff::{plan_ddl, DiffMode, RiskCounts, SyncDirection};
 use crate::db::model::DbEngine;
 use crate::db::profile::DbProfile;
 use crate::db::DbError;
-use crate::highlight::{self, Highlighted};
 
 use super::conn_modal::Side;
 use super::schema::table_meta;
-use super::state::{ApplyAction, ScriptAction, TableStatus, UiMsg};
+use super::state::{ApplyAction, TableStatus, UiMsg};
 use super::DbUiState;
 
-pub(super) struct ScriptViewer {
-    pub(super) sql: String,
-    /// Rangos de bytes de cada línea, para no repartir el script en cada fotograma.
-    pub(super) line_ranges: Vec<(usize, usize)>,
-    pub(super) max_chars: usize,
-    pub(super) warnings: Vec<String>,
-    pub(super) statements: usize,
-    pub(super) highlighted: Option<Highlighted>,
-    pub(super) open: bool,
-    pub(super) saved: Option<String>,
-}
-
-impl ScriptViewer {
-    pub(super) fn new(script: crate::db::diff::SyncScript) -> Self {
-        let sql = script.sql;
-        let mut line_ranges = Vec::new();
-        let mut max_chars = 0usize;
-        let mut start = 0usize;
-        for segment in sql.split_inclusive('\n') {
-            let end = start + segment.len();
-            let line_end = end.saturating_sub(usize::from(segment.ends_with('\n')));
-            if let Some(line) = sql.get(start..line_end) {
-                max_chars = max_chars.max(line.chars().count());
-            }
-            line_ranges.push((start, line_end));
-            start = end;
-        }
-        Self {
-            highlighted: highlight::highlight(&sql, "sincronizacion.sql"),
-            sql,
-            line_ranges,
-            max_chars,
-            warnings: script.warnings,
-            statements: script.statements,
-            open: true,
-            saved: None,
-        }
-    }
-
-    pub(super) fn show(&mut self, ctx: &egui::Context) -> ScriptAction {
-        let mut action = ScriptAction::default();
-        let mut open = self.open;
-        egui::Window::new("Script SQL de sincronización")
-            .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([940.0, 660.0])
-            .fade_in(false)
-            .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Copiar al portapapeles").clicked() {
-                        action.copy = true;
-                    }
-                    if ui.button("Guardar como .sql…").clicked() {
-                        action.save = true;
-                    }
-                    ui.separator();
-                    ui.label(RichText::new(format!("{} sentencia(s)", self.statements)).weak());
-                    if let Some(saved) = &self.saved {
-                        ui.label(RichText::new(saved).weak());
-                    }
-                });
-                if !self.warnings.is_empty() {
-                    egui::CollapsingHeader::new(format!(
-                        "Advertencias antes de ejecutar ({})",
-                        self.warnings.len()
-                    ))
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt("db-script-warnings")
-                            .auto_shrink([false, true])
-                            .max_height(180.0)
-                            .scroll_bar_visibility(
-                                egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                            )
-                            .show(ui, |ui| {
-                                for warning in &self.warnings {
-                                    ui.label(format!("- {warning}"));
-                                }
-                            });
-                    });
-                }
-                ui.separator();
-                self.show_sql(ui);
-            });
-        self.open = open;
-        if !open || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-            action.close = true;
-        }
-        action
-    }
-
-    fn show_sql(&self, ui: &mut Ui) {
-        if self.line_ranges.is_empty() {
-            ui.label(RichText::new("(el script está vacío)").weak());
-            return;
-        }
-        let dark = ui.visuals().dark_mode;
-        let font = FontId::monospace(12.0);
-        let min_width = self.max_chars as f32 * 7.2 + 12.0;
-        egui::ScrollArea::both()
-            .auto_shrink([false, false])
-            .show_rows(ui, 18.0, self.line_ranges.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for index in range {
-                    let Some(&(start, end)) = self.line_ranges.get(index) else {
-                        continue;
-                    };
-                    let line = self.sql.get(start..end).unwrap_or("");
-                    let background = if line.starts_with("+++") || line.starts_with("---") {
-                        egui::Color32::TRANSPARENT
-                    } else if line.starts_with('+') {
-                        egui::Color32::from_rgba_unmultiplied(60, 190, 120, 40)
-                    } else if line.starts_with('-') {
-                        egui::Color32::from_rgba_unmultiplied(240, 90, 90, 40)
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    };
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(min_width.max(ui.available_width()), 18.0),
-                        egui::Sense::hover(),
-                    );
-                    if background != egui::Color32::TRANSPARENT {
-                        ui.painter().rect_filled(rect, 0.0, background);
-                    }
-                    let mut job = LayoutJob::default();
-                    job.wrap.max_width = f32::INFINITY;
-                    if let Some(spans) = self
-                        .highlighted
-                        .as_ref()
-                        .and_then(|highlight| highlight.lines.get(index))
-                    {
-                        for span in spans.iter() {
-                            job.append(
-                                &span.text,
-                                0.0,
-                                TextFormat {
-                                    font_id: font.clone(),
-                                    color: if dark { span.dark } else { span.light },
-                                    ..Default::default()
-                                },
-                            );
-                        }
-                    } else {
-                        job.append(
-                            line,
-                            0.0,
-                            TextFormat {
-                                font_id: font.clone(),
-                                color: ui.visuals().text_color(),
-                                ..Default::default()
-                            },
-                        );
-                    }
-                    let galley = ui.fonts(|fonts| fonts.layout_job(job));
-                    ui.painter().galley(
-                        egui::pos2(rect.left() + 4.0, rect.top()),
-                        galley,
-                        ui.visuals().text_color(),
-                    );
-                }
-            });
-    }
-}
+use super::script_view::{copy_file_atomic, generate_script_file};
+pub(super) use super::script_view::{ScriptFile, ScriptViewer};
 
 pub(super) struct ApplyPrompt {
     pub(super) table: String,
     pub(super) direction: SyncDirection,
     pub(super) target: DbProfile,
     pub(super) target_label: String,
+    pub(super) source_label: String,
     pub(super) script: String,
     pub(super) expected_ddl: String,
     pub(super) warnings: Vec<String>,
+    pub(super) risk: RiskCounts,
+    pub(super) review: Vec<String>,
+    pub(super) requires_destructive: bool,
+    pub(super) destructive_confirm: bool,
     pub(super) statements: usize,
     pub(super) confirm: bool,
     pub(super) show_sql: bool,
@@ -216,7 +55,7 @@ impl ApplyPrompt {
                 );
                 ui.label(
                     RichText::new(
-                        "Una vez iniciada, la aplicación del script no se puede cancelar.",
+                        "Puedes cancelar entre sentencias; el estado final se informará según el motor.",
                     )
                     .weak()
                     .size(10.5),
@@ -229,6 +68,9 @@ impl ApplyPrompt {
                         ui.label("Tabla");
                         ui.label(RichText::new(&self.table).strong());
                         ui.end_row();
+                        ui.label("Origen");
+                        ui.label(&self.source_label);
+                        ui.end_row();
                         ui.label("Dirección");
                         ui.label(self.direction.label());
                         ui.end_row();
@@ -238,11 +80,28 @@ impl ApplyPrompt {
                         ui.label("Sentencias");
                         ui.label(self.statements.to_string());
                         ui.end_row();
+                        ui.label("Riesgo");
+                        ui.label(format!(
+                            "{} no destructiva(s), {} potencialmente destructiva(s), {} destructiva(s), {} manual(es)",
+                            self.risk.safe,
+                            self.risk.potentially_destructive,
+                            self.risk.destructive,
+                            self.risk.unsupported
+                        ));
+                        ui.end_row();
                     });
                 if self.target.engine == DbEngine::MySql {
                     ui.label(
                         RichText::new(
-                            "MySQL: las sentencias DDL pueden provocar commits implícitos y no ser reversibles.",
+                            "MySQL: las sentencias DDL pueden provocar commits implícitos; no se afirmará rollback sin verificarlo.",
+                        )
+                        .weak()
+                        .size(10.5),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new(
+                            "Se ejecuta en una transacción; si falla, se intenta ROLLBACK y se informa si se pudo verificar.",
                         )
                         .weak()
                         .size(10.5),
@@ -318,8 +177,8 @@ impl ApplyPrompt {
                                 .show(ui, |ui| {
                                     ui.label(
                                         RichText::new(format!(
-                                            "ADVERTENCIAS ({})",
-                                            self.warnings.len()
+                                            "RIESGOS Y ADVERTENCIAS ({})",
+                                            self.review.len() + self.warnings.len()
                                         ))
                                         .strong()
                                         .size(10.5)
@@ -334,11 +193,17 @@ impl ApplyPrompt {
                                             egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
                                         )
                                         .show(ui, |ui| {
-                                            if self.warnings.is_empty() {
+                                            if self.review.is_empty() && self.warnings.is_empty() {
                                                 ui.label(
                                                     RichText::new("Sin advertencias.").weak(),
                                                 );
                                             } else {
+                                                for item in &self.review {
+                                                    ui.label(
+                                                        RichText::new(format!("- {item}"))
+                                                            .color(ui.visuals().warn_fg_color),
+                                                    );
+                                                }
                                                 for warning in &self.warnings {
                                                     ui.label(format!("- {warning}"));
                                                 }
@@ -389,6 +254,21 @@ impl ApplyPrompt {
                         }
                     }
                 }
+                if self.requires_destructive {
+                    ui.checkbox(
+                        &mut self.destructive_confirm,
+                        "Autorizo las operaciones destructivas marcadas arriba",
+                    );
+                }
+                if self.risk.unsupported > 0 {
+                    ui.label(
+                        RichText::new(
+                            "Las operaciones manuales no se ejecutan: revísalas y aplícalas aparte.",
+                        )
+                        .weak()
+                        .size(10.5),
+                    );
+                }
                 ui.add_space(2.0);
                 ui.checkbox(
                     &mut self.confirm,
@@ -403,8 +283,10 @@ impl ApplyPrompt {
                                 .color(egui::Color32::WHITE),
                         )
                         .fill(egui::Color32::from_rgb(180, 40, 40));
+                        let authorized =
+                            self.confirm && (!self.requires_destructive || self.destructive_confirm);
                         if ui
-                            .add_enabled(self.confirm && self.dry_task.is_none(), apply)
+                            .add_enabled(authorized && self.dry_task.is_none(), apply)
                             .clicked()
                         {
                             action = ApplyAction::Apply;
@@ -459,15 +341,8 @@ impl DbUiState {
             SyncDirection::LeftToRight => (table_meta(left, table), table_meta(right, table)),
             SyncDirection::RightToLeft => (table_meta(right, table), table_meta(left, table)),
         };
-        let options = SyncOptions {
-            direction,
-            insert_batch_size: DEFAULT_INSERT_BATCH_SIZE,
-            include_ddl: true,
-            include_dml: false,
-        };
-        let script =
-            generate_ddl_script(&source, &target, &options).map_err(|error| error.to_string())?;
-        if script.is_empty() {
+        let plan = plan_ddl(&source, &target).map_err(|error| error.to_string())?;
+        if plan.is_empty() {
             return Err("No hay cambios estructurales que aplicar en esta tabla.".to_string());
         }
         let target_side = match direction {
@@ -485,13 +360,21 @@ impl DbUiState {
             target.schema,
             table
         );
+        let source_label = format!("{} | {}.{}", source.engine.name(), source.schema, table);
         let status = self
             .left
             .tables
             .iter()
             .find(|row| row.name == table)
             .map(|row| row.status);
-        let mut warnings = script.warnings;
+        let risk = plan.risk_counts();
+        let review = plan
+            .review_items()
+            .into_iter()
+            .map(|operation| format!("[{}] {}", operation.risk.label(), operation.description))
+            .collect::<Vec<_>>();
+        let requires_destructive = plan.has_destructive();
+        let mut warnings = plan.warnings;
         warnings.insert(
             0,
             "Revisa el SQL: los cambios pueden eliminar columnas, índices o datos.".to_string(),
@@ -518,10 +401,15 @@ impl DbUiState {
             direction,
             target: target_profile,
             target_label,
-            script: script.sql,
+            source_label,
+            script: plan.sql,
             expected_ddl,
             warnings,
-            statements: script.statements,
+            risk,
+            review,
+            requires_destructive,
+            destructive_confirm: false,
+            statements: plan.statements,
             confirm: false,
             show_sql: true,
             dry_task: None,
@@ -629,36 +517,46 @@ impl DbUiState {
         });
     }
 
-    pub(super) fn generate_script(&mut self, include_dml: bool) {
+    pub(super) fn generate_script(&mut self, ctx: &egui::Context, include_dml: bool) {
         let (Some(left), Some(right)) = (self.left.meta.as_ref(), self.right.meta.as_ref()) else {
             self.error = Some("Faltan los esquemas comparados.".to_string());
             return;
         };
-        let options = SyncOptions {
-            direction: self.direction,
-            insert_batch_size: DEFAULT_INSERT_BATCH_SIZE,
-            include_ddl: true,
-            include_dml: include_dml && self.grid.plan.is_some(),
+        let left = left.clone();
+        let right = right.clone();
+        let plan = self.grid.plan.clone();
+        let store = self.grid.store().cloned();
+        let direction = self.direction;
+        let dml_requested = include_dml;
+        let include_dml = include_dml
+            && plan
+                .as_ref()
+                .is_some_and(|plan| plan.mode == DiffMode::Merge);
+        let Some(runtime) = self.ensure_runtime() else {
+            return;
         };
-        let result = if let Some(plan) = self.grid.plan.as_ref() {
-            generate_sync_script(left, right, plan, &self.grid.rows, &options)
-        } else {
-            let mut options = options;
-            options.include_dml = false;
-            let (source, target) = match self.direction {
-                SyncDirection::LeftToRight => (left, right),
-                SyncDirection::RightToLeft => (right, left),
-            };
-            generate_ddl_script(source, target, &options)
-        };
-        match result {
-            Ok(script) => {
-                self.script = Some(ScriptViewer::new(script));
-                self.error = None;
-                self.status = "Script generado. Revísalo antes de ejecutarlo.".to_string();
-            }
-            Err(error) => self.error = Some(error.to_string()),
-        }
+        let handle = runtime.handle().clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.running = true;
+        self.error = None;
+        self.status = "Generando script SQL…".to_string();
+        std::thread::spawn(move || {
+            let result = generate_script_file(
+                &handle,
+                &left,
+                &right,
+                plan.as_ref(),
+                store.as_deref(),
+                direction,
+                include_dml,
+                true,
+                dml_requested,
+            )
+            .map_err(|error| error.to_string());
+            let _ = tx.send(UiMsg::ScriptReady { result });
+            ctx.request_repaint();
+        });
     }
 
     pub(super) fn script_window(&mut self, ctx: &egui::Context) {
@@ -667,7 +565,9 @@ impl DbUiState {
         if let Some(viewer) = self.script.as_mut() {
             let action = viewer.show(ctx);
             if action.copy {
-                ctx.copy_text(viewer.sql.clone());
+                if let Some(text) = viewer.copy_text() {
+                    ctx.copy_text(text);
+                }
             }
             if action.save {
                 save = true;
@@ -678,7 +578,7 @@ impl DbUiState {
         }
         if save {
             if let Some(viewer) = self.script.as_ref() {
-                let sql = viewer.sql.clone();
+                let source = viewer.file.path.clone();
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("SQL", &["sql"])
                     .set_file_name("sincronizacion.sql")
@@ -687,7 +587,7 @@ impl DbUiState {
                     let tx = self.tx.clone();
                     let ctx = ctx.clone();
                     std::thread::spawn(move || {
-                        let result = std::fs::write(&path, sql)
+                        let result = copy_file_atomic(&source, &path)
                             .map(|_| path)
                             .map_err(|error| error.to_string());
                         let _ = tx.send(UiMsg::Saved(result));
@@ -708,7 +608,7 @@ pub(super) async fn dry_run_ddl(
     cancel: CancellationToken,
 ) -> Result<String, DbError> {
     let pool = DbPool::connect_write(&target, &cancel).await?;
-    pool.execute_dry_run(&script).await?;
+    pool.execute_dry_run(&script, &cancel).await?;
     drop(pool);
     Ok("Dry run correcto: los cambios se revirtieron y no se guardó nada.".to_string())
 }
@@ -717,9 +617,9 @@ pub(super) async fn apply_ddl(
     target: DbProfile,
     script: String,
     cancel: CancellationToken,
-) -> Result<(), DbError> {
+) -> Result<crate::db::ApplyOutcome, DbError> {
     let pool = DbPool::connect_write(&target, &cancel).await?;
-    pool.execute_raw(&script).await?;
+    let outcome = pool.execute_script(&script, &cancel).await;
     drop(pool);
-    Ok(())
+    Ok(outcome)
 }

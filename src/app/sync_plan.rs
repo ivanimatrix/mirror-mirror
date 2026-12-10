@@ -11,6 +11,7 @@ pub(crate) fn compute_sync_plan(
 ) -> Result<SyncPlan, String> {
     let mut items = Vec::new();
     let mut stats = SyncStats::default();
+    let mut consumed: BTreeSet<PathBuf> = BTreeSet::new();
 
     for e in entries {
         if cancel.load(Ordering::Relaxed) {
@@ -20,6 +21,48 @@ pub(crate) fn compute_sync_plan(
         // Saltar exclusiones.
         if match_exclusions(&e.rel, &options.exclusions) {
             continue;
+        }
+        if consumed.remove(&e.rel) {
+            continue;
+        }
+
+        // Renombrado/movimiento exacto: el contenido ya existe en el destino.
+        if options.rename_moves {
+            if let Some(relocation) = &e.relocation {
+                let applies = match options.mode {
+                    SyncMode::LeftToRight => {
+                        e.status == Status::LeftOnly
+                            && relocation.kind != crate::scan::RelocationKind::MovedModified
+                    }
+                    SyncMode::RightToLeft => {
+                        e.status == Status::RightOnly
+                            && relocation.kind != crate::scan::RelocationKind::MovedModified
+                    }
+                    SyncMode::Bidirectional => false,
+                };
+                if applies {
+                    let source_size = if e.status == Status::LeftOnly {
+                        e.left.as_ref().map_or(0, |meta| meta.size)
+                    } else {
+                        e.right.as_ref().map_or(0, |meta| meta.size)
+                    };
+                    stats.rename += 1;
+                    // Un renombrado no ocupa espacio adicional en el destino.
+                    consumed.insert(relocation.counterpart.clone());
+                    items.push(SyncItem {
+                        rel: e.rel.clone(),
+                        is_dir: false,
+                        action: SyncAction::Rename,
+                        left_meta: e.left.clone(),
+                        right_meta: e.right.clone(),
+                        from_left: e.status == Status::LeftOnly,
+                        rename_from: Some(relocation.counterpart.clone()),
+                        rename_in_left: options.mode == SyncMode::RightToLeft,
+                        size: source_size,
+                    });
+                    continue;
+                }
+            }
         }
 
         let in_l = e.left.is_some();
@@ -118,6 +161,7 @@ pub(crate) fn compute_sync_plan(
             SyncAction::CopyNew => stats.copy_new += 1,
             SyncAction::Update => stats.update += 1,
             SyncAction::Delete => stats.delete += 1,
+            SyncAction::Rename => stats.rename += 1,
             SyncAction::Conflict => stats.conflict += 1,
             SyncAction::Skip => {}
         }
@@ -130,13 +174,17 @@ pub(crate) fn compute_sync_plan(
             left_meta: e.left.clone(),
             right_meta: e.right.clone(),
             from_left,
+            rename_from: None,
+            rename_in_left: false,
             size,
         });
     }
 
+    let selected = (0..items.len()).collect();
     Ok(SyncPlan {
         items,
         stats,
+        selected,
         src_desc: match options.mode {
             SyncMode::LeftToRight => spec_l.describe(),
             SyncMode::RightToLeft => spec_r.describe(),
@@ -149,99 +197,4 @@ pub(crate) fn compute_sync_plan(
         },
         remote: spec_l.is_remote() || spec_r.is_remote(),
     })
-}
-
-/// Ejecuta el plan de sincronización real.
-/// Ejecuta el plan de sincronización real.
-pub(crate) fn execute_sync_plan(
-    plan: SyncPlan,
-    spec_l: &Spec,
-    spec_r: &Spec,
-    cancel: &AtomicBool,
-    progress: &AtomicUsize,
-    ctx: &egui::Context,
-) -> Result<OpOutcome, String> {
-    let mut left_fs = remote::connect(spec_l)?;
-    let mut right_fs = remote::connect(spec_r)?;
-    let mut ensured = HashSet::new();
-    let mut report = CopyReport {
-        files: 0,
-        dirs: 0,
-        errors: Vec::new(),
-    };
-
-    // Copias/actualizaciones primero (padres antes que hijos), borrados después
-    // (hijos antes que padres) para que las carpetas puedan vaciarse.
-    let mut copies: Vec<&SyncItem> = Vec::new();
-    let mut deletes: Vec<&SyncItem> = Vec::new();
-    for item in &plan.items {
-        match item.action {
-            SyncAction::CopyNew | SyncAction::Update => copies.push(item),
-            SyncAction::Delete => deletes.push(item),
-            SyncAction::Conflict | SyncAction::Skip => {}
-        }
-    }
-    deletes.sort_by(|a, b| b.rel.components().count().cmp(&a.rel.components().count()));
-
-    for item in copies {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(CANCELLED.into());
-        }
-        let (src_fs, dst_fs): (&mut dyn Fs, &mut dyn Fs) = if item.from_left {
-            (&mut *left_fs, &mut *right_fs)
-        } else {
-            (&mut *right_fs, &mut *left_fs)
-        };
-        let src_mtime = if item.from_left {
-            item.left_meta.as_ref().and_then(|m| m.modified)
-        } else {
-            item.right_meta.as_ref().and_then(|m| m.modified)
-        };
-        let copy_item = CopyItem {
-            rel: item.rel.clone(),
-            is_dir: item.is_dir,
-            mtime: src_mtime,
-        };
-        if let Err(err) = copy_one(src_fs, dst_fs, &copy_item, &mut ensured) {
-            report
-                .errors
-                .push(format!("{}: {}", item.rel.display(), err));
-        } else if item.is_dir {
-            report.dirs += 1;
-        } else {
-            report.files += 1;
-        }
-        progress.fetch_add(1, Ordering::Relaxed);
-        ctx.request_repaint();
-    }
-
-    for item in deletes {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(CANCELLED.into());
-        }
-        let dst_fs: &mut dyn Fs = if item.from_left {
-            &mut *left_fs
-        } else {
-            &mut *right_fs
-        };
-        if item.is_dir {
-            if let Err(err) = dst_fs.remove_dir(&item.rel) {
-                report
-                    .errors
-                    .push(format!("{} (carpeta): {}", item.rel.display(), err));
-            } else {
-                report.dirs += 1;
-            }
-        } else if let Err(err) = dst_fs.remove_file(&item.rel) {
-            report
-                .errors
-                .push(format!("{}: {}", item.rel.display(), err));
-        } else {
-            report.files += 1;
-        }
-        progress.fetch_add(1, Ordering::Relaxed);
-        ctx.request_repaint();
-    }
-
-    Ok(OpOutcome::Copy(report))
 }

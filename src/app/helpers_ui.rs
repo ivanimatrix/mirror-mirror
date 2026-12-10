@@ -254,11 +254,17 @@ pub(crate) fn source_panel(
         });
 
         if c.kind == SrcKind::Ftp {
-            ui.label(
-                RichText::new("FTP no cifra la conexión (la contraseña viaja en claro). Usa SFTP si el servidor lo permite.")
-                    .size(11.0)
-                    .color(warn_color(ui.visuals().dark_mode)),
-            );
+            ui.checkbox(&mut c.secure, "FTPS (TLS explícito)")
+                .on_hover_text(
+                    "Cifra la conexión y las credenciales con TLS y verifica el certificado del servidor.",
+                );
+            if !c.secure {
+                ui.label(
+                    RichText::new("FTP no cifra la conexión (la contraseña viaja en claro). Activa FTPS o usa SFTP si el servidor lo permite.")
+                        .size(11.0)
+                        .color(warn_color(ui.visuals().dark_mode)),
+                );
+            }
         }
     } else {
         // ── Modo Local: campo de ruta con botón Examinar a la derecha ──
@@ -295,7 +301,12 @@ pub(crate) fn source_panel(
     }
 }
 /// Tarjeta de información de git de un lado. Devuelve la rama pulsada, si hay.
-pub(crate) fn git_card(ui: &mut Ui, id: &str, info: &Option<GitInfo>, remote: Option<&str>) -> Option<String> {
+pub(crate) fn git_card(
+    ui: &mut Ui,
+    id: &str,
+    info: &Option<GitInfo>,
+    remote: Option<&str>,
+) -> Option<String> {
     let dark = ui.visuals().dark_mode;
     let mut clicked: Option<String> = None;
     Frame::group(ui.style()).show(ui, |ui| {
@@ -498,4 +509,3 @@ pub(crate) fn paint_side(
     );
     meta_left
 }
-

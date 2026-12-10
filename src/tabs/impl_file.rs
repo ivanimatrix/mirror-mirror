@@ -1,5 +1,5 @@
-use super::*;
 use super::render::*;
+use super::*;
 impl App {
     // ───────────── Vista de una pestaña ─────────────
     //
@@ -329,7 +329,13 @@ impl App {
                     // La misma vista alineada sirve para ver las diferencias y editar.
                     if !modal_open {
                         let can_edit = d.editable_now();
-                        act = paint_diff_with_font(ui, d, can_l && can_edit, can_r && can_edit, &file_font);
+                        act = paint_diff_with_font(
+                            ui,
+                            d,
+                            can_l && can_edit,
+                            can_r && can_edit,
+                            &file_font,
+                        );
                     }
                 }
             }

@@ -52,22 +52,6 @@ impl App {
         };
     }
 
-    pub(crate) fn delete_session(&mut self) {
-        let name = self.session_name.trim().to_string();
-        if !self.sessions.iter().any(|s| s.name == name) {
-            return;
-        }
-        for tag in ["izq", "der"] {
-            let _ = profiles::delete_secret(&vault::session_key(&name, tag));
-        }
-        self.sessions.retain(|s| s.name != name);
-        self.session_name.clear();
-        self.msg = match profiles::save_sessions(&self.sessions) {
-            Ok(()) => format!("Sesión «{name}» borrada"),
-            Err(e) => format!("No se pudo actualizar las sesiones: {e}"),
-        };
-    }
-
     /// Restaura los dos orígenes y las opciones de una sesión, y compara de inmediato.
     pub(crate) fn load_session(&mut self, idx: usize, ctx: &egui::Context) {
         if self.busy() {
@@ -286,8 +270,8 @@ impl App {
                     ui.add_space(4.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut prompt_ui.name)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("Mi proyecto"),
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Mi proyecto"),
                     );
                     if let Some(e) = &prompt_ui.error {
                         ui.add_space(4.0);
@@ -333,13 +317,11 @@ impl App {
                 return;
             }
             // Validar nombre duplicado si es "Guardar como" o sesión nueva
-            if save_as || !self.sessions.iter().any(|s| s.name == name) {
-                if self.sessions.iter().any(|s| s.name == name) {
-                    if let Some(p) = self.session_save_prompt.as_mut() {
-                        p.error = Some("Ya existe una sesión con ese nombre".into());
-                    }
-                    return;
+            if save_as && self.sessions.iter().any(|s| s.name == name) {
+                if let Some(p) = self.session_save_prompt.as_mut() {
+                    p.error = Some("Ya existe una sesión con ese nombre".into());
                 }
+                return;
             }
             if !Self::is_filled(&self.cfg_l) || !Self::is_filled(&self.cfg_r) {
                 if let Some(p) = self.session_save_prompt.as_mut() {

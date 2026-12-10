@@ -3,7 +3,7 @@ use crate::db::diff::data_diff::RowDiff;
 use crate::db::diff::sync_gen::{
     generate_ddl_script, generate_sync_script, SyncDirection, SyncOptions,
 };
-use crate::db::model::{CanonicalType, DbEngine, Index, SchemaMeta};
+use crate::db::model::{CanonicalType, DbEngine, Index, IndexColumn, IndexOrigin, SchemaMeta};
 
 #[test]
 fn ddl_crea_tabla_con_tipos_claves_e_indices() {
@@ -37,7 +37,7 @@ fn ddl_crea_tabla_con_tipos_claves_e_indices() {
     assert!(script
         .sql
         .contains("`active` BOOLEAN NOT NULL DEFAULT true"));
-    assert!(script.sql.contains("`created` DATETIME(6)"));
+    assert!(script.sql.contains("`created` TIMESTAMP(6)"));
     assert!(script
         .sql
         .contains("CREATE UNIQUE INDEX `ux_users_email` ON `app`.`users` (`email`);"));
@@ -183,8 +183,11 @@ fn ddl_elimina_tablas_e_indices_sobrantes() {
             vec![Index {
                 name: "ix_users_name".to_string(),
                 unique: false,
-                columns: vec!["name".to_string()],
-                partial: false,
+                columns: vec![IndexColumn::column("name")],
+                predicate: None,
+                method: None,
+                include: Vec::new(),
+                origin: IndexOrigin::Index,
             }],
             Vec::new(),
         )],
@@ -202,8 +205,11 @@ fn ddl_elimina_tablas_e_indices_sobrantes() {
                 vec![Index {
                     name: "ix_users_old".to_string(),
                     unique: false,
-                    columns: vec!["name".to_string()],
-                    partial: false,
+                    columns: vec![IndexColumn::column("name")],
+                    predicate: None,
+                    method: None,
+                    include: Vec::new(),
+                    origin: IndexOrigin::Index,
                 }],
                 Vec::new(),
             ),
@@ -234,7 +240,7 @@ fn ddl_elimina_tablas_e_indices_sobrantes() {
 }
 
 #[test]
-fn ddl_advierte_de_indice_parcial() {
+fn ddl_recrea_indice_parcial() {
     let source = schema(
         DbEngine::Postgres,
         "public",
@@ -247,8 +253,11 @@ fn ddl_advierte_de_indice_parcial() {
             vec![Index {
                 name: "ux_users_email".to_string(),
                 unique: true,
-                columns: vec!["email".to_string()],
-                partial: true,
+                columns: vec![IndexColumn::column("email")],
+                predicate: Some("email IS NOT NULL".to_string()),
+                method: None,
+                include: Vec::new(),
+                origin: IndexOrigin::Index,
             }],
             Vec::new(),
         )],
@@ -259,11 +268,8 @@ fn ddl_advierte_de_indice_parcial() {
         &SyncOptions::default(),
     )
     .expect("DDL con índice parcial");
-    assert!(!script.sql.contains("CREATE UNIQUE INDEX"));
-    assert!(script
-        .warnings
-        .iter()
-        .any(|warning| warning.contains("parcial")));
+    assert!(script.sql.contains("CREATE UNIQUE INDEX"));
+    assert!(script.sql.contains("WHERE email IS NOT NULL"));
 }
 
 #[test]
@@ -412,8 +418,11 @@ fn ddl_suelta_indices_antes_de_eliminar_columnas() {
             vec![Index {
                 name: "ix_legacy".to_string(),
                 unique: false,
-                columns: vec!["legacy".to_string()],
-                partial: false,
+                columns: vec![IndexColumn::column("legacy")],
+                predicate: None,
+                method: None,
+                include: Vec::new(),
+                origin: IndexOrigin::Index,
             }],
             Vec::new(),
         )],
@@ -459,8 +468,11 @@ fn ddl_suelta_indices_antes_de_eliminar_columnas() {
             vec![Index {
                 name: "ix_legacy".to_string(),
                 unique: false,
-                columns: vec!["legacy".to_string()],
-                partial: false,
+                columns: vec![IndexColumn::column("legacy")],
+                predicate: None,
+                method: None,
+                include: Vec::new(),
+                origin: IndexOrigin::Index,
             }],
             Vec::new(),
         )],
@@ -597,4 +609,481 @@ async fn ddl_sqlite_reconstruye_tabla_y_conserva_los_datos() {
         .await
         .expect("consultar datos conservados");
     assert_eq!(rows, vec![(1, "ana".to_string()), (2, "luis".to_string())]);
+}
+
+#[test]
+fn ddl_refleja_autoincremento_collation_generadas_y_checks() {
+    use crate::db::model::{CheckConstraint, ColumnMeta, GeneratedColumn, TableExtras};
+
+    let mut source_table = table(
+        "orders",
+        vec![
+            col("id", 1, CanonicalType::Int64, false, 1, None),
+            col(
+                "email",
+                2,
+                CanonicalType::Varchar(Some(120)),
+                false,
+                0,
+                None,
+            ),
+            col(
+                "price",
+                3,
+                CanonicalType::Decimal {
+                    precision: Some(10),
+                    scale: Some(2),
+                },
+                false,
+                0,
+                None,
+            ),
+            col(
+                "total",
+                4,
+                CanonicalType::Decimal {
+                    precision: Some(12),
+                    scale: Some(2),
+                },
+                true,
+                0,
+                None,
+            ),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    source_table.extras = TableExtras {
+        column_meta: [
+            (
+                "id".to_string(),
+                ColumnMeta {
+                    auto_increment: true,
+                    ..ColumnMeta::default()
+                },
+            ),
+            (
+                "email".to_string(),
+                ColumnMeta {
+                    collation: Some("utf8mb4_bin".to_string()),
+                    ..ColumnMeta::default()
+                },
+            ),
+            (
+                "total".to_string(),
+                ColumnMeta {
+                    generated: Some(GeneratedColumn {
+                        expression: "price * 2".to_string(),
+                        stored: true,
+                    }),
+                    ..ColumnMeta::default()
+                },
+            ),
+        ]
+        .into_iter()
+        .collect(),
+        checks: [(
+            "ck_total".to_string(),
+            CheckConstraint {
+                name: "ck_total".to_string(),
+                expression: "total >= 0".to_string(),
+                enforced: true,
+            },
+        )]
+        .into_iter()
+        .collect(),
+        ..TableExtras::default()
+    };
+
+    let source = schema(DbEngine::MySql, "app", vec![source_table]);
+    let script = generate_ddl_script(
+        &source,
+        &empty_schema(DbEngine::MySql, "app"),
+        &SyncOptions::default(),
+    )
+    .expect("DDL avanzado");
+
+    assert!(script.sql.contains("`id` BIGINT NOT NULL AUTO_INCREMENT"));
+    assert!(script.sql.contains("COLLATE utf8mb4_bin"));
+    assert!(script
+        .sql
+        .contains("GENERATED ALWAYS AS (price * 2) STORED"));
+    assert!(script
+        .sql
+        .contains("CONSTRAINT `ck_total` CHECK (total >= 0)"));
+}
+
+#[test]
+fn ddl_recrea_indices_por_expresion_parciales_e_include() {
+    let mut source_table = table(
+        "users",
+        vec![
+            col("id", 1, CanonicalType::Int64, false, 1, None),
+            col("email", 2, CanonicalType::Text, false, 0, None),
+        ],
+        vec![Index {
+            name: "ix_lower_email".to_string(),
+            unique: false,
+            columns: vec![IndexColumn::expression("lower(email)")],
+            predicate: Some("email IS NOT NULL".to_string()),
+            method: Some("btree".to_string()),
+            include: vec!["id".to_string()],
+            origin: IndexOrigin::Index,
+        }],
+        Vec::new(),
+    );
+    source_table.extras = crate::db::model::TableExtras::default();
+    let source = schema(DbEngine::Postgres, "public", vec![source_table]);
+    let script = generate_ddl_script(
+        &source,
+        &empty_schema(DbEngine::Postgres, "public"),
+        &SyncOptions::default(),
+    )
+    .expect("DDL con índice avanzado");
+    assert!(script
+        .sql
+        .contains("CREATE INDEX \"ix_lower_email\" ON \"public\".\"users\" ((lower(email))) INCLUDE (\"id\") WHERE email IS NOT NULL;"));
+}
+
+#[test]
+fn plan_crea_tablas_respetando_dependencias() {
+    use crate::db::diff::{plan_ddl, RiskLevel};
+    use crate::db::model::{Constraint, TableExtras};
+
+    let parent = table(
+        "parent",
+        vec![col("id", 1, CanonicalType::Int64, false, 1, None)],
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut child = table(
+        "child",
+        vec![
+            col("id", 1, CanonicalType::Int64, false, 1, None),
+            col("parent_id", 2, CanonicalType::Int64, false, 0, None),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    child.extras = TableExtras::default();
+    child.constraints.insert(
+        "fk_child_parent".to_string(),
+        Constraint {
+            name: "fk_child_parent".to_string(),
+            columns: vec!["parent_id".to_string()],
+            referenced_table: "parent".to_string(),
+            referenced_columns: vec!["id".to_string()],
+            on_delete: None,
+            on_update: None,
+            match_type: None,
+            deferrable: false,
+            initially_deferred: false,
+        },
+    );
+    let source = schema(DbEngine::Postgres, "public", vec![parent, child]);
+    let plan = plan_ddl(&source, &empty_schema(DbEngine::Postgres, "public"))
+        .expect("plan con dependencias");
+    let create_parent = plan
+        .operations
+        .iter()
+        .position(|operation| operation.sql.contains("CREATE TABLE \"public\".\"parent\""))
+        .expect("crear parent");
+    let create_child = plan
+        .operations
+        .iter()
+        .position(|operation| operation.sql.contains("CREATE TABLE \"public\".\"child\""))
+        .expect("crear child");
+    assert!(create_parent < create_child);
+    assert!(plan
+        .operations
+        .iter()
+        .all(|operation| operation.risk == RiskLevel::Safe));
+}
+
+#[test]
+fn plan_resuelve_ciclos_de_claves_foraneas() {
+    use crate::db::diff::{plan_ddl, RiskLevel};
+
+    let mut a = table(
+        "a",
+        vec![
+            col("id", 1, CanonicalType::Int64, false, 1, None),
+            col("b_id", 2, CanonicalType::Int64, false, 0, None),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    a.constraints.insert(
+        "fk_a_b".to_string(),
+        crate::db::model::Constraint {
+            name: "fk_a_b".to_string(),
+            columns: vec!["b_id".to_string()],
+            referenced_table: "b".to_string(),
+            referenced_columns: vec!["id".to_string()],
+            on_delete: None,
+            on_update: None,
+            match_type: None,
+            deferrable: false,
+            initially_deferred: false,
+        },
+    );
+    let mut b = table(
+        "b",
+        vec![
+            col("id", 1, CanonicalType::Int64, false, 1, None),
+            col("a_id", 2, CanonicalType::Int64, false, 0, None),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    b.constraints.insert(
+        "fk_b_a".to_string(),
+        crate::db::model::Constraint {
+            name: "fk_b_a".to_string(),
+            columns: vec!["a_id".to_string()],
+            referenced_table: "a".to_string(),
+            referenced_columns: vec!["id".to_string()],
+            on_delete: None,
+            on_update: None,
+            match_type: None,
+            deferrable: false,
+            initially_deferred: false,
+        },
+    );
+    let source = schema(DbEngine::Postgres, "public", vec![a, b]);
+    let plan =
+        plan_ddl(&source, &empty_schema(DbEngine::Postgres, "public")).expect("plan con ciclo");
+    assert!(plan
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("ciclo")));
+    let creates = plan
+        .operations
+        .iter()
+        .filter(|operation| operation.sql.starts_with("CREATE TABLE"))
+        .collect::<Vec<_>>();
+    assert_eq!(creates.len(), 2);
+    assert!(creates
+        .iter()
+        .all(|operation| !operation.sql.contains("FOREIGN KEY")));
+    let alters = plan
+        .operations
+        .iter()
+        .filter(|operation| {
+            operation.sql.starts_with("ALTER TABLE") && operation.sql.contains("FOREIGN KEY")
+        })
+        .count();
+    assert_eq!(alters, 2);
+    assert!(plan
+        .operations
+        .iter()
+        .all(|operation| operation.risk == RiskLevel::Safe));
+}
+
+#[test]
+fn plan_elimina_dependientes_antes_que_referenciados() {
+    use crate::db::diff::plan_ddl;
+    use crate::db::model::Constraint;
+
+    let parent = table(
+        "parent",
+        vec![col("id", 1, CanonicalType::Int64, false, 1, None)],
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut child = table(
+        "child",
+        vec![
+            col("id", 1, CanonicalType::Int64, false, 1, None),
+            col("parent_id", 2, CanonicalType::Int64, false, 0, None),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    child.constraints.insert(
+        "fk_child_parent".to_string(),
+        Constraint {
+            name: "fk_child_parent".to_string(),
+            columns: vec!["parent_id".to_string()],
+            referenced_table: "parent".to_string(),
+            referenced_columns: vec!["id".to_string()],
+            on_delete: None,
+            on_update: None,
+            match_type: None,
+            deferrable: false,
+            initially_deferred: false,
+        },
+    );
+    let target = schema(DbEngine::Postgres, "public", vec![parent, child]);
+    let plan = plan_ddl(&empty_schema(DbEngine::Postgres, "public"), &target)
+        .expect("plan de eliminación");
+    let drop_child = plan
+        .operations
+        .iter()
+        .position(|operation| {
+            operation
+                .sql
+                .contains("DROP TABLE IF EXISTS \"public\".\"child\"")
+        })
+        .expect("drop child");
+    let drop_parent = plan
+        .operations
+        .iter()
+        .position(|operation| {
+            operation
+                .sql
+                .contains("DROP TABLE IF EXISTS \"public\".\"parent\"")
+        })
+        .expect("drop parent");
+    assert!(drop_child < drop_parent);
+    assert!(plan.operations.iter().any(|operation| {
+        operation.risk == crate::db::diff::RiskLevel::Destructive
+            && operation.description.contains("parent")
+    }));
+}
+
+#[test]
+fn plan_clasifica_columnas_e_indices_y_marca_manuales() {
+    use crate::db::diff::{plan_ddl, RiskLevel};
+    use crate::db::model::IndexOrigin;
+
+    let source = schema(
+        DbEngine::Postgres,
+        "public",
+        vec![table(
+            "users",
+            vec![
+                col("id", 1, CanonicalType::Int64, false, 1, None),
+                col("name", 2, CanonicalType::Text, false, 0, None),
+                col("email", 3, CanonicalType::Text, true, 0, None),
+            ],
+            vec![Index {
+                name: "ix_email".to_string(),
+                unique: false,
+                columns: vec![IndexColumn::column("email")],
+                predicate: None,
+                method: None,
+                include: Vec::new(),
+                origin: IndexOrigin::Index,
+            }],
+            Vec::new(),
+        )],
+    );
+    let target = schema(
+        DbEngine::Postgres,
+        "public",
+        vec![table(
+            "users",
+            vec![
+                col("id", 1, CanonicalType::Int64, false, 0, None),
+                col("legacy", 2, CanonicalType::Text, true, 1, None),
+            ],
+            Vec::new(),
+            Vec::new(),
+        )],
+    );
+    let plan = plan_ddl(&source, &target).expect("plan de alteración");
+    let counts = plan.risk_counts();
+    assert!(counts.destructive >= 1, "debe eliminar 'legacy'");
+    assert!(counts.unsupported >= 1, "debe marcar el cambio de PK");
+    let description = plan
+        .operations
+        .iter()
+        .map(|operation| operation.description.as_str())
+        .collect::<Vec<_>>();
+    assert!(description
+        .iter()
+        .any(|text| text.contains("Eliminar columna")));
+    assert!(description
+        .iter()
+        .any(|text| text.contains("clave primaria")));
+    assert!(plan
+        .operations
+        .iter()
+        .all(|operation| operation.risk != RiskLevel::Destructive || !operation.sql.is_empty()));
+}
+
+#[test]
+fn la_vista_previa_y_el_script_ejecutado_son_el_mismo_plan() {
+    use crate::db::diff::{generate_ddl_script, plan_ddl};
+
+    let source = users_schema(DbEngine::Postgres, "public");
+    let target = empty_schema(DbEngine::Postgres, "public");
+    let plan = plan_ddl(&source, &target).expect("plan");
+    let script = generate_ddl_script(&source, &target, &SyncOptions::default()).expect("script");
+    assert_eq!(plan.sql, script.sql);
+    assert_eq!(plan.statements, script.statements);
+    assert_eq!(plan.warnings, script.warnings);
+}
+
+#[test]
+fn sqlite_resuelve_ciclos_sin_alter_table() {
+    use crate::db::diff::plan_ddl;
+
+    let mut a = table(
+        "a",
+        vec![
+            col("id", 1, CanonicalType::Int64, false, 1, None),
+            col("b_id", 2, CanonicalType::Int64, false, 0, None),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    a.constraints.insert(
+        "fk_a_b".to_string(),
+        crate::db::model::Constraint {
+            name: "fk_a_b".to_string(),
+            columns: vec!["b_id".to_string()],
+            referenced_table: "b".to_string(),
+            referenced_columns: vec!["id".to_string()],
+            on_delete: None,
+            on_update: None,
+            match_type: None,
+            deferrable: false,
+            initially_deferred: false,
+        },
+    );
+    let mut b = table(
+        "b",
+        vec![
+            col("id", 1, CanonicalType::Int64, false, 1, None),
+            col("a_id", 2, CanonicalType::Int64, false, 0, None),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    b.constraints.insert(
+        "fk_b_a".to_string(),
+        crate::db::model::Constraint {
+            name: "fk_b_a".to_string(),
+            columns: vec!["a_id".to_string()],
+            referenced_table: "a".to_string(),
+            referenced_columns: vec!["id".to_string()],
+            on_delete: None,
+            on_update: None,
+            match_type: None,
+            deferrable: false,
+            initially_deferred: false,
+        },
+    );
+    let source = schema(DbEngine::Sqlite, "main", vec![a, b]);
+    let plan =
+        plan_ddl(&source, &empty_schema(DbEngine::Sqlite, "main")).expect("plan SQLite con ciclo");
+    assert!(plan
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("ciclo")));
+    assert!(plan
+        .operations
+        .iter()
+        .all(|operation| !operation.sql.starts_with("ALTER TABLE")));
+    let creates = plan
+        .operations
+        .iter()
+        .filter(|operation| operation.sql.starts_with("CREATE TABLE"))
+        .collect::<Vec<_>>();
+    assert_eq!(creates.len(), 2);
+    assert!(creates
+        .iter()
+        .all(|operation| operation.sql.contains("FOREIGN KEY")));
 }

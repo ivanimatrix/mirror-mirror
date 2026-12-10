@@ -1,8 +1,10 @@
-use super::*;
 use super::sftp::*;
+use super::*;
 #[cfg(test)]
+#[allow(clippy::module_inception)]
 mod tests {
     use super::*;
+    use crate::ssh::{forget_host_key_at, HOST_KEY_MISMATCH};
 
     fn tmpdir(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!(

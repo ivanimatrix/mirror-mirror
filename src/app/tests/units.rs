@@ -1,836 +1,883 @@
 #![allow(unused_imports)]
-use super::common::*;
 use super::super::*;
+use super::common::*;
 use crate::icons::Icon;
-use crate::scan::{Entry, Meta, Status};
+use crate::scan::{Entry, Meta, Relocation, RelocationKind, Status};
 use std::path::PathBuf;
 
-    #[test]
-    fn rutas_del_explorador_remoto() {
-        assert_eq!(join_remote("", "var"), "var");
-        assert_eq!(join_remote("/", "var"), "/var");
-        assert_eq!(join_remote("/var/", "www"), "/var/www");
-        assert_eq!(join_remote("/var/www", "html"), "/var/www/html");
+#[test]
+fn rutas_del_explorador_remoto() {
+    assert_eq!(join_remote("", "var"), "var");
+    assert_eq!(join_remote("/", "var"), "/var");
+    assert_eq!(join_remote("/var/", "www"), "/var/www");
+    assert_eq!(join_remote("/var/www", "html"), "/var/www/html");
 
-        assert_eq!(parent_remote(""), "");
-        assert_eq!(parent_remote("/"), "/");
-        assert_eq!(parent_remote("/var"), "/");
-        assert_eq!(parent_remote("/var/www"), "/var");
-        assert_eq!(parent_remote("/var/www/"), "/var");
-        assert_eq!(parent_remote("var/www"), "var");
-        assert_eq!(parent_remote("var"), "");
+    assert_eq!(parent_remote(""), "");
+    assert_eq!(parent_remote("/"), "/");
+    assert_eq!(parent_remote("/var"), "/");
+    assert_eq!(parent_remote("/var/www"), "/var");
+    assert_eq!(parent_remote("/var/www/"), "/var");
+    assert_eq!(parent_remote("var/www"), "var");
+    assert_eq!(parent_remote("var"), "");
+}
+
+#[test]
+fn intercambiar_lados_voltea_solo_izquierda_derecha() {
+    assert_eq!(swapped_status(Status::LeftOnly), Status::RightOnly);
+    assert_eq!(swapped_status(Status::RightOnly), Status::LeftOnly);
+    // El resto de estados no depende del lado.
+    for s in [
+        Status::Same,
+        Status::Different,
+        Status::MetaOnly,
+        Status::EolOnly,
+    ] {
+        assert_eq!(swapped_status(s), s);
     }
+}
 
-    #[test]
-    fn intercambiar_lados_voltea_solo_izquierda_derecha() {
-        assert_eq!(swapped_status(Status::LeftOnly), Status::RightOnly);
-        assert_eq!(swapped_status(Status::RightOnly), Status::LeftOnly);
-        // El resto de estados no depende del lado.
-        for s in [
-            Status::Same,
-            Status::Different,
-            Status::MetaOnly,
-            Status::EolOnly,
-        ] {
-            assert_eq!(swapped_status(s), s);
+#[test]
+fn carpeta_con_diferencias_muestra_no_igual() {
+    // Carpeta misma en ambos lados pero con diferencias dentro -> «≠».
+    assert_eq!(status_glyph(Status::Same, true), Icon::Neq);
+    // Carpeta realmente igual -> «=».
+    assert_eq!(status_glyph(Status::Same, false), Icon::Eq);
+    // Un estado distinto conserva su símbolo aunque no sea carpeta con diff.
+    assert_eq!(status_glyph(Status::Different, false), Icon::Neq);
+    assert_eq!(status_glyph(Status::LeftOnly, true), Icon::TriL);
+    assert_eq!(status_glyph(Status::RightOnly, false), Icon::TriR);
+}
+
+#[test]
+fn valida_nombres_de_archivos_y_carpetas() {
+    assert!(validate_name("notas.txt").is_ok());
+    assert!(validate_name("  carpeta  ").is_ok());
+    assert!(validate_name("").is_err());
+    assert!(validate_name("   ").is_err());
+    assert!(validate_name(".").is_err());
+    assert!(validate_name("..").is_err());
+    assert!(validate_name("a/b").is_err());
+    assert!(validate_name("a\\b").is_err());
+    assert!(validate_name("a\0b").is_err());
+}
+
+#[test]
+fn crea_sin_igualar_carpetas_del_otro_lado() {
+    let meta = Meta::default();
+    let folder_both = Entry {
+        rel: PathBuf::from("a"),
+        is_dir: true,
+        depth: 0,
+        left: Some(meta.clone()),
+        right: Some(meta.clone()),
+        status: Status::Same,
+        has_diff: false,
+        relocation: None,
+    };
+    let folder_right = Entry {
+        rel: PathBuf::from("docs"),
+        is_dir: true,
+        depth: 0,
+        left: None,
+        right: Some(meta.clone()),
+        status: Status::RightOnly,
+        has_diff: true,
+        relocation: None,
+    };
+    let nested_right = Entry {
+        rel: PathBuf::from("docs/sub"),
+        is_dir: true,
+        depth: 1,
+        left: None,
+        right: Some(meta.clone()),
+        status: Status::RightOnly,
+        has_diff: true,
+        relocation: None,
+    };
+    let file_in_right = Entry {
+        rel: PathBuf::from("docs/nota.txt"),
+        is_dir: false,
+        depth: 1,
+        left: None,
+        right: Some(meta.clone()),
+        status: Status::RightOnly,
+        has_diff: true,
+        relocation: None,
+    };
+    let file_in_a = Entry {
+        rel: PathBuf::from("a/nota2.txt"),
+        is_dir: false,
+        depth: 1,
+        left: None,
+        right: Some(meta.clone()),
+        status: Status::RightOnly,
+        has_diff: true,
+        relocation: None,
+    };
+    let file_both = Entry {
+        rel: PathBuf::from("a/comun.txt"),
+        is_dir: false,
+        depth: 1,
+        left: Some(meta.clone()),
+        right: Some(meta.clone()),
+        status: Status::Same,
+        has_diff: false,
+        relocation: None,
+    };
+    let entries = vec![
+        folder_both,
+        folder_right.clone(),
+        nested_right.clone(),
+        file_in_right.clone(),
+        file_in_a.clone(),
+        file_both.clone(),
+    ];
+
+    // Carpeta "docs" solo en la derecha: en la izquierda se crea en la raíz;
+    // en la derecha se crea dentro de la carpeta.
+    assert_eq!(manage_parent(&entries, &folder_right, true), PathBuf::new());
+    assert_eq!(
+        manage_parent(&entries, &folder_right, false),
+        PathBuf::from("docs")
+    );
+
+    // Carpeta anidada "docs/sub" solo en la derecha: en la izquierda NO se
+    // crea "docs", se usa la raíz (ancestro existente más cercano).
+    assert_eq!(manage_parent(&entries, &nested_right, true), PathBuf::new());
+
+    // Archivo "docs/nota.txt" solo en la derecha: en la izquierda NO se crea
+    // la carpeta "docs"; se crea en la raíz.
+    assert_eq!(
+        manage_parent(&entries, &file_in_right, true),
+        PathBuf::new()
+    );
+
+    // Archivo "a/nota2.txt" solo en la derecha, pero "a" existe en ambos lados:
+    // en la izquierda se crea dentro de "a".
+    assert_eq!(
+        manage_parent(&entries, &file_in_a, true),
+        PathBuf::from("a")
+    );
+
+    // Archivo presente en ambos lados: se crea junto a él en ambos.
+    assert_eq!(
+        manage_parent(&entries, &file_both, true),
+        PathBuf::from("a")
+    );
+    assert_eq!(
+        manage_parent(&entries, &file_both, false),
+        PathBuf::from("a")
+    );
+}
+
+#[test]
+fn patrones_glob_de_exclusion() {
+    assert!(glob_match("a.tmp", "*.tmp"));
+    assert!(!glob_match("dir/a.tmp", "*.tmp")); // `*` no cruza `/`
+    assert!(!glob_match("a.txt", "*.tmp"));
+    assert!(glob_match("node_modules/x/y.js", "node_modules/**"));
+    assert!(glob_match("a/b/c.log", "**/*.log"));
+    assert!(glob_match("x.log", "*.log"));
+    assert!(glob_match("file1.txt", "file?.txt"));
+    assert!(!glob_match("file10.txt", "file?.txt"));
+
+    let excl = "*.tmp\n# comentario\nnode_modules/**\n";
+    assert!(match_exclusions(PathBuf::from("x.tmp").as_path(), excl));
+    assert!(match_exclusions(
+        PathBuf::from("dir/sub/x.tmp").as_path(),
+        excl
+    ));
+    assert!(match_exclusions(
+        PathBuf::from("node_modules/pkg/index.js").as_path(),
+        excl
+    ));
+    assert!(!match_exclusions(
+        PathBuf::from("src/main.rs").as_path(),
+        excl
+    ));
+}
+
+#[test]
+fn la_comparacion_abre_con_las_carpetas_plegadas() {
+    use super::egui;
+    use std::sync::mpsc::channel;
+    let m = || Some(Meta::default());
+    let entries = vec![
+        entry("a", true, m(), m(), Status::Same),
+        entry("a/x.txt", false, m(), m(), Status::Same),
+        entry("b", true, m(), m(), Status::Same),
+    ];
+    let mut app = super::App::new();
+    app.collapse_next = true;
+    let (tx, rx) = channel();
+    app.rx = Some(rx);
+    app.scanning = true;
+    tx.send(Ok(super::ScanResult {
+        entries,
+        git_l: None,
+        git_r: None,
+    }))
+    .unwrap();
+    let ctx = egui::Context::default();
+    app.poll(&ctx);
+    // Las carpetas de la tabla quedan plegadas; los archivos no se pliegan.
+    assert!(app.collapsed.contains(&PathBuf::from("a")));
+    assert!(app.collapsed.contains(&PathBuf::from("b")));
+    assert!(!app.collapsed.contains(&PathBuf::from("a/x.txt")));
+}
+
+#[test]
+fn actualizar_una_entrada_recalcula_solo_su_fila_y_sus_padres() {
+    let m = || Some(Meta::default());
+    let mut app = super::App::new();
+    app.entries = vec![
+        entry("src", true, m(), m(), Status::Same),
+        entry("src/a.txt", false, m(), m(), Status::Different),
+        entry("src/b.txt", false, m(), m(), Status::Same),
+    ];
+    app.entries[0].has_diff = true;
+
+    // El archivo guardado pasa a ser igual: la carpeta deja de tener diferencias.
+    app.apply_entry_update(true, entry("src/a.txt", false, m(), m(), Status::Same));
+    assert_eq!(app.entries.len(), 3, "no se añaden ni se quitan filas");
+    assert_eq!(app.entries[1].status, Status::Same);
+    assert!(!app.entries[0].has_diff);
+
+    // Si otro hermano sigue difiriendo, la carpeta debe seguir marcada.
+    app.entries[2].status = Status::Different;
+    app.apply_entry_update(true, entry("src/a.txt", false, m(), m(), Status::Same));
+    assert!(app.entries[0].has_diff);
+
+    // Y al resolver el último hermano, el padre vuelve a quedar limpio.
+    app.apply_entry_update(true, entry("src/b.txt", false, m(), m(), Status::Same));
+    assert!(!app.entries[0].has_diff);
+}
+
+#[test]
+fn guardar_refresca_solo_la_fila_afectada_en_segundo_plano() {
+    use crate::remote::Spec;
+    use crate::tabs::FileRef;
+    use std::time::{Duration, Instant};
+
+    let base = std::env::temp_dir().join(format!(
+        "mirror_mirror_row_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let (l, r) = (base.join("l"), base.join("r"));
+    std::fs::create_dir_all(&l).unwrap();
+    std::fs::create_dir_all(&r).unwrap();
+    std::fs::write(l.join("a.txt"), b"uno\n").unwrap();
+    std::fs::write(r.join("a.txt"), b"uno\n").unwrap();
+
+    let mut app = super::App::new();
+    app.spec_l = Some(Spec::Local(l.clone()));
+    app.spec_r = Some(Spec::Local(r.clone()));
+    let m = || Some(Meta::default());
+    app.entries = vec![entry("a.txt", false, m(), m(), Status::Different)];
+
+    // Se guarda el contenido del lado izquierdo: ahora coincide con el derecho.
+    std::fs::write(l.join("a.txt"), b"uno\n").unwrap();
+    let file = FileRef {
+        spec: Spec::Local(l.clone()),
+        rel: PathBuf::from("a.txt"),
+        exists: true,
+    };
+    let ctx = egui::Context::default();
+    app.spawn_entry_refresh_for(&file, &ctx);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        app.poll_entry_updates();
+        if app.entries[0].status == Status::Same {
+            break;
         }
+        std::thread::sleep(Duration::from_millis(10));
     }
+    assert_eq!(app.entries[0].status, Status::Same);
+    assert_eq!(
+        app.entries.len(),
+        1,
+        "no se recalcula la comparación entera"
+    );
 
-    #[test]
-    fn carpeta_con_diferencias_muestra_no_igual() {
-        // Carpeta misma en ambos lados pero con diferencias dentro -> «≠».
-        assert_eq!(status_glyph(Status::Same, true), Icon::Neq);
-        // Carpeta realmente igual -> «=».
-        assert_eq!(status_glyph(Status::Same, false), Icon::Eq);
-        // Un estado distinto conserva su símbolo aunque no sea carpeta con diff.
-        assert_eq!(status_glyph(Status::Different, false), Icon::Neq);
-        assert_eq!(status_glyph(Status::LeftOnly, true), Icon::TriL);
-        assert_eq!(status_glyph(Status::RightOnly, false), Icon::TriR);
-    }
+    let _ = std::fs::remove_dir_all(&base);
+}
 
-    #[test]
-    fn valida_nombres_de_archivos_y_carpetas() {
-        assert!(validate_name("notas.txt").is_ok());
-        assert!(validate_name("  carpeta  ").is_ok());
-        assert!(validate_name("").is_err());
-        assert!(validate_name("   ").is_err());
-        assert!(validate_name(".").is_err());
-        assert!(validate_name("..").is_err());
-        assert!(validate_name("a/b").is_err());
-        assert!(validate_name("a\\b").is_err());
-        assert!(validate_name("a\0b").is_err());
-    }
+#[test]
+fn boton_buscar_abre_el_modal() {
+    use super::egui;
+    use egui::Modifiers;
+    let m = || Some(Meta::default());
+    let mut app = super::App::new();
+    app.entries = vec![entry("a.txt", false, m(), m(), Status::Same)];
+    let ctx = egui::Context::default();
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    let rect = app.dbg.search_button.expect("no se dibujó el botón Buscar");
+    ui_click(&mut app, &ctx, rect.center(), false, false, false);
+    assert!(
+        app.search_prompt.is_some(),
+        "el botón Buscar no abrió el modal"
+    );
+}
 
-    #[test]
-    fn crea_sin_igualar_carpetas_del_otro_lado() {
-        let meta = Meta::default();
-        let folder_both = Entry {
-            rel: PathBuf::from("a"),
-            is_dir: true,
-            depth: 0,
-            left: Some(meta.clone()),
-            right: Some(meta.clone()),
-            status: Status::Same,
-            has_diff: false,
-        };
-        let folder_right = Entry {
-            rel: PathBuf::from("docs"),
-            is_dir: true,
-            depth: 0,
-            left: None,
-            right: Some(meta.clone()),
-            status: Status::RightOnly,
-            has_diff: true,
-        };
-        let nested_right = Entry {
-            rel: PathBuf::from("docs/sub"),
-            is_dir: true,
-            depth: 1,
-            left: None,
-            right: Some(meta.clone()),
-            status: Status::RightOnly,
-            has_diff: true,
-        };
-        let file_in_right = Entry {
-            rel: PathBuf::from("docs/nota.txt"),
-            is_dir: false,
-            depth: 1,
-            left: None,
-            right: Some(meta.clone()),
-            status: Status::RightOnly,
-            has_diff: true,
-        };
-        let file_in_a = Entry {
-            rel: PathBuf::from("a/nota2.txt"),
-            is_dir: false,
-            depth: 1,
-            left: None,
-            right: Some(meta.clone()),
-            status: Status::RightOnly,
-            has_diff: true,
-        };
-        let file_both = Entry {
-            rel: PathBuf::from("a/comun.txt"),
-            is_dir: false,
-            depth: 1,
-            left: Some(meta.clone()),
-            right: Some(meta.clone()),
-            status: Status::Same,
-            has_diff: false,
-        };
-        let entries = vec![
-            folder_both,
-            folder_right.clone(),
-            nested_right.clone(),
-            file_in_right.clone(),
-            file_in_a.clone(),
-            file_both.clone(),
-        ];
+#[test]
+fn buscador_de_carpetas_y_archivos() {
+    use crate::treeview::TreeRow;
+    let m = || Some(Meta::default());
+    let entries = vec![
+        entry("src/main.rs", false, m(), m(), Status::Same),
+        entry("src/lib.rs", false, m(), None, Status::LeftOnly),
+        entry("docs/readme.md", false, None, m(), Status::RightOnly),
+    ];
+    let mut app = super::App::new();
+    app.entries = entries;
 
-        // Carpeta "docs" solo en la derecha: en la izquierda se crea en la raíz;
-        // en la derecha se crea dentro de la carpeta.
-        assert_eq!(manage_parent(&entries, &folder_right, true), PathBuf::new());
-        assert_eq!(
-            manage_parent(&entries, &folder_right, false),
-            PathBuf::from("docs")
-        );
+    let (hits, _) = app.search_matches("main", false, false);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].rel, PathBuf::from("src/main.rs"));
+    assert!(hits[0].left && hits[0].right);
 
-        // Carpeta anidada "docs/sub" solo en la derecha: en la izquierda NO se
-        // crea "docs", se usa la raíz (ancestro existente más cercano).
-        assert_eq!(manage_parent(&entries, &nested_right, true), PathBuf::new());
+    // La búsqueda no distingue mayúsculas y marca el lado de cada fila.
+    let (hits, _) = app.search_matches("LIB", false, false);
+    assert_eq!(hits[0].rel, PathBuf::from("src/lib.rs"));
+    assert!(hits[0].left && !hits[0].right);
 
-        // Archivo "docs/nota.txt" solo en la derecha: en la izquierda NO se crea
-        // la carpeta "docs"; se crea en la raíz.
-        assert_eq!(
-            manage_parent(&entries, &file_in_right, true),
-            PathBuf::new()
-        );
+    app.focus_on_match(&hits[0]);
+    assert_eq!(app.scroll_to_entry, Some(1));
+    assert!(app.selected.contains(&1));
 
-        // Archivo "a/nota2.txt" solo en la derecha, pero "a" existe en ambos lados:
-        // en la izquierda se crea dentro de "a".
-        assert_eq!(
-            manage_parent(&entries, &file_in_a, true),
-            PathBuf::from("a")
-        );
+    // Sin tabla de comparación se busca en las filas del árbol.
+    app.entries.clear();
+    app.tree_l.rows.push(TreeRow {
+        rel: PathBuf::from("docs/readme.md"),
+        is_dir: false,
+        size: 1,
+        modified: None,
+        depth: 1,
+    });
+    let (hits, _) = app.search_matches("readme", false, false);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].entry.is_none());
+    app.focus_on_match(&hits[0]);
+    assert!(app.tree_l.scroll_to.is_some());
+    assert!(app.tree_l.expanded.contains(&PathBuf::from("docs")));
+}
 
-        // Archivo presente en ambos lados: se crea junto a él en ambos.
-        assert_eq!(
-            manage_parent(&entries, &file_both, true),
-            PathBuf::from("a")
-        );
-        assert_eq!(
-            manage_parent(&entries, &file_both, false),
-            PathBuf::from("a")
-        );
-    }
+#[test]
+fn atajos_de_seleccion_de_diferencias() {
+    use super::egui;
+    use egui::{Event, Key, Modifiers};
+    let m = || Some(Meta::default());
+    let entries = vec![
+        entry("a.txt", false, m(), None, Status::LeftOnly),
+        entry("b.txt", false, None, m(), Status::RightOnly),
+        entry("c.txt", false, m(), m(), Status::Same),
+    ];
+    let mut app = super::App::new();
+    app.entries = entries;
+    app.diff_side = super::DiffSide::Right;
+    let ctx = egui::Context::default();
 
-    #[test]
-    fn patrones_glob_de_exclusion() {
-        assert!(glob_match("a.tmp", "*.tmp"));
-        assert!(!glob_match("dir/a.tmp", "*.tmp")); // `*` no cruza `/`
-        assert!(!glob_match("a.txt", "*.tmp"));
-        assert!(glob_match("node_modules/x/y.js", "node_modules/**"));
-        assert!(glob_match("a/b/c.log", "**/*.log"));
-        assert!(glob_match("x.log", "*.log"));
-        assert!(glob_match("file1.txt", "file?.txt"));
-        assert!(!glob_match("file10.txt", "file?.txt"));
+    // Ctrl+D: comportamiento normal, ambas diferencias.
+    let mods = Modifiers {
+        command: true,
+        ctrl: true,
+        ..Default::default()
+    };
+    ui_render(
+        &mut app,
+        &ctx,
+        vec![Event::Key {
+            key: Key::D,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: mods,
+        }],
+        mods,
+        false,
+    );
+    assert_eq!(app.diff_side, super::DiffSide::Both);
+    assert_eq!(app.selected.len(), 2);
 
-        let excl = "*.tmp\n# comentario\nnode_modules/**\n";
-        assert!(match_exclusions(PathBuf::from("x.tmp").as_path(), excl));
-        assert!(match_exclusions(
-            PathBuf::from("dir/sub/x.tmp").as_path(),
-            excl
-        ));
-        assert!(match_exclusions(
-            PathBuf::from("node_modules/pkg/index.js").as_path(),
-            excl
-        ));
-        assert!(!match_exclusions(
-            PathBuf::from("src/main.rs").as_path(),
-            excl
-        ));
-    }
+    // Ctrl+Mayús+D: solo se selecciona lo que existe en la izquierda.
+    let mods = Modifiers {
+        command: true,
+        ctrl: true,
+        shift: true,
+        ..Default::default()
+    };
+    ui_render(
+        &mut app,
+        &ctx,
+        vec![Event::Key {
+            key: Key::D,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: mods,
+        }],
+        mods,
+        false,
+    );
+    assert_eq!(app.diff_side, super::DiffSide::Left);
+    assert_eq!(app.selected.len(), 1);
+}
 
-    #[test]
-    fn la_comparacion_abre_con_las_carpetas_plegadas() {
-        use super::egui;
-        use std::sync::mpsc::channel;
-        let m = || Some(Meta::default());
-        let entries = vec![
-            entry("a", true, m(), m(), Status::Same),
-            entry("a/x.txt", false, m(), m(), Status::Same),
-            entry("b", true, m(), m(), Status::Same),
-        ];
-        let mut app = super::App::new();
-        app.collapse_next = true;
-        let (tx, rx) = channel();
-        app.rx = Some(rx);
-        app.scanning = true;
-        tx.send(Ok(super::ScanResult {
-            entries,
-            git_l: None,
-            git_r: None,
-        }))
-        .unwrap();
-        let ctx = egui::Context::default();
-        app.poll(&ctx);
-        // Las carpetas de la tabla quedan plegadas; los archivos no se pliegan.
-        assert!(app.collapsed.contains(&PathBuf::from("a")));
-        assert!(app.collapsed.contains(&PathBuf::from("b")));
-        assert!(!app.collapsed.contains(&PathBuf::from("a/x.txt")));
-    }
+#[test]
+fn oculta_entradas_del_panel_opuesto() {
+    use super::{side_matches, DiffSide};
+    let m = || Some(Meta::default());
+    let izq = entry("a.txt", false, m(), None, Status::LeftOnly);
+    let der = entry("b.txt", false, None, m(), Status::RightOnly);
+    let ambos = entry("c.txt", false, m(), m(), Status::Same);
 
-    #[test]
-    fn actualizar_una_entrada_recalcula_solo_su_fila_y_sus_padres() {
-        let m = || Some(Meta::default());
-        let mut app = super::App::new();
-        app.entries = vec![
-            entry("src", true, m(), m(), Status::Same),
-            entry("src/a.txt", false, m(), m(), Status::Different),
-            entry("src/b.txt", false, m(), m(), Status::Same),
-        ];
-        app.entries[0].has_diff = true;
+    assert!(side_matches(&izq, DiffSide::Both));
+    assert!(side_matches(&der, DiffSide::Both));
+    assert!(side_matches(&ambos, DiffSide::Both));
 
-        // El archivo guardado pasa a ser igual: la carpeta deja de tener diferencias.
-        app.apply_entry_update(true, entry("src/a.txt", false, m(), m(), Status::Same));
-        assert_eq!(app.entries.len(), 3, "no se añaden ni se quitan filas");
-        assert_eq!(app.entries[1].status, Status::Same);
-        assert!(!app.entries[0].has_diff);
+    // Con referencia izquierda, lo que solo existe a la derecha se oculta.
+    assert!(side_matches(&izq, DiffSide::Left));
+    assert!(!side_matches(&der, DiffSide::Left));
+    assert!(side_matches(&ambos, DiffSide::Left));
 
-        // Si otro hermano sigue difiriendo, la carpeta debe seguir marcada.
-        app.entries[2].status = Status::Different;
-        app.apply_entry_update(true, entry("src/a.txt", false, m(), m(), Status::Same));
-        assert!(app.entries[0].has_diff);
+    // Y al revés con referencia derecha.
+    assert!(!side_matches(&izq, DiffSide::Right));
+    assert!(side_matches(&der, DiffSide::Right));
+    assert!(side_matches(&ambos, DiffSide::Right));
+}
 
-        // Y al resolver el último hermano, el padre vuelve a quedar limpio.
-        app.apply_entry_update(true, entry("src/b.txt", false, m(), m(), Status::Same));
-        assert!(!app.entries[0].has_diff);
-    }
+#[test]
+fn seleccionar_diferencias_por_lado() {
+    use super::{ancestors_of, diff_indices, DiffSide};
+    let m = || Some(Meta::default());
+    let entries = vec![
+        entry("a.txt", false, m(), None, Status::LeftOnly),
+        entry("b.txt", false, None, m(), Status::RightOnly),
+        entry("c.txt", false, m(), m(), Status::Different),
+        entry("d.txt", false, m(), m(), Status::Same),
+        entry("src/e.txt", false, m(), None, Status::LeftOnly),
+    ];
+    let all = |_: &Entry| false;
 
-    #[test]
-    fn guardar_refresca_solo_la_fila_afectada_en_segundo_plano() {
-        use crate::remote::Spec;
-        use crate::tabs::FileRef;
-        use std::time::{Duration, Instant};
+    assert_eq!(diff_indices(&entries, DiffSide::Both, all).len(), 4);
+    assert_eq!(diff_indices(&entries, DiffSide::Left, all).len(), 3);
+    assert_eq!(diff_indices(&entries, DiffSide::Right, all).len(), 2);
 
-        let base = std::env::temp_dir().join(format!(
-            "mirror_mirror_row_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let (l, r) = (base.join("l"), base.join("r"));
-        std::fs::create_dir_all(&l).unwrap();
-        std::fs::create_dir_all(&r).unwrap();
-        std::fs::write(l.join("a.txt"), b"uno\n").unwrap();
-        std::fs::write(r.join("a.txt"), b"uno\n").unwrap();
+    // Un archivo oculto por .gitignore no se selecciona en ningún modo.
+    let hidden = |e: &Entry| e.rel.as_path() == std::path::Path::new("c.txt");
+    assert_eq!(diff_indices(&entries, DiffSide::Both, hidden).len(), 3);
 
-        let mut app = super::App::new();
-        app.spec_l = Some(Spec::Local(l.clone()));
-        app.spec_r = Some(Spec::Local(r.clone()));
-        let m = || Some(Meta::default());
-        app.entries = vec![entry("a.txt", false, m(), m(), Status::Different)];
+    let anc = ancestors_of(&entries, &diff_indices(&entries, DiffSide::Left, all));
+    assert!(anc.contains(&PathBuf::from("src")));
+    assert!(!anc.contains(&PathBuf::from("docs")));
+}
 
-        // Se guarda el contenido del lado izquierdo: ahora coincide con el derecho.
-        std::fs::write(l.join("a.txt"), b"uno\n").unwrap();
-        let file = FileRef {
-            spec: Spec::Local(l.clone()),
-            rel: PathBuf::from("a.txt"),
-            exists: true,
-        };
-        let ctx = egui::Context::default();
-        app.spawn_entry_refresh_for(&file, &ctx);
+#[test]
+fn refrescar_arbol_tras_seleccionar_diferencias() {
+    use std::collections::BTreeSet;
+    let m = || Some(Meta::default());
+    let entries = vec![
+        entry("src", true, m(), m(), Status::Same),
+        entry("src/e.txt", false, m(), None, Status::LeftOnly),
+        entry("docs", true, m(), m(), Status::Same),
+        entry("docs/f.txt", false, None, m(), Status::RightOnly),
+    ];
+    let mut app = super::App::new();
+    app.entries = entries;
+    app.selected = BTreeSet::from([1]); // solo src/e.txt
+    app.refresh_tree_for_selection();
 
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            app.poll_entry_updates();
-            if app.entries[0].status == Status::Same {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(app.entries[0].status, Status::Same);
-        assert_eq!(app.entries.len(), 1, "no se recalcula la comparación entera");
+    assert!(app.collapsed.contains(&PathBuf::from("docs")));
+    assert!(!app.collapsed.contains(&PathBuf::from("src")));
+    // El árbol se reconstruye solo con el primer nivel.
+    assert_eq!(app.tree_l.rows.len(), 2);
+    assert_eq!(app.tree_r.rows.len(), 2);
+}
 
-        let _ = std::fs::remove_dir_all(&base);
-    }
+#[test]
+fn abrir_workspace_restaura_pestanas_y_opciones() {
+    use crate::vault::{ConnectionProfile, ProfileMeta};
+    use crate::workspace::{FileWorkspace, ViewOptions, WorkspaceEndpoint, WorkspaceFile};
 
-    #[test]
-    fn boton_buscar_abre_el_modal() {
-        use super::egui;
-        use egui::Modifiers;
-        let m = || Some(Meta::default());
-        let mut app = super::App::new();
-        app.entries = vec![entry("a.txt", false, m(), m(), Status::Same)];
-        let ctx = egui::Context::default();
-        ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
-        let rect = app.dbg.search_button.expect("no se dibujó el botón Buscar");
-        ui_click(&mut app, &ctx, rect.center(), false, false, false);
-        assert!(
-            app.search_prompt.is_some(),
-            "el botón Buscar no abrió el modal"
-        );
-    }
-
-    #[test]
-    fn buscador_de_carpetas_y_archivos() {
-        use crate::treeview::TreeRow;
-        let m = || Some(Meta::default());
-        let entries = vec![
-            entry("src/main.rs", false, m(), m(), Status::Same),
-            entry("src/lib.rs", false, m(), None, Status::LeftOnly),
-            entry("docs/readme.md", false, None, m(), Status::RightOnly),
-        ];
-        let mut app = super::App::new();
-        app.entries = entries;
-
-        let (hits, _) = app.search_matches("main", false, false);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].rel, PathBuf::from("src/main.rs"));
-        assert!(hits[0].left && hits[0].right);
-
-        // La búsqueda no distingue mayúsculas y marca el lado de cada fila.
-        let (hits, _) = app.search_matches("LIB", false, false);
-        assert_eq!(hits[0].rel, PathBuf::from("src/lib.rs"));
-        assert!(hits[0].left && !hits[0].right);
-
-        app.focus_on_match(&hits[0]);
-        assert_eq!(app.scroll_to_entry, Some(1));
-        assert!(app.selected.contains(&1));
-
-        // Sin tabla de comparación se busca en las filas del árbol.
-        app.entries.clear();
-        app.tree_l.rows.push(TreeRow {
-            rel: PathBuf::from("docs/readme.md"),
-            is_dir: false,
-            size: 1,
-            modified: None,
-            depth: 1,
-        });
-        let (hits, _) = app.search_matches("readme", false, false);
-        assert_eq!(hits.len(), 1);
-        assert!(hits[0].entry.is_none());
-        app.focus_on_match(&hits[0]);
-        assert!(app.tree_l.scroll_to.is_some());
-        assert!(app.tree_l.expanded.contains(&PathBuf::from("docs")));
-    }
-
-    #[test]
-    fn atajos_de_seleccion_de_diferencias() {
-        use super::egui;
-        use egui::{Event, Key, Modifiers};
-        let m = || Some(Meta::default());
-        let entries = vec![
-            entry("a.txt", false, m(), None, Status::LeftOnly),
-            entry("b.txt", false, None, m(), Status::RightOnly),
-            entry("c.txt", false, m(), m(), Status::Same),
-        ];
-        let mut app = super::App::new();
-        app.entries = entries;
-        app.diff_side = super::DiffSide::Right;
-        let ctx = egui::Context::default();
-
-        // Ctrl+D: comportamiento normal, ambas diferencias.
-        let mods = Modifiers {
-            command: true,
-            ctrl: true,
-            ..Default::default()
-        };
-        ui_render(
-            &mut app,
-            &ctx,
-            vec![Event::Key {
-                key: Key::D,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: mods,
-            }],
-            mods,
-            false,
-        );
-        assert_eq!(app.diff_side, super::DiffSide::Both);
-        assert_eq!(app.selected.len(), 2);
-
-        // Ctrl+Mayús+D: solo se selecciona lo que existe en la izquierda.
-        let mods = Modifiers {
-            command: true,
-            ctrl: true,
-            shift: true,
-            ..Default::default()
-        };
-        ui_render(
-            &mut app,
-            &ctx,
-            vec![Event::Key {
-                key: Key::D,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: mods,
-            }],
-            mods,
-            false,
-        );
-        assert_eq!(app.diff_side, super::DiffSide::Left);
-        assert_eq!(app.selected.len(), 1);
-    }
-
-    #[test]
-    fn oculta_entradas_del_panel_opuesto() {
-        use super::{side_matches, DiffSide};
-        let m = || Some(Meta::default());
-        let izq = entry("a.txt", false, m(), None, Status::LeftOnly);
-        let der = entry("b.txt", false, None, m(), Status::RightOnly);
-        let ambos = entry("c.txt", false, m(), m(), Status::Same);
-
-        assert!(side_matches(&izq, DiffSide::Both));
-        assert!(side_matches(&der, DiffSide::Both));
-        assert!(side_matches(&ambos, DiffSide::Both));
-
-        // Con referencia izquierda, lo que solo existe a la derecha se oculta.
-        assert!(side_matches(&izq, DiffSide::Left));
-        assert!(!side_matches(&der, DiffSide::Left));
-        assert!(side_matches(&ambos, DiffSide::Left));
-
-        // Y al revés con referencia derecha.
-        assert!(!side_matches(&izq, DiffSide::Right));
-        assert!(side_matches(&der, DiffSide::Right));
-        assert!(side_matches(&ambos, DiffSide::Right));
-    }
-
-    #[test]
-    fn seleccionar_diferencias_por_lado() {
-        use super::{ancestors_of, diff_indices, DiffSide};
-        let m = || Some(Meta::default());
-        let entries = vec![
-            entry("a.txt", false, m(), None, Status::LeftOnly),
-            entry("b.txt", false, None, m(), Status::RightOnly),
-            entry("c.txt", false, m(), m(), Status::Different),
-            entry("d.txt", false, m(), m(), Status::Same),
-            entry("src/e.txt", false, m(), None, Status::LeftOnly),
-        ];
-        let all = |_: &Entry| false;
-
-        assert_eq!(diff_indices(&entries, DiffSide::Both, all).len(), 4);
-        assert_eq!(diff_indices(&entries, DiffSide::Left, all).len(), 3);
-        assert_eq!(diff_indices(&entries, DiffSide::Right, all).len(), 2);
-
-        // Un archivo oculto por .gitignore no se selecciona en ningún modo.
-        let hidden = |e: &Entry| e.rel == PathBuf::from("c.txt");
-        assert_eq!(diff_indices(&entries, DiffSide::Both, hidden).len(), 3);
-
-        let anc = ancestors_of(&entries, &diff_indices(&entries, DiffSide::Left, all));
-        assert!(anc.contains(&PathBuf::from("src")));
-        assert!(!anc.contains(&PathBuf::from("docs")));
-    }
-
-    #[test]
-    fn refrescar_arbol_tras_seleccionar_diferencias() {
-        use std::collections::BTreeSet;
-        let m = || Some(Meta::default());
-        let entries = vec![
-            entry("src", true, m(), m(), Status::Same),
-            entry("src/e.txt", false, m(), None, Status::LeftOnly),
-            entry("docs", true, m(), m(), Status::Same),
-            entry("docs/f.txt", false, None, m(), Status::RightOnly),
-        ];
-        let mut app = super::App::new();
-        app.entries = entries;
-        app.selected = BTreeSet::from([1]); // solo src/e.txt
-        app.refresh_tree_for_selection();
-
-        assert!(app.collapsed.contains(&PathBuf::from("docs")));
-        assert!(!app.collapsed.contains(&PathBuf::from("src")));
-        // El árbol se reconstruye solo con el primer nivel.
-        assert_eq!(app.tree_l.rows.len(), 2);
-        assert_eq!(app.tree_r.rows.len(), 2);
-    }
-
-    #[test]
-    fn abrir_workspace_restaura_pestanas_y_opciones() {
-        use crate::vault::{ConnectionProfile, ProfileMeta};
-        use crate::workspace::{
-            FileWorkspace, ViewOptions, WorkspaceEndpoint, WorkspaceFile,
-        };
-
-        let dir = tempfile::tempdir().expect("carpeta temporal");
-        std::fs::write(dir.path().join("a.txt"), "uno\n").expect("izquierda");
-        std::fs::write(dir.path().join("b.txt"), "dos\n").expect("derecha");
-        let endpoint = |name: &str, file: &str| {
-            WorkspaceEndpoint::file(
-                ConnectionProfile::LocalPath {
-                    meta: ProfileMeta::named(name),
-                    path: dir.path().display().to_string(),
-                },
-                file,
-                true,
-            )
-        };
-        let workspace = WorkspaceFile {
-            name: "Prueba".into(),
-            files: vec![FileWorkspace {
-                left: endpoint("izq", "a.txt"),
-                right: endpoint("der", "b.txt"),
-            }],
-            active_tab: 1,
-            view: ViewOptions {
-                only_diff: true,
-                tree_filter: "txt".into(),
-                diff_show_all: false,
-                diff_context: 5,
-                ..ViewOptions::default()
+    let dir = tempfile::tempdir().expect("carpeta temporal");
+    std::fs::write(dir.path().join("a.txt"), "uno\n").expect("izquierda");
+    std::fs::write(dir.path().join("b.txt"), "dos\n").expect("derecha");
+    let endpoint = |name: &str, file: &str| {
+        WorkspaceEndpoint::file(
+            ConnectionProfile::LocalPath {
+                meta: ProfileMeta::named(name),
+                path: dir.path().display().to_string(),
             },
-            ..WorkspaceFile::default()
-        };
+            file,
+            true,
+        )
+    };
+    let workspace = WorkspaceFile {
+        name: "Prueba".into(),
+        files: vec![FileWorkspace {
+            left: endpoint("izq", "a.txt"),
+            right: endpoint("der", "b.txt"),
+        }],
+        active_tab: 1,
+        view: ViewOptions {
+            only_diff: true,
+            tree_filter: "txt".into(),
+            diff_show_all: false,
+            diff_context: 5,
+            ..ViewOptions::default()
+        },
+        ..WorkspaceFile::default()
+    };
 
-        let ctx = egui::Context::default();
-        let mut app = super::App::new();
-        let warnings = app.restore_workspace(&workspace, &ctx);
+    let ctx = egui::Context::default();
+    let mut app = super::App::new();
+    let warnings = app.restore_workspace(&workspace, &ctx);
 
-        assert!(warnings.is_empty(), "avisos: {warnings:?}");
-        assert_eq!(app.tabs.len(), 1);
-        assert_eq!(app.active, 1);
-        assert_eq!(app.tabs[0].left.rel, PathBuf::from("a.txt"));
-        assert_eq!(app.tabs[0].right.rel, PathBuf::from("b.txt"));
-        assert!(app.only_diff);
-        assert_eq!(app.tree_filter, "txt");
-        assert!(!app.diff_show_all);
-        assert_eq!(app.diff_context, 5);
-    }
+    assert!(warnings.is_empty(), "avisos: {warnings:?}");
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.active, 1);
+    assert_eq!(app.tabs[0].left.rel, PathBuf::from("a.txt"));
+    assert_eq!(app.tabs[0].right.rel, PathBuf::from("b.txt"));
+    assert!(app.only_diff);
+    assert_eq!(app.tree_filter, "txt");
+    assert!(!app.diff_show_all);
+    assert_eq!(app.diff_context, 5);
+}
 
-    #[test]
-    fn oculta_gitignore_por_lado() {
-        let mut b = ignore::gitignore::GitignoreBuilder::new("/repo");
-        b.add_line(None, "*.log").unwrap();
-        b.add_line(None, "target/").unwrap();
-        let gi = b.build().unwrap();
-        let meta = || Some(Meta::default());
+#[test]
+fn oculta_gitignore_por_lado() {
+    let mut b = ignore::gitignore::GitignoreBuilder::new("/repo");
+    b.add_line(None, "*.log").unwrap();
+    b.add_line(None, "target/").unwrap();
+    let gi = b.build().unwrap();
+    let meta = || Some(Meta::default());
 
-        let solo_izq_log = entry("a.log", false, meta(), None, Status::LeftOnly);
-        let ambos_log = entry("b.log", false, meta(), meta(), Status::Same);
-        let normal = entry("c.txt", false, meta(), None, Status::LeftOnly);
+    let solo_izq_log = entry("a.log", false, meta(), None, Status::LeftOnly);
+    let ambos_log = entry("b.log", false, meta(), meta(), Status::Same);
+    let normal = entry("c.txt", false, meta(), None, Status::LeftOnly);
 
-        // Sin activar el filtro no se oculta nada.
-        assert!(!crate::treeview::hidden_by_gitignore(
-            &solo_izq_log,
-            Some(&gi),
+    // Sin activar el filtro no se oculta nada.
+    assert!(!crate::treeview::hidden_by_gitignore(
+        &solo_izq_log,
+        Some(&gi),
+        false,
+        None,
+        false
+    ));
+    // Existe solo en el lado que lo ignora: se oculta.
+    assert!(crate::treeview::hidden_by_gitignore(
+        &solo_izq_log,
+        Some(&gi),
+        true,
+        None,
+        false
+    ));
+    // Existe en ambos lados: si solo lo ignora uno, sigue visible.
+    assert!(!crate::treeview::hidden_by_gitignore(
+        &ambos_log,
+        Some(&gi),
+        true,
+        None,
+        true
+    ));
+    // Un archivo no ignorado permanece visible.
+    assert!(!crate::treeview::hidden_by_gitignore(
+        &normal,
+        Some(&gi),
+        true,
+        None,
+        false
+    ));
+    // El contenido de una carpeta ignorada también se oculta.
+    let dentro_de_target = entry("target/debug/x.bin", false, meta(), None, Status::LeftOnly);
+    assert!(crate::treeview::hidden_by_gitignore(
+        &dentro_de_target,
+        Some(&gi),
+        true,
+        None,
+        false
+    ));
+}
+#[test]
+fn plan_izquierda_a_derecha() {
+    use super::{SyncAction, SyncMode, SyncOptions};
+    let entries = vec![
+        entry("nuevo.txt", false, Some(meta(10)), None, Status::LeftOnly),
+        entry(
+            "cambia.txt",
+            false,
+            Some(meta(20)),
+            Some(meta(5)),
+            Status::Different,
+        ),
+        entry(
+            "igual.txt",
+            false,
+            Some(meta(7)),
+            Some(meta(7)),
+            Status::Same,
+        ),
+        entry(
+            "huerfano.txt",
             false,
             None,
-            false
-        ));
-        // Existe solo en el lado que lo ignora: se oculta.
-        assert!(crate::treeview::hidden_by_gitignore(
-            &solo_izq_log,
-            Some(&gi),
-            true,
+            Some(meta(9)),
+            Status::RightOnly,
+        ),
+    ];
+    let options = SyncOptions {
+        mode: SyncMode::LeftToRight,
+        copy_new: true,
+        update_modified: true,
+        delete_orphans: true,
+        rename_moves: true,
+        exclusions: String::new(),
+    };
+    let plan = plan_for(entries, options);
+    assert_eq!(plan.stats.copy_new, 1);
+    assert_eq!(plan.stats.update, 1);
+    assert_eq!(plan.stats.delete, 1);
+    assert_eq!(plan.stats.skip, 1);
+    // El total de bytes suma copias y borrados.
+    assert_eq!(plan.stats.bytes, 10 + 20 + 9);
+
+    let nuevo = plan
+        .items
+        .iter()
+        .find(|i| i.rel.as_path() == std::path::Path::new("nuevo.txt"))
+        .unwrap();
+    assert_eq!(nuevo.action, SyncAction::CopyNew);
+    assert!(nuevo.from_left);
+
+    let huerfano = plan
+        .items
+        .iter()
+        .find(|i| i.rel.as_path() == std::path::Path::new("huerfano.txt"))
+        .unwrap();
+    assert_eq!(huerfano.action, SyncAction::Delete);
+    // Borrar del lado derecho.
+    assert!(!huerfano.from_left);
+}
+
+#[test]
+fn plan_respeta_exclusiones() {
+    use super::{SyncMode, SyncOptions};
+    let entries = vec![
+        entry("mantener.txt", false, Some(meta(1)), None, Status::LeftOnly),
+        entry("basura.tmp", false, Some(meta(2)), None, Status::LeftOnly),
+    ];
+    let options = SyncOptions {
+        mode: SyncMode::LeftToRight,
+        copy_new: true,
+        update_modified: true,
+        delete_orphans: false,
+        rename_moves: true,
+        exclusions: "*.tmp".into(),
+    };
+    let plan = plan_for(entries, options);
+    assert_eq!(plan.items.len(), 1);
+    assert_eq!(plan.items[0].rel, PathBuf::from("mantener.txt"));
+}
+
+#[test]
+fn plan_bidireccional_marca_conflictos() {
+    use super::{SyncAction, SyncMode, SyncOptions};
+    let entries = vec![
+        entry("solo_izq.txt", false, Some(meta(1)), None, Status::LeftOnly),
+        entry(
+            "solo_der.txt",
+            false,
             None,
-            false
-        ));
-        // Existe en ambos lados: si solo lo ignora uno, sigue visible.
-        assert!(!crate::treeview::hidden_by_gitignore(
-            &ambos_log,
-            Some(&gi),
+            Some(meta(2)),
+            Status::RightOnly,
+        ),
+        entry(
+            "conflicto.txt",
+            false,
+            Some(meta(3)),
+            Some(meta(4)),
+            Status::Different,
+        ),
+        entry(
+            "igual.txt",
+            false,
+            Some(meta(5)),
+            Some(meta(5)),
+            Status::Same,
+        ),
+    ];
+    let options = SyncOptions {
+        mode: SyncMode::Bidirectional,
+        copy_new: true,
+        update_modified: true,
+        delete_orphans: false,
+        rename_moves: true,
+        exclusions: String::new(),
+    };
+    let plan = plan_for(entries, options);
+    assert_eq!(plan.stats.copy_new, 2);
+    assert_eq!(plan.stats.conflict, 1);
+    assert_eq!(plan.stats.skip, 1);
+
+    let izq = plan
+        .items
+        .iter()
+        .find(|i| i.rel.as_path() == std::path::Path::new("solo_izq.txt"))
+        .unwrap();
+    assert!(izq.from_left);
+    let der = plan
+        .items
+        .iter()
+        .find(|i| i.rel.as_path() == std::path::Path::new("solo_der.txt"))
+        .unwrap();
+    assert!(!der.from_left);
+    let conflicto = plan
+        .items
+        .iter()
+        .find(|i| i.rel.as_path() == std::path::Path::new("conflicto.txt"))
+        .unwrap();
+    assert_eq!(conflicto.action, SyncAction::Conflict);
+}
+
+#[test]
+fn tamano_recursivo_de_carpeta() {
+    let entries = vec![
+        entry("docs", true, Some(meta(0)), Some(meta(0)), Status::Same),
+        entry(
+            "docs/a.txt",
+            false,
+            Some(meta(10)),
+            Some(meta(10)),
+            Status::Same,
+        ),
+        entry("docs/sub", true, Some(meta(0)), Some(meta(0)), Status::Same),
+        entry(
+            "docs/sub/b.txt",
+            false,
+            Some(meta(25)),
+            Some(meta(30)),
+            Status::Different,
+        ),
+        entry(
+            "otro.txt",
+            false,
+            Some(meta(99)),
+            Some(meta(99)),
+            Status::Same,
+        ),
+    ];
+    // Solo cuenta los archivos bajo "docs", por el lado pedido.
+    assert_eq!(
+        folder_size(&entries, PathBuf::from("docs").as_path(), true),
+        (35, 2)
+    );
+    assert_eq!(
+        folder_size(&entries, PathBuf::from("docs").as_path(), false),
+        (40, 2)
+    );
+    // Una carpeta sin archivos da cero.
+    assert_eq!(
+        folder_size(&entries, PathBuf::from("docs/vacia").as_path(), true),
+        (0, 0)
+    );
+}
+
+#[test]
+fn filtro_solo_contenido_omite_metadatos_y_saltos() {
+    let entries = vec![
+        entry("docs", true, Some(meta(0)), Some(meta(0)), Status::Same),
+        entry(
+            "docs/eol.txt",
+            false,
+            Some(meta(1)),
+            Some(meta(1)),
+            Status::EolOnly,
+        ),
+        entry(
+            "docs/meta.txt",
+            false,
+            Some(meta(1)),
+            Some(meta(1)),
+            Status::MetaOnly,
+        ),
+        entry(
+            "docs/real.txt",
+            false,
+            Some(meta(2)),
+            Some(meta(3)),
+            Status::Different,
+        ),
+        entry(
+            "docs/nested",
             true,
+            Some(meta(0)),
+            Some(meta(0)),
+            Status::Same,
+        ),
+        entry(
+            "docs/nested/nuevo.txt",
+            false,
+            Some(meta(4)),
             None,
-            true
-        ));
-        // Un archivo no ignorado permanece visible.
-        assert!(!crate::treeview::hidden_by_gitignore(
-            &normal,
-            Some(&gi),
-            true,
-            None,
-            false
-        ));
-        // El contenido de una carpeta ignorada también se oculta.
-        let dentro_de_target = entry("target/debug/x.bin", false, meta(), None, Status::LeftOnly);
-        assert!(crate::treeview::hidden_by_gitignore(
-            &dentro_de_target,
-            Some(&gi),
-            true,
-            None,
-            false
-        ));
-    }
-    #[test]
-    fn plan_izquierda_a_derecha() {
-        use super::{SyncAction, SyncMode, SyncOptions};
-        let entries = vec![
-            entry("nuevo.txt", false, Some(meta(10)), None, Status::LeftOnly),
-            entry(
-                "cambia.txt",
-                false,
-                Some(meta(20)),
-                Some(meta(5)),
-                Status::Different,
-            ),
-            entry(
-                "igual.txt",
-                false,
-                Some(meta(7)),
-                Some(meta(7)),
-                Status::Same,
-            ),
-            entry(
-                "huerfano.txt",
-                false,
-                None,
-                Some(meta(9)),
-                Status::RightOnly,
-            ),
-        ];
-        let options = SyncOptions {
-            mode: SyncMode::LeftToRight,
-            copy_new: true,
-            update_modified: true,
-            delete_orphans: true,
-            exclusions: String::new(),
-        };
-        let plan = plan_for(entries, options);
-        assert_eq!(plan.stats.copy_new, 1);
-        assert_eq!(plan.stats.update, 1);
-        assert_eq!(plan.stats.delete, 1);
-        assert_eq!(plan.stats.skip, 1);
-        // El total de bytes suma copias y borrados.
-        assert_eq!(plan.stats.bytes, 10 + 20 + 9);
+            Status::LeftOnly,
+        ),
+        entry(
+            "otro.txt",
+            false,
+            Some(meta(5)),
+            Some(meta(5)),
+            Status::Same,
+        ),
+    ];
+    let vis = content_diff_paths(&entries);
+    // Diferencias reales y sus carpetas contenedoras: visibles.
+    assert!(vis.contains(&PathBuf::from("docs/real.txt")));
+    assert!(vis.contains(&PathBuf::from("docs/nested/nuevo.txt")));
+    assert!(vis.contains(&PathBuf::from("docs")));
+    assert!(vis.contains(&PathBuf::from("docs/nested")));
+    // Solo metadatos o solo saltos de línea: omitidos.
+    assert!(!vis.contains(&PathBuf::from("docs/eol.txt")));
+    assert!(!vis.contains(&PathBuf::from("docs/meta.txt")));
+    assert!(!vis.contains(&PathBuf::from("otro.txt")));
+}
 
-        let nuevo = plan
-            .items
-            .iter()
-            .find(|i| i.rel == PathBuf::from("nuevo.txt"))
-            .unwrap();
-        assert_eq!(nuevo.action, SyncAction::CopyNew);
-        assert!(nuevo.from_left);
-
-        let huerfano = plan
-            .items
-            .iter()
-            .find(|i| i.rel == PathBuf::from("huerfano.txt"))
-            .unwrap();
-        assert_eq!(huerfano.action, SyncAction::Delete);
-        // Borrar del lado derecho.
-        assert!(!huerfano.from_left);
-    }
-
-    #[test]
-    fn plan_respeta_exclusiones() {
-        use super::{SyncMode, SyncOptions};
-        let entries = vec![
-            entry("mantener.txt", false, Some(meta(1)), None, Status::LeftOnly),
-            entry("basura.tmp", false, Some(meta(2)), None, Status::LeftOnly),
-        ];
-        let options = SyncOptions {
-            mode: SyncMode::LeftToRight,
-            copy_new: true,
-            update_modified: true,
-            delete_orphans: false,
-            exclusions: "*.tmp".into(),
-        };
-        let plan = plan_for(entries, options);
-        assert_eq!(plan.items.len(), 1);
-        assert_eq!(plan.items[0].rel, PathBuf::from("mantener.txt"));
-    }
-
-    #[test]
-    fn plan_bidireccional_marca_conflictos() {
-        use super::{SyncAction, SyncMode, SyncOptions};
-        let entries = vec![
-            entry("solo_izq.txt", false, Some(meta(1)), None, Status::LeftOnly),
-            entry(
-                "solo_der.txt",
-                false,
-                None,
-                Some(meta(2)),
-                Status::RightOnly,
-            ),
-            entry(
-                "conflicto.txt",
-                false,
-                Some(meta(3)),
-                Some(meta(4)),
-                Status::Different,
-            ),
-            entry(
-                "igual.txt",
-                false,
-                Some(meta(5)),
-                Some(meta(5)),
-                Status::Same,
-            ),
-        ];
-        let options = SyncOptions {
-            mode: SyncMode::Bidirectional,
-            copy_new: true,
-            update_modified: true,
-            delete_orphans: false,
-            exclusions: String::new(),
-        };
-        let plan = plan_for(entries, options);
-        assert_eq!(plan.stats.copy_new, 2);
-        assert_eq!(plan.stats.conflict, 1);
-        assert_eq!(plan.stats.skip, 1);
-
-        let izq = plan
-            .items
-            .iter()
-            .find(|i| i.rel == PathBuf::from("solo_izq.txt"))
-            .unwrap();
-        assert!(izq.from_left);
-        let der = plan
-            .items
-            .iter()
-            .find(|i| i.rel == PathBuf::from("solo_der.txt"))
-            .unwrap();
-        assert!(!der.from_left);
-        let conflicto = plan
-            .items
-            .iter()
-            .find(|i| i.rel == PathBuf::from("conflicto.txt"))
-            .unwrap();
-        assert_eq!(conflicto.action, SyncAction::Conflict);
-    }
-
-    #[test]
-    fn tamano_recursivo_de_carpeta() {
-        let entries = vec![
-            entry("docs", true, Some(meta(0)), Some(meta(0)), Status::Same),
-            entry(
-                "docs/a.txt",
-                false,
-                Some(meta(10)),
-                Some(meta(10)),
-                Status::Same,
-            ),
-            entry("docs/sub", true, Some(meta(0)), Some(meta(0)), Status::Same),
-            entry(
-                "docs/sub/b.txt",
-                false,
-                Some(meta(25)),
-                Some(meta(30)),
-                Status::Different,
-            ),
-            entry(
-                "otro.txt",
-                false,
-                Some(meta(99)),
-                Some(meta(99)),
-                Status::Same,
-            ),
-        ];
-        // Solo cuenta los archivos bajo "docs", por el lado pedido.
-        assert_eq!(
-            folder_size(&entries, PathBuf::from("docs").as_path(), true),
-            (35, 2)
-        );
-        assert_eq!(
-            folder_size(&entries, PathBuf::from("docs").as_path(), false),
-            (40, 2)
-        );
-        // Una carpeta sin archivos da cero.
-        assert_eq!(
-            folder_size(&entries, PathBuf::from("docs/vacia").as_path(), true),
-            (0, 0)
-        );
-    }
-
-    #[test]
-    fn filtro_solo_contenido_omite_metadatos_y_saltos() {
-        let entries = vec![
-            entry("docs", true, Some(meta(0)), Some(meta(0)), Status::Same),
-            entry(
-                "docs/eol.txt",
-                false,
-                Some(meta(1)),
-                Some(meta(1)),
-                Status::EolOnly,
-            ),
-            entry(
-                "docs/meta.txt",
-                false,
-                Some(meta(1)),
-                Some(meta(1)),
-                Status::MetaOnly,
-            ),
-            entry(
-                "docs/real.txt",
-                false,
-                Some(meta(2)),
-                Some(meta(3)),
-                Status::Different,
-            ),
-            entry(
-                "docs/nested",
-                true,
-                Some(meta(0)),
-                Some(meta(0)),
-                Status::Same,
-            ),
-            entry(
-                "docs/nested/nuevo.txt",
-                false,
-                Some(meta(4)),
-                None,
-                Status::LeftOnly,
-            ),
-            entry(
-                "otro.txt",
-                false,
-                Some(meta(5)),
-                Some(meta(5)),
-                Status::Same,
-            ),
-        ];
-        let vis = content_diff_paths(&entries);
-        // Diferencias reales y sus carpetas contenedoras: visibles.
-        assert!(vis.contains(&PathBuf::from("docs/real.txt")));
-        assert!(vis.contains(&PathBuf::from("docs/nested/nuevo.txt")));
-        assert!(vis.contains(&PathBuf::from("docs")));
-        assert!(vis.contains(&PathBuf::from("docs/nested")));
-        // Solo metadatos o solo saltos de línea: omitidos.
-        assert!(!vis.contains(&PathBuf::from("docs/eol.txt")));
-        assert!(!vis.contains(&PathBuf::from("docs/meta.txt")));
-        assert!(!vis.contains(&PathBuf::from("otro.txt")));
-    }
+#[test]
+fn plan_usa_rename_para_contenido_identico_ya_presente() {
+    let mut left = entry("nuevo.txt", false, Some(meta(10)), None, Status::LeftOnly);
+    left.relocation = Some(Relocation {
+        counterpart: PathBuf::from("viejo.txt"),
+        kind: RelocationKind::Renamed,
+    });
+    let mut right = entry("viejo.txt", false, None, Some(meta(10)), Status::RightOnly);
+    right.relocation = Some(Relocation {
+        counterpart: PathBuf::from("nuevo.txt"),
+        kind: RelocationKind::Renamed,
+    });
+    let options = SyncOptions {
+        mode: SyncMode::LeftToRight,
+        copy_new: true,
+        update_modified: true,
+        delete_orphans: false,
+        rename_moves: true,
+        exclusions: String::new(),
+    };
+    let plan = plan_for(vec![left, right], options);
+    assert_eq!(plan.stats.rename, 1);
+    assert_eq!(plan.stats.copy_new, 0);
+    assert_eq!(plan.stats.delete, 0);
+    assert_eq!(plan.items.len(), 1);
+    let item = &plan.items[0];
+    assert_eq!(item.action, SyncAction::Rename);
+    assert_eq!(item.rel, PathBuf::from("nuevo.txt"));
+    assert_eq!(
+        item.rename_from.as_deref(),
+        Some(std::path::Path::new("viejo.txt"))
+    );
+    assert!(!item.rename_in_left);
+    assert_eq!(plan.selected.len(), 1);
+}

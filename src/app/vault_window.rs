@@ -289,7 +289,10 @@ impl App {
             self.vault_msg = Some(if errors.is_empty() {
                 "Credenciales olvidadas.".to_string()
             } else {
-                format!("No se pudieron borrar todas las credenciales: {}", errors.join("; "))
+                format!(
+                    "No se pudieron borrar todas las credenciales: {}",
+                    errors.join("; ")
+                )
             });
         }
         if let Some(target) = delete {

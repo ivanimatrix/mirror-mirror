@@ -48,8 +48,10 @@ impl App {
             SyncMode::RightToLeft => can_l,
             SyncMode::Bidirectional => can_l && can_r,
         };
-        let any_action =
-            p.options.copy_new || p.options.update_modified || p.options.delete_orphans;
+        let any_action = p.options.copy_new
+            || p.options.update_modified
+            || p.options.delete_orphans
+            || p.options.rename_moves;
 
         let mut close = false;
         let mut run_dry = false;
@@ -249,7 +251,11 @@ impl App {
                             &mut p.options.delete_orphans,
                             "Eliminar archivos inexistentes en el origen",
                         );
-                        if c1.changed() || c2.changed() || c3.changed() {
+                        let c4 = ui.checkbox(
+                            &mut p.options.rename_moves,
+                            "Renombrar/mover cuando el contenido idéntico ya está en el destino",
+                        );
+                        if c1.changed() || c2.changed() || c3.changed() || c4.changed() {
                             p.plan = None;
                         }
                         if !any_action {
@@ -346,8 +352,18 @@ impl App {
                             ui.add_space(6.0);
                             stat(ui, format!("{}", stats.skip), "omitidos", ui.visuals().weak_text_color());
                             ui.add_space(6.0);
-                            stat(ui, format_bytes(stats.bytes), "total", ui.visuals().text_color());
+                            stat(ui, format_bytes(stats.bytes), "espacio est.", ui.visuals().text_color());
                         });
+                        if has_plan && stats.rename > 0 {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} renombrado(s)/movimiento(s) dentro del destino",
+                                    stats.rename
+                                ))
+                                .size(10.5)
+                                .weak(),
+                            );
+                        }
 
                         if has_plan && stats.delete > 0 {
                             ui.add_space(6.0);
@@ -409,13 +425,34 @@ impl App {
                                     .weak()
                                     .size(10.5),
                             );
-                        } else if let Some(plan) = &p.plan {
+                        } else if let Some(plan) = &mut p.plan {
+                            let items = &plan.items;
+                            let selected = &mut plan.selected;
                             let inset = 6.0;
                             let gap = 12.0;
+                            let check_w = 22.0;
                             let action_w = 96.0;
                             let size_w = 62.0;
-                            let route_w =
-                                (rw - inset - action_w - size_w - 3.0 * gap).max(80.0);
+                            let route_w = (rw - inset - check_w - action_w - size_w - 3.0 * gap)
+                                .max(80.0);
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Todas").clicked() {
+                                    selected.clear();
+                                    selected.extend(0..items.len());
+                                }
+                                if ui.small_button("Ninguna").clicked() {
+                                    selected.clear();
+                                }
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} de {} acciones seleccionadas",
+                                        selected.len(),
+                                        items.len()
+                                    ))
+                                    .weak()
+                                    .size(10.0),
+                                );
+                            });
                             let row_h = 24.0;
                             // Celda con ancho fijo; opcionalmente alineada a la derecha.
                             let cell = |ui: &mut Ui, w: f32, txt: RichText, right: bool| {
@@ -441,6 +478,8 @@ impl App {
                             ui.spacing_mut().item_spacing.x = 0.0;
                             ui.horizontal(|ui| {
                                 ui.add_space(inset);
+                                cell(ui, check_w, RichText::new("Sel.").strong().size(10.5), false);
+                                ui.add_space(gap);
                                 cell(ui, action_w, RichText::new("Acción").strong().size(10.5), false);
                                 ui.add_space(gap);
                                 cell(ui, route_w, RichText::new("Ruta").strong().size(10.5), false);
@@ -454,11 +493,11 @@ impl App {
                                 .id_salt("sync_plan_table")
                                 .auto_shrink([false, false])
                                 .max_height(plan_h)
-                                .show_rows(ui, row_h, plan.items.len(), |ui, range| {
+                                .show_rows(ui, row_h, items.len(), |ui, range| {
                                     ui.spacing_mut().item_spacing.x = 0.0;
                                     ui.spacing_mut().item_spacing.y = 0.0;
                                     for i in range {
-                                        let item = &plan.items[i];
+                                        let item = &items[i];
                                         let full_w = ui.available_width();
                                         let (rect, _) = ui.allocate_exact_size(
                                             vec2(full_w, row_h),
@@ -476,6 +515,7 @@ impl App {
                                             SyncAction::CopyNew => ("Copiar (nuevo)", status_text(Status::RightOnly, dark)),
                                             SyncAction::Update => ("Actualizar", status_text(Status::LeftOnly, dark)),
                                             SyncAction::Delete => ("Eliminar", status_text(Status::Different, dark)),
+                                            SyncAction::Rename => ("Renombrar/mover", status_text(Status::MetaOnly, dark)),
                                             SyncAction::Skip => ("Omitir", ui.visuals().weak_text_color()),
                                             SyncAction::Conflict => ("Conflicto", warn_color(dark)),
                                         };
@@ -485,6 +525,15 @@ impl App {
                                                 .layout(Layout::left_to_right(Align::Center)),
                                             |ui| {
                                                 ui.add_space(inset);
+                                                let mut checked = selected.contains(&i);
+                                                if ui.checkbox(&mut checked, "").changed() {
+                                                    if checked {
+                                                        selected.insert(i);
+                                                    } else {
+                                                        selected.remove(&i);
+                                                    }
+                                                }
+                                                ui.add_space(gap);
                                                 cell(
                                                     ui,
                                                     action_w,
@@ -494,12 +543,18 @@ impl App {
                                                     false,
                                                 );
                                                 ui.add_space(gap);
+                                                let route = match &item.rename_from {
+                                                    Some(from) => format!(
+                                                        "{}  →  {}",
+                                                        from.display(),
+                                                        item.rel.display()
+                                                    ),
+                                                    None => item.rel.to_string_lossy().to_string(),
+                                                };
                                                 cell(
                                                     ui,
                                                     route_w,
-                                                    RichText::new(item.rel.to_string_lossy())
-                                                        .monospace()
-                                                        .size(11.0),
+                                                    RichText::new(route).monospace().size(11.0),
                                                     false,
                                                 );
                                                 ui.add_space(gap);
@@ -545,10 +600,16 @@ impl App {
                         .size(10.5),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let can_exec = p
-                            .plan
-                            .as_ref()
-                            .is_some_and(|pl| pl.stats.copy_new + pl.stats.update + pl.stats.delete > 0);
+                        let can_exec = p.plan.as_ref().is_some_and(|pl| {
+                            pl.selected.iter().any(|index| {
+                                pl.items.get(*index).is_some_and(|item| {
+                                    !matches!(
+                                        item.action,
+                                        SyncAction::Skip | SyncAction::Conflict
+                                    )
+                                })
+                            })
+                        });
                         let primary = if p.plan.is_some() {
                             ui.add_enabled(can_exec, egui::Button::new("Confirmar y ejecutar").fill(ui.visuals().selection.bg_fill))
                         } else {

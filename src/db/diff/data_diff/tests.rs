@@ -188,7 +188,10 @@ async fn plan_usa_unique_not_null_y_checksum_si_es_nullable() {
         &table(&left, "u_not_null").await,
         "main",
         &table(&right, "u_not_null").await,
-        DataDiffOptions::default(),
+        DataDiffOptions {
+            keyless_mode: KeylessMode::Checksum,
+            ..DataDiffOptions::default()
+        },
     )
     .expect("plan not null");
     assert_eq!(not_null.mode, DiffMode::Merge);
@@ -199,7 +202,10 @@ async fn plan_usa_unique_not_null_y_checksum_si_es_nullable() {
         &table(&left, "u_nullable").await,
         "main",
         &table(&right, "u_nullable").await,
-        DataDiffOptions::default(),
+        DataDiffOptions {
+            keyless_mode: KeylessMode::Checksum,
+            ..DataDiffOptions::default()
+        },
     )
     .expect("plan nullable");
     assert_eq!(nullable.mode, DiffMode::Checksum);
@@ -357,7 +363,16 @@ async fn modo_checksum_detecta_igualdad_y_cambio() {
     left.exec(seed).await;
     right.exec(seed).await;
 
-    let (result, collected) = collect_diff(&left, &right, "logs", DataDiffOptions::default()).await;
+    let (result, collected) = collect_diff(
+        &left,
+        &right,
+        "logs",
+        DataDiffOptions {
+            keyless_mode: KeylessMode::Checksum,
+            ..DataDiffOptions::default()
+        },
+    )
+    .await;
     let stats = result.expect("checksum");
     assert_eq!(stats.mode, DiffMode::Checksum);
     assert_eq!(stats.identical_rows, 100);
@@ -375,7 +390,16 @@ async fn modo_checksum_detecta_igualdad_y_cambio() {
     right
         .exec("UPDATE logs SET nivel = 99 WHERE mensaje = 'm-50';")
         .await;
-    let (result, collected) = collect_diff(&left, &right, "logs", DataDiffOptions::default()).await;
+    let (result, collected) = collect_diff(
+        &left,
+        &right,
+        "logs",
+        DataDiffOptions {
+            keyless_mode: KeylessMode::Checksum,
+            ..DataDiffOptions::default()
+        },
+    )
+    .await;
     let stats = result.expect("checksum cambiado");
     assert_eq!(stats.mode, DiffMode::Checksum);
     assert_eq!(stats.identical_rows, 0);
@@ -404,7 +428,16 @@ async fn checksum_no_confunde_duplicados_y_respeta_el_recorte() {
 
     // El XOR de dos hashes idénticos se anula en ambos lados; la suma y el
     // recuento deben impedir el falso positivo.
-    let (result, collected) = collect_diff(&left, &right, "logs", DataDiffOptions::default()).await;
+    let (result, collected) = collect_diff(
+        &left,
+        &right,
+        "logs",
+        DataDiffOptions {
+            keyless_mode: KeylessMode::Checksum,
+            ..DataDiffOptions::default()
+        },
+    )
+    .await;
     let stats = result.expect("checksum duplicado");
     assert_eq!(stats.identical_rows, 0);
     assert_eq!(collected.checksum.map(|stats| stats.equal), Some(false));
@@ -420,7 +453,10 @@ async fn checksum_no_confunde_duplicados_y_respeta_el_recorte() {
         "logs",
         DataDiffOptions {
             trim_trailing_spaces: true,
-            ..DataDiffOptions::default()
+            ..DataDiffOptions {
+                keyless_mode: KeylessMode::Checksum,
+                ..DataDiffOptions::default()
+            }
         },
     )
     .await;
@@ -545,7 +581,10 @@ async fn tipos_de_clave_incompatibles_caen_a_checksum() {
         &table(&left, "t").await,
         "main",
         &table(&right, "t").await,
-        DataDiffOptions::default(),
+        DataDiffOptions {
+            keyless_mode: KeylessMode::Checksum,
+            ..DataDiffOptions::default()
+        },
     )
     .expect("plan");
 
@@ -572,7 +611,10 @@ async fn indice_unico_parcial_no_se_usa_como_clave() {
         &table(&left, "t").await,
         "main",
         &table(&right, "t").await,
-        DataDiffOptions::default(),
+        DataDiffOptions {
+            keyless_mode: KeylessMode::Checksum,
+            ..DataDiffOptions::default()
+        },
     )
     .expect("plan");
 
@@ -759,4 +801,629 @@ fn canal_de_eventos_tiene_capacidad_acotada() {
     };
     let (tx, _rx) = data_diff_channel(&options);
     assert_eq!(tx.max_capacity(), 1);
+}
+
+#[tokio::test]
+async fn modo_blob_tamano_no_presenta_contenido_distinto_como_igual() {
+    let left = TempDb::new("blob-size-left").await;
+    let right = TempDb::new("blob-size-right").await;
+    for db in [&left, &right] {
+        db.exec("CREATE TABLE b (id INTEGER PRIMARY KEY, data BLOB);")
+            .await;
+    }
+    left.exec("INSERT INTO b VALUES (1, x'0000000000');").await;
+    right.exec("INSERT INTO b VALUES (1, x'0101010101');").await;
+
+    let options = DataDiffOptions {
+        blob_mode: BlobMode::Size,
+        blob_threshold: 4,
+        ..DataDiffOptions::default()
+    };
+    let (result, collected) = collect_diff(&left, &right, "b", options).await;
+    let stats = result.expect("diff con modo tamaño");
+    // El modo es explícito: el mismo tamaño se considera igual, pero la celda
+    // conserva la variante que indica que el contenido no se comparó.
+    assert_eq!(stats.modified, 0);
+    assert_eq!(stats.identical_rows, 1);
+    assert!(collected.samples.is_empty());
+
+    // En modo completo el mismo par sí difiere y conserva los bytes.
+    let options = DataDiffOptions {
+        blob_mode: BlobMode::Full,
+        blob_threshold: 4,
+        ..DataDiffOptions::default()
+    };
+    let (result, collected) = collect_diff(&left, &right, "b", options).await;
+    assert_eq!(result.expect("diff completo").modified, 1);
+    match &collected.samples[0] {
+        RowDiff::Modified { left, right, .. } => {
+            assert!(matches!(left.values[1], CanonicalValue::Bytes(_)));
+            assert!(matches!(right.values[1], CanonicalValue::Bytes(_)));
+            assert_ne!(left.values[1], right.values[1]);
+        }
+        other => panic!("se esperaba una fila modificada: {other:?}"),
+    }
+
+    left.close().await;
+    right.close().await;
+}
+
+#[tokio::test]
+async fn modo_blob_excluir_quita_las_columnas_del_plan() {
+    let left = TempDb::new("blob-exclude-left").await;
+    let right = TempDb::new("blob-exclude-right").await;
+    for db in [&left, &right] {
+        db.exec("CREATE TABLE b (id INTEGER PRIMARY KEY, data BLOB, note TEXT);")
+            .await;
+    }
+    left.exec("INSERT INTO b VALUES (1, x'00', 'igual');").await;
+    right
+        .exec("INSERT INTO b VALUES (1, x'01', 'igual');")
+        .await;
+
+    let left_table = table(&left, "b").await;
+    let right_table = table(&right, "b").await;
+    let plan = build_plan(
+        "main",
+        &left_table,
+        "main",
+        &right_table,
+        DataDiffOptions {
+            blob_mode: BlobMode::Exclude,
+            ..DataDiffOptions::default()
+        },
+    )
+    .expect("plan sin BLOB");
+    assert_eq!(plan.excluded_blobs, vec!["data".to_string()]);
+    assert!(!plan.columns.iter().any(|column| column.name == "data"));
+    assert!(plan
+        .select_sql(DiffSide::Left, DbEngine::Sqlite)
+        .contains("note"));
+
+    left.close().await;
+    right.close().await;
+}
+
+/// Medición manual de escala (RAM externa con `/usr/bin/time -v`).
+///
+/// Se ejecuta solo bajo demanda:
+/// `MIRROR_BENCH_ROWS=100000 cargo test --release --locked --offline \
+///   --lib medicion_de_almacen_y_script -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "medición manual de rendimiento"]
+async fn medicion_de_almacen_y_script() {
+    fn rss_peak_kb() -> u64 {
+        // Solo diagnóstico local en Linux; en otros sistemas devuelve 0.
+        std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|status| {
+                status.lines().find_map(|line| {
+                    line.strip_prefix("VmHWM:")?
+                        .trim()
+                        .trim_end_matches(" kB")
+                        .parse()
+                        .ok()
+                })
+            })
+            .unwrap_or(0)
+    }
+
+    use std::io::{BufWriter, Write};
+    use std::time::Instant;
+
+    use sqlx::Connection;
+
+    use crate::db::diff::{DmlScriptBuilder, FileSink, ScriptSink, SyncOptions};
+
+    let rows: i64 = std::env::var("MIRROR_BENCH_ROWS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(10_000);
+    let exact = std::env::var("MIRROR_BENCH_EXACT").is_ok();
+    let left = TempDb::new("bench-left").await;
+    let right = TempDb::new("bench-right").await;
+    let create = if exact {
+        "CREATE TABLE bench (id INTEGER, name TEXT, amount INTEGER);"
+    } else {
+        "CREATE TABLE bench (id INTEGER PRIMARY KEY, name TEXT, amount INTEGER);"
+    };
+    for db in [&left, &right] {
+        db.exec(create).await;
+    }
+    for chunk_start in (0..rows).step_by(500) {
+        let mut values = String::new();
+        for id in chunk_start..(chunk_start + 500).min(rows) {
+            if !values.is_empty() {
+                values.push(',');
+            }
+            values.push_str(&format!("({id}, 'nombre {id}', {})", id % 97));
+        }
+        left.exec(&format!("INSERT INTO bench VALUES {values};"))
+            .await;
+    }
+    for chunk_start in (0..rows).step_by(500) {
+        let mut values = String::new();
+        for id in chunk_start..(chunk_start + 500).min(rows) {
+            if !values.is_empty() {
+                values.push(',');
+            }
+            // Todas las filas difieren: el peor caso de un millón de diferencias.
+            let name = format!("nombre {id} modificado");
+            values.push_str(&format!("({id}, '{name}', {})", id % 97));
+        }
+        right
+            .exec(&format!("INSERT INTO bench VALUES {values};"))
+            .await;
+    }
+
+    // Libera la caché de página de las bases de prueba antes de medir: en la
+    // aplicación real los datos viven en servidores remotos, no en este proceso.
+    for db in [&left, &right] {
+        for _ in 0..8 {
+            db.exec("PRAGMA shrink_memory;").await;
+        }
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE);").await;
+    }
+
+    let left_table = table(&left, "bench").await;
+    let right_table = table(&right, "bench").await;
+    let plan = build_plan(
+        "main",
+        &left_table,
+        "main",
+        &right_table,
+        DataDiffOptions {
+            keyless_mode: KeylessMode::Exact,
+            ..DataDiffOptions::default()
+        },
+    )
+    .expect("plan de medición");
+    let rss_after_setup = rss_peak_kb();
+
+    let store = DiffStore::create().expect("crear almacén");
+    store.init().await.expect("inicializar almacén");
+    let mut conn = store.open().await.expect("conectar almacén");
+
+    let started = Instant::now();
+    let (mut rx, handle) = spawn_data_diff(
+        DataSide::Sqlite(left.pool.clone()),
+        DataSide::Sqlite(right.pool.clone()),
+        plan.clone(),
+        CancellationToken::new(),
+    );
+    let mut batches = 0usize;
+    while let Some(event) = rx.recv().await {
+        if let DataDiffEvent::Chunk(chunk) = event {
+            store
+                .insert_batch(&mut conn, &chunk)
+                .await
+                .expect("insertar lote");
+            batches += 1;
+        }
+    }
+    let stats = handle.await.expect("tarea de medición").expect("diff");
+    let diff_and_insert = started.elapsed();
+    let rss_after_insert = rss_peak_kb();
+    let _ = conn.close().await;
+
+    let started = Instant::now();
+    let page = store.page(StoreFilter::All, 0, 256).await.expect("página");
+    let page_time = started.elapsed();
+    let rss_after_page = rss_peak_kb();
+    assert_eq!(
+        page.len(),
+        256.min(store.count().await.expect("contar") as usize)
+    );
+
+    let temp_dir = store.path().parent().expect("carpeta del almacén");
+    let store_bytes: u64 = std::fs::read_dir(temp_dir)
+        .expect("listar almacén")
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| entry.metadata().ok())
+        .map(|meta| meta.len())
+        .sum();
+
+    let (script_time, script_bytes, statements) = if plan.mode == DiffMode::Merge {
+        let started = Instant::now();
+        let script_path = std::env::temp_dir().join(format!(
+            "mirror-mirror-bench-{}-{}.sql",
+            std::process::id(),
+            rows
+        ));
+        let file = std::fs::File::create(&script_path).expect("crear script");
+        let mut sink = FileSink::new(BufWriter::new(file));
+        sink.begin().expect("BEGIN");
+        {
+            let mut builder =
+                DmlScriptBuilder::new(&plan, DbEngine::Sqlite, &SyncOptions::default(), &mut sink);
+            builder.write_header().expect("cabecera");
+            let mut cursor = 0i64;
+            loop {
+                let batch = store
+                    .batch_after(cursor, 1_000)
+                    .await
+                    .expect("lote para DML");
+                if batch.is_empty() {
+                    break;
+                }
+                for (id, diff) in &batch {
+                    builder.push(diff).expect("DML");
+                    cursor = *id;
+                }
+            }
+            builder.finish().expect("fin DML");
+        }
+        let statements = sink.statement_count();
+        sink.finish().expect("COMMIT");
+        sink.into_inner().flush().expect("vaciar script");
+        let elapsed = started.elapsed();
+        let bytes = std::fs::metadata(&script_path).expect("medir script").len();
+        let _ = std::fs::remove_file(&script_path);
+        (elapsed, bytes, statements)
+    } else {
+        (std::time::Duration::ZERO, 0, 0)
+    };
+    let rss_after_script = rss_peak_kb();
+
+    println!(
+        "medicion modo={:?} filas={rows} diferencias={} lotes={batches} diff+insercion={:?} pagina={:?} \
+         almacen_bytes={store_bytes} script={:?} script_bytes={script_bytes} sentencias={statements} \
+         rss_tras_setup_kb={rss_after_setup} rss_tras_insertar_kb={rss_after_insert} rss_tras_pagina_kb={rss_after_page} rss_tras_script_kb={rss_after_script} rss_pico_kb={}",
+        plan.mode,
+        stats.left_only + stats.right_only + stats.modified,
+        diff_and_insert,
+        page_time,
+        script_time,
+        rss_peak_kb()
+    );
+
+    left.close().await;
+    right.close().await;
+}
+
+#[tokio::test]
+async fn modo_exacto_trata_duplicados_sin_clave() {
+    let left = TempDb::new("exact-left").await;
+    let right = TempDb::new("exact-right").await;
+    for db in [&left, &right] {
+        db.exec("CREATE TABLE dup (name TEXT, amount INTEGER);")
+            .await;
+    }
+    left.exec("INSERT INTO dup VALUES ('a', 1), ('a', 1), ('b', 2);")
+        .await;
+    right
+        .exec("INSERT INTO dup VALUES ('a', 1), ('b', 2), ('b', 2);")
+        .await;
+
+    let left_table = table(&left, "dup").await;
+    let right_table = table(&right, "dup").await;
+    let plan = build_plan(
+        "main",
+        &left_table,
+        "main",
+        &right_table,
+        DataDiffOptions {
+            keyless_mode: KeylessMode::Exact,
+            ..DataDiffOptions::default()
+        },
+    )
+    .expect("plan exacto");
+    assert_eq!(plan.mode, DiffMode::Exact);
+    assert!(plan.key.is_empty());
+
+    let (mut rx, handle) = spawn_data_diff(
+        DataSide::Sqlite(left.pool.clone()),
+        DataSide::Sqlite(right.pool.clone()),
+        plan.clone(),
+        CancellationToken::new(),
+    );
+    let mut stats = None;
+    let mut left_only = 0;
+    let mut right_only = 0;
+    while let Some(event) = rx.recv().await {
+        match event {
+            DataDiffEvent::Chunk(chunk) => {
+                for diff in chunk {
+                    match diff {
+                        RowDiff::LeftOnly(_) => left_only += 1,
+                        RowDiff::RightOnly(_) => right_only += 1,
+                        RowDiff::Modified { .. } => panic!("el modo exacto no emite modificadas"),
+                    }
+                }
+            }
+            DataDiffEvent::Finished(value) => stats = Some(value),
+            _ => {}
+        }
+    }
+    let stats = stats.expect("estadísticas finales");
+    let _ = handle.await.expect("tarea exacta").expect("diff exacto");
+    assert_eq!(stats.mode, DiffMode::Exact);
+    assert_eq!(stats.identical_rows, 2);
+    assert_eq!(stats.total_left, 3);
+    assert_eq!(stats.total_right, 3);
+    assert_eq!((left_only, right_only), (1, 1));
+
+    // La misma tabla con la preferencia checksum usa el modo probabilístico.
+    let plan = build_plan(
+        "main",
+        &left_table,
+        "main",
+        &right_table,
+        DataDiffOptions {
+            keyless_mode: KeylessMode::Checksum,
+            ..DataDiffOptions::default()
+        },
+    )
+    .expect("plan checksum");
+    assert_eq!(plan.mode, DiffMode::Checksum);
+
+    left.close().await;
+    right.close().await;
+}
+
+#[tokio::test]
+async fn modo_exacto_atraviesa_lotes_sin_perder_duplicados() {
+    let left = TempDb::new("exact-batch-left").await;
+    let right = TempDb::new("exact-batch-right").await;
+    for db in [&left, &right] {
+        db.exec("CREATE TABLE dup (v TEXT);").await;
+    }
+    let seed = "WITH RECURSIVE seq(x) AS (\
+            SELECT 1 UNION ALL SELECT x + 1 FROM seq WHERE x < 1500\
+        ) INSERT INTO dup SELECT 'mismo' FROM seq;";
+    left.exec(seed).await;
+    right.exec(seed).await;
+    left.exec("INSERT INTO dup VALUES ('solo izquierda');")
+        .await;
+
+    let (result, collected) = collect_diff(
+        &left,
+        &right,
+        "dup",
+        DataDiffOptions {
+            keyless_mode: KeylessMode::Exact,
+            ..DataDiffOptions::default()
+        },
+    )
+    .await;
+    let stats = result.expect("exacto por lotes");
+    assert_eq!(stats.identical_rows, 1500);
+    assert_eq!(stats.left_only, 1);
+    assert_eq!(stats.right_only, 0);
+    assert_eq!(stats.total_left, 1501);
+    assert_eq!(stats.total_right, 1500);
+    assert_eq!(collected.left_only, 1);
+
+    left.close().await;
+    right.close().await;
+}
+
+#[tokio::test]
+async fn modo_exacto_sin_filas_no_produce_diferencias() {
+    let left = TempDb::new("exact-empty-left").await;
+    let right = TempDb::new("exact-empty-right").await;
+    for db in [&left, &right] {
+        db.exec("CREATE TABLE vacia (x TEXT);").await;
+    }
+    let (result, collected) = collect_diff(
+        &left,
+        &right,
+        "vacia",
+        DataDiffOptions {
+            keyless_mode: KeylessMode::Exact,
+            ..DataDiffOptions::default()
+        },
+    )
+    .await;
+    let stats = result.expect("exacto vacío");
+    assert_eq!(stats.mode, DiffMode::Exact);
+    assert_eq!(stats.total_left, 0);
+    assert_eq!(stats.identical_rows, 0);
+    assert!(collected.samples.is_empty());
+
+    left.close().await;
+    right.close().await;
+}
+
+#[tokio::test]
+async fn filtros_independientes_por_lado_se_enlazan_como_parametros() {
+    let left = TempDb::new("filter-left").await;
+    let right = TempDb::new("filter-right").await;
+    for db in [&left, &right] {
+        db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, amount INTEGER);")
+            .await;
+    }
+    for id in 1..=10 {
+        left.exec(&format!("INSERT INTO t VALUES ({id}, {id});"))
+            .await;
+        right
+            .exec(&format!("INSERT INTO t VALUES ({id}, {id});"))
+            .await;
+    }
+
+    let left_table = table(&left, "t").await;
+    let right_table = table(&right, "t").await;
+    let options = DataDiffOptions {
+        left_filters: vec![FilterCondition {
+            column: "amount".to_string(),
+            operator: FilterOperator::Greater,
+            value: Some("5".to_string()),
+        }],
+        right_filters: vec![FilterCondition {
+            column: "amount".to_string(),
+            operator: FilterOperator::LessEq,
+            value: Some("5".to_string()),
+        }],
+        ..DataDiffOptions::default()
+    };
+    let plan =
+        build_plan("main", &left_table, "main", &right_table, options).expect("plan con filtros");
+    let left_sql = plan.select_sql(DiffSide::Left, DbEngine::Sqlite);
+    let right_sql = plan.select_sql(DiffSide::Right, DbEngine::Sqlite);
+    assert!(left_sql.contains("\"amount\" > ?"));
+    assert!(right_sql.contains("\"amount\" <= ?"));
+    assert!(left_sql.contains("ORDER BY"));
+    // El valor nunca se concatena en el SQL.
+    assert!(!left_sql.contains('5'));
+
+    let (mut rx, handle) = spawn_data_diff(
+        DataSide::Sqlite(left.pool.clone()),
+        DataSide::Sqlite(right.pool.clone()),
+        plan,
+        CancellationToken::new(),
+    );
+    let mut stats = None;
+    while let Some(event) = rx.recv().await {
+        if let DataDiffEvent::Finished(value) = event {
+            stats = Some(value);
+        }
+    }
+    let stats = stats.expect("estadísticas");
+    let _ = handle.await.expect("tarea").expect("diff filtrado");
+    assert_eq!(stats.left_only, 5);
+    assert_eq!(stats.right_only, 5);
+    assert_eq!(stats.identical_rows, 0);
+
+    left.close().await;
+    right.close().await;
+}
+
+#[tokio::test]
+async fn filtro_invalido_o_columna_inexistente_es_error() {
+    let left = TempDb::new("filter-error-left").await;
+    let right = TempDb::new("filter-error-right").await;
+    for db in [&left, &right] {
+        db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY);").await;
+    }
+    let left_table = table(&left, "t").await;
+    let right_table = table(&right, "t").await;
+
+    let error = build_plan(
+        "main",
+        &left_table,
+        "main",
+        &right_table,
+        DataDiffOptions {
+            left_filters: vec![FilterCondition {
+                column: "no_existe".to_string(),
+                operator: FilterOperator::Eq,
+                value: Some("1".to_string()),
+            }],
+            ..DataDiffOptions::default()
+        },
+    )
+    .expect_err("columna inexistente");
+    assert!(error.to_string().contains("no existe"));
+
+    let error = build_plan(
+        "main",
+        &left_table,
+        "main",
+        &right_table,
+        DataDiffOptions {
+            left_filters: vec![FilterCondition {
+                column: "id".to_string(),
+                operator: FilterOperator::Eq,
+                value: Some("no-numero".to_string()),
+            }],
+            ..DataDiffOptions::default()
+        },
+    )
+    .expect_err("valor inválido");
+    assert!(error.to_string().contains("entero"));
+
+    left.close().await;
+    right.close().await;
+}
+
+#[tokio::test]
+async fn columnas_excluidas_no_se_proyectan_ni_forman_parte_de_la_clave() {
+    let left = TempDb::new("column-left").await;
+    let right = TempDb::new("column-right").await;
+    for db in [&left, &right] {
+        db.exec(
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, secreto TEXT, publico TEXT, UNIQUE(secreto));",
+        )
+        .await;
+        db.exec("INSERT INTO t VALUES (1, 'x', 'a');").await;
+    }
+    let left_table = table(&left, "t").await;
+    let right_table = table(&right, "t").await;
+    let plan = build_plan(
+        "main",
+        &left_table,
+        "main",
+        &right_table,
+        DataDiffOptions {
+            excluded_columns: vec!["secreto".to_string()],
+            ..DataDiffOptions::default()
+        },
+    )
+    .expect("plan sin columna");
+    assert!(plan.excluded_columns.contains(&"secreto".to_string()));
+    assert!(!plan.columns.iter().any(|column| column.name == "secreto"));
+    assert!(plan.key.iter().all(|key| key.name != "secreto"));
+    assert!(!plan
+        .select_sql(DiffSide::Left, DbEngine::Sqlite)
+        .contains("\"secreto\""));
+
+    left.close().await;
+    right.close().await;
+}
+
+#[tokio::test]
+async fn consultas_personalizadas_sustituyen_la_lectura_de_tablas() {
+    let left = TempDb::new("query-left").await;
+    let right = TempDb::new("query-right").await;
+    for db in [&left, &right] {
+        db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT);")
+            .await;
+    }
+    for id in 1..=5 {
+        left.exec(&format!("INSERT INTO t VALUES ({id}, 'n{id}');"))
+            .await;
+        right
+            .exec(&format!("INSERT INTO t VALUES ({id}, 'n{id}');"))
+            .await;
+    }
+    let left_table = table(&left, "t").await;
+    let right_table = table(&right, "t").await;
+    let plan = build_plan(
+        "main",
+        &left_table,
+        "main",
+        &right_table,
+        DataDiffOptions {
+            custom_queries: CustomQueries {
+                left: Some("SELECT id, name FROM t WHERE id <= 4".to_string()),
+                right: Some("SELECT id, name FROM t WHERE id >= 2".to_string()),
+            },
+            ..DataDiffOptions::default()
+        },
+    )
+    .expect("plan con consultas");
+    let sql = plan.select_sql(DiffSide::Left, DbEngine::Sqlite);
+    assert!(sql.contains("FROM (SELECT id, name FROM t WHERE id <= 4) AS"));
+    assert!(!sql.contains("FROM \"main\""));
+
+    let (mut rx, handle) = spawn_data_diff(
+        DataSide::Sqlite(left.pool.clone()),
+        DataSide::Sqlite(right.pool.clone()),
+        plan,
+        CancellationToken::new(),
+    );
+    let mut stats = None;
+    while let Some(event) = rx.recv().await {
+        if let DataDiffEvent::Finished(value) = event {
+            stats = Some(value);
+        }
+    }
+    let stats = stats.expect("estadísticas de consultas");
+    let _ = handle.await.expect("tarea").expect("diff de consultas");
+    assert_eq!(stats.identical_rows, 3);
+    assert_eq!(stats.left_only, 1);
+    assert_eq!(stats.right_only, 1);
+
+    left.close().await;
+    right.close().await;
 }

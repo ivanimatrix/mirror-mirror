@@ -273,7 +273,8 @@ pub fn save_profiles(profiles: &[DbProfile]) -> Result<(), DbError> {
     }
     let json =
         serde_json::to_string_pretty(profiles).map_err(|e| DbError::Profile(e.to_string()))?;
-    fs::write(path, json).map_err(|e| DbError::Profile(e.to_string()))
+    crate::fsio::write_atomic_private(&path, json.as_bytes())
+        .map_err(|e| DbError::Profile(e.to_string()))
 }
 
 #[cfg(test)]

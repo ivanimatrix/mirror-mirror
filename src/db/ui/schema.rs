@@ -111,7 +111,11 @@ impl DbUiState {
                 }
                 ui.label(RichText::new(state.form.summary()).size(11.0).weak());
                 if let Some(version) = &state.version {
-                    ui.label(RichText::new(format!("Versión: {version}")).size(10.5).weak());
+                    ui.label(
+                        RichText::new(format!("Versión: {version}"))
+                            .size(10.5)
+                            .weak(),
+                    );
                 }
                 if !state.schemas.is_empty() {
                     let previous_schema = state.schema.clone();
@@ -222,6 +226,7 @@ impl DbUiState {
             state.test_task = task;
             state.busy = true;
             state.error = None;
+            state.test_profile = Some(profile.clone());
             state.status = "Probando la conexión…".to_string();
         }
         self.status = format!("{}: probando la conexión…", side.label());
@@ -399,7 +404,7 @@ impl DbUiState {
         );
         ui.horizontal_wrapped(|ui| {
             if ui.button("Generar DDL completo").clicked() {
-                self.generate_script(false);
+                self.generate_script(ui.ctx(), false);
             }
             if ui
                 .add_enabled(!self.running, egui::Button::new("Recargar"))
@@ -494,9 +499,12 @@ impl DbUiState {
             self.row_rects = row_rects;
         }
         if self.selected_table != selected {
+            self.save_current_table_rule();
             self.cancel_data();
             self.grid.clear(None);
             self.selected_table = selected;
+            let selected_rule_table = self.selected_table.clone();
+            self.load_table_rule(selected_rule_table.as_deref());
             self.load_schema_view();
         } else {
             self.selected_table = selected;
@@ -705,10 +713,8 @@ pub(super) async fn test_connection(
     cancel: CancellationToken,
 ) -> Result<ConnectionProbe, DbError> {
     let introspector = DbIntrospector::connect(&profile, &cancel).await?;
-    let (schemas, version) = tokio::join!(
-        introspector.list_schemas(),
-        introspector.server_version()
-    );
+    let (schemas, version) =
+        tokio::join!(introspector.list_schemas(), introspector.server_version());
     Ok(ConnectionProbe {
         schemas: schemas?,
         version: version.ok(),

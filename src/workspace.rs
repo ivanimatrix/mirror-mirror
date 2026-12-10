@@ -81,6 +81,74 @@ pub struct DatabaseSide {
     pub schema: String,
 }
 
+/// Filtro guardado de un lado.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseFilter {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub column: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub operator: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub value: String,
+}
+
+/// Reglas guardadas por tabla.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseTableRule {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub manual_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub blob_mode: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub keyless_mode: String,
+    #[serde(default)]
+    pub trim_trailing_spaces: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_columns: Vec<String>,
+    #[serde(default)]
+    pub filter_left: DatabaseFilter,
+    #[serde(default)]
+    pub filter_right: DatabaseFilter,
+    #[serde(default)]
+    pub custom_queries_enabled: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub left_query: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub right_query: String,
+}
+
+/// Resumen de una comparación reciente (nunca incluye filas).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseRecent {
+    pub table: String,
+    pub at: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mode: String,
+    #[serde(default)]
+    pub identical_rows: u64,
+    #[serde(default)]
+    pub left_only: u64,
+    #[serde(default)]
+    pub right_only: u64,
+    #[serde(default)]
+    pub modified: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checksum_equal: Option<bool>,
+}
+
+/// Estado de sesión del comparador de bases de datos.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseSession {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub direction: String,
+    #[serde(default)]
+    pub table_rules: std::collections::BTreeMap<String, DatabaseTableRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<DatabaseRecent>,
+}
+
 /// Comparador de bases de datos configurado.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatabaseWorkspace {
@@ -88,6 +156,8 @@ pub struct DatabaseWorkspace {
     pub left: Option<DatabaseSide>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub right: Option<DatabaseSide>,
+    #[serde(default)]
+    pub session: DatabaseSession,
 }
 
 /// Opciones y filtros activos que afectan a las vistas.
@@ -220,7 +290,7 @@ impl WorkspaceFile {
             }
         }
         let text = self.to_json()?;
-        fs::write(path, text).map_err(|e| e.to_string())
+        crate::fsio::write_atomic(path, text.as_bytes())
     }
 }
 
@@ -284,7 +354,8 @@ pub fn remember_recent(path: &Path, name: &str) -> Vec<RecentWorkspace> {
         if let Ok(text) = serde_json::to_string_pretty(&RecentList {
             entries: entries.clone(),
         }) {
-            let _ = fs::write(file, text);
+            // Los errores de la lista de recientes no deben interrumpir el guardado.
+            let _ = crate::fsio::write_atomic_private(file.as_path(), text.as_bytes());
         }
     }
     entries
@@ -343,6 +414,7 @@ mod tests {
                     schema: "main".into(),
                 }),
                 right: None,
+                session: DatabaseSession::default(),
             }),
             active_tab: 1,
             view: ViewOptions {
@@ -370,6 +442,57 @@ mod tests {
         let text = original.to_toml().expect("serializar workspace en TOML");
         let restored = WorkspaceFile::from_toml(&text).expect("deserializar workspace TOML");
         assert_eq!(restored, original);
+    }
+
+    #[test]
+    fn la_sesion_de_base_de_datos_sobrevive_y_no_guarda_secretos() {
+        use std::collections::BTreeMap;
+
+        let workspace = WorkspaceFile {
+            database: Some(DatabaseWorkspace {
+                left: None,
+                right: None,
+                session: DatabaseSession {
+                    table: Some("usuarios".to_string()),
+                    direction: "right_to_left".to_string(),
+                    table_rules: BTreeMap::from([(
+                        "usuarios".to_string(),
+                        DatabaseTableRule {
+                            manual_key: "email".to_string(),
+                            blob_mode: "exclude".to_string(),
+                            keyless_mode: "checksum".to_string(),
+                            trim_trailing_spaces: true,
+                            excluded_columns: vec!["secreto".to_string()],
+                            filter_left: DatabaseFilter {
+                                column: "activo".to_string(),
+                                operator: "=".to_string(),
+                                value: "1".to_string(),
+                            },
+                            filter_right: DatabaseFilter::default(),
+                            custom_queries_enabled: true,
+                            left_query: "SELECT id, email FROM usuarios".to_string(),
+                            right_query: String::new(),
+                        },
+                    )]),
+                    recent: vec![DatabaseRecent {
+                        table: "usuarios".to_string(),
+                        at: "2026-01-01 10:00".to_string(),
+                        mode: "exacto".to_string(),
+                        identical_rows: 5,
+                        left_only: 2,
+                        right_only: 1,
+                        modified: 3,
+                        checksum_equal: None,
+                    }],
+                },
+            }),
+            ..WorkspaceFile::default()
+        };
+        let text = workspace.to_json().expect("serializar sesión");
+        let restored = WorkspaceFile::from_json(&text).expect("deserializar sesión");
+        assert_eq!(restored.database, workspace.database);
+        assert!(!text.contains("\"password\""));
+        assert!(text.contains("\"left_query\""));
     }
 
     #[test]

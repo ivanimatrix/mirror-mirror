@@ -101,7 +101,7 @@ impl Preferences {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(&path, json).map_err(|e| e.to_string())
+        crate::fsio::write_atomic_private(&path, json.as_bytes())
     }
 }
 mod helpers;

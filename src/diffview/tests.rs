@@ -150,13 +150,7 @@ fn ajuste_de_lineas_y_columnas() {
     assert_eq!(original_col("\tab", 4), 1);
 
     let long = "palabra ".repeat(80);
-    let mut d = DiffView::from_texts(
-        &format!("{long}\n"),
-        &format!("{long}\n"),
-        true,
-        true,
-        true,
-    );
+    let mut d = DiffView::from_texts(&format!("{long}\n"), &format!("{long}\n"), true, true, true);
     assert!(d.max_cells_l >= 640);
     d.wrap = true;
     let ctx = egui::Context::default();
@@ -186,7 +180,10 @@ fn ajuste_de_lineas_y_columnas() {
             let _ = paint_diff(ui, &mut d, true, true);
         });
     });
-    assert_eq!(d.h_off, 0.0, "con word wrap no hay desplazamiento horizontal");
+    assert_eq!(
+        d.h_off, 0.0,
+        "con word wrap no hay desplazamiento horizontal"
+    );
 
     // Sin ajuste el desplazamiento se limita al ancho real del texto.
     d.wrap = false;
@@ -200,12 +197,16 @@ fn ajuste_de_lineas_y_columnas() {
             let _ = paint_diff(ui, &mut d, true, true);
         });
     });
-    assert!(d.h_off < 1.0e9 && d.h_off >= 0.0, "desplazamiento sin límite");
+    assert!(
+        d.h_off < 1.0e9 && d.h_off >= 0.0,
+        "desplazamiento sin límite"
+    );
 }
 
 /// El doble clic elige la palabra bajo el cursor.
 #[test]
-fn seleccion_de_palabra() {        assert_eq!(word_bounds("hola mundo", 1), (0, 4));
+fn seleccion_de_palabra() {
+    assert_eq!(word_bounds("hola mundo", 1), (0, 4));
     assert_eq!(word_bounds("hola mundo", 6), (5, 10));
     assert_eq!(word_bounds("  x_1 +", 3), (2, 5));
     assert_eq!(word_bounds("", 0), (0, 0));
@@ -249,9 +250,19 @@ fn cursor_coincide_con_el_texto() {
     });
     let font = FontId::monospace(13.0);
     let (cw, w_abc, w_tab) = ctx.fonts(|f| {
-        let cw = f.layout_no_wrap("0000".into(), font.clone(), Color32::WHITE).size().x / 4.0;
-        let abc = f.layout_no_wrap("abc".into(), font.clone(), Color32::WHITE).size().x;
-        let tab = f.layout_no_wrap("a    b".into(), font.clone(), Color32::WHITE).size().x;
+        let cw = f
+            .layout_no_wrap("0000".into(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+            / 4.0;
+        let abc = f
+            .layout_no_wrap("abc".into(), font.clone(), Color32::WHITE)
+            .size()
+            .x;
+        let tab = f
+            .layout_no_wrap("a    b".into(), font.clone(), Color32::WHITE)
+            .size()
+            .x;
         (cw, abc, tab)
     });
     assert!((col_to_x("abc", 3, cw) - w_abc).abs() < 0.01);
@@ -303,7 +314,11 @@ fn ctrl_flechas_conservan_el_foco() {
             physical_key: None,
             pressed: true,
             repeat: false,
-            modifiers: egui::Modifiers { command: true, shift: true, ..Default::default() },
+            modifiers: egui::Modifiers {
+                command: true,
+                shift: true,
+                ..Default::default()
+            },
         }],
     );
     assert_eq!(d.selected_text().as_deref(), Some("uno\ndos"));
@@ -355,10 +370,7 @@ fn word_wrap_respeta_palabras_completas() {
         let text = "uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece";
         let job = wrapped_job(text, &font, Color32::WHITE, 120.0);
         let galley = ctx.fonts(|f| f.layout_job(job));
-        assert!(
-            galley.rows.len() > 1,
-            "el texto debe ocupar varias líneas"
-        );
+        assert!(galley.rows.len() > 1, "el texto debe ocupar varias líneas");
         let chars: Vec<char> = text.chars().collect();
         let mut idx = 0usize;
         for (ri, row) in galley.rows.iter().enumerate() {
@@ -377,7 +389,8 @@ fn word_wrap_respeta_palabras_completas() {
 
 /// Guardar fija el estado actual como referencia.
 #[test]
-fn guardar_limpia_los_cambios() {        let mut d = DiffView::from_texts("a\n", "a\n", true, true, true);
+fn guardar_limpia_los_cambios() {
+    let mut d = DiffView::from_texts("a\n", "a\n", true, true, true);
     d.set_caret(false, 0, 1, false);
     d.insert_text("\nb", 0.0);
     assert_eq!(d.buf_r, "a\nb\n");
@@ -402,7 +415,10 @@ fn diff_semantico_json_ignora_el_orden_de_claves() {
 
     assert!(!d.set_semantic(false, "a.json", "b.json"));
     assert!(!d.semantic);
-    assert!(d.added + d.removed > 0, "al volver al texto crudo vuelven a diferir");
+    assert!(
+        d.added + d.removed > 0,
+        "al volver al texto crudo vuelven a diferir"
+    );
     assert_eq!(d.buf_l, a, "el contenido original se conserva intacto");
     assert_eq!(d.buf_r, b);
 }

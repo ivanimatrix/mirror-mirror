@@ -14,7 +14,7 @@ impl App {
         let mut save = false;
         let mut cancel = false;
         let mut test_cfg: Option<SourceCfg> = None;
-                    ui.allocate_ui_with_layout(vec2(rw, body_h), Layout::top_down(Align::LEFT), |ui| {
+        ui.allocate_ui_with_layout(vec2(rw, body_h), Layout::top_down(Align::LEFT), |ui| {
                         ui.set_min_height(body_h);
                         let Some(ed) = self.site_editor.as_mut() else {
                             ui.add_space(24.0);
@@ -246,13 +246,19 @@ impl App {
                                 );
                             });
                         if ed.cfg.kind == SrcKind::Ftp {
-                            ui.label(
-                                RichText::new(
-                                    "FTP no cifra la conexión (la contraseña viaja en claro). Usa SFTP si el servidor lo permite.",
-                                )
-                                .size(10.0)
-                                .color(warn_color(dark)),
-                            );
+                            ui.checkbox(&mut ed.cfg.secure, "FTPS (TLS explícito)")
+                                .on_hover_text(
+                                    "Cifra la conexión y las credenciales con TLS y verifica el certificado del servidor.",
+                                );
+                            if !ed.cfg.secure {
+                                ui.label(
+                                    RichText::new(
+                                        "FTP no cifra la conexión (la contraseña viaja en claro). Activa FTPS o usa SFTP si el servidor lo permite.",
+                                    )
+                                    .size(10.0)
+                                    .color(warn_color(dark)),
+                                );
+                            }
                         }
                         if let Some(e) = &ed.error {
                             ui.label(RichText::new(e).color(warn_color(dark)).size(11.0));
@@ -286,7 +292,26 @@ impl App {
                                         });
                                 }
                                 Err(e) => {
-                                    if let Some((host, port, message)) =
+                                    if let Some(info) = crate::ssh::parse_host_key_approval(&e) {
+                                        ui.label(
+                                            RichText::new(info.prompt_message())
+                                                .color(warn_color(dark))
+                                                .size(10.5),
+                                        );
+                                        if ui
+                                            .button(format!(
+                                                "Confiar en la clave de «{}»",
+                                                info.host
+                                            ))
+                                            .clicked()
+                                        {
+                                            crate::ssh::approve(&info);
+                                            self.site_test = Some(Err(format!(
+                                                "Huella {} aprobada. Pulsa «Probar conexión» para guardarla.",
+                                                info.fingerprint
+                                            )));
+                                        }
+                                    } else if let Some((host, port, message)) =
                                         crate::remote::parse_host_key_mismatch(&e)
                                     {
                                         ui.label(

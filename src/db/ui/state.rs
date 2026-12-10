@@ -1,17 +1,56 @@
 //! Tipos de estado compartidos por la interfaz de comparación de bases de datos.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use crate::db::diff::{DiffStats, SchemaDiffResult};
+use crate::db::diff::{
+    BlobMode, ChecksumStats, DiffStats, FilterOperator, KeylessMode, SchemaDiffResult,
+};
 use crate::db::introspect::DbIntrospector;
 use crate::db::model::{SchemaMeta, TableKind};
+use crate::db::profile::DbProfile;
+use crate::db::ApplyOutcome;
 use crate::icons::Icon;
 
+use super::apply::ScriptFile;
 use super::conn_modal::{ConnectionForm, Side};
 use super::DbUiState;
+
+/// Filtro editable de un lado.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FilterForm {
+    pub(super) column: String,
+    pub(super) operator: FilterOperator,
+    pub(super) value: String,
+}
+
+impl Default for FilterForm {
+    fn default() -> Self {
+        Self {
+            column: String::new(),
+            operator: FilterOperator::Eq,
+            value: String::new(),
+        }
+    }
+}
+
+/// Reglas y opciones guardadas para una tabla concreta.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct TableRule {
+    pub(super) manual_key: String,
+    pub(super) blob_mode: BlobMode,
+    pub(super) keyless_mode: KeylessMode,
+    pub(super) trim_trailing_spaces: bool,
+    pub(super) excluded_columns: BTreeSet<String>,
+    pub(super) filter_left: FilterForm,
+    pub(super) filter_right: FilterForm,
+    pub(super) custom_queries_enabled: bool,
+    pub(super) left_query: String,
+    pub(super) right_query: String,
+}
 
 /// Pestaña activa de la ventana.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +79,9 @@ pub(super) struct SideState {
     pub(super) test_task: u64,
     /// Conexión reutilizable para introspección y data diff.
     pub(super) introspector: Option<Arc<DbIntrospector>>,
+    /// Perfil usado en la última prueba de conexión (para reintentar tras
+    /// aprobar la huella de un host desconocido).
+    pub(super) test_profile: Option<DbProfile>,
 }
 
 impl SideState {
@@ -62,6 +104,15 @@ impl SideState {
         self.introspector = None;
         self.cancel_test();
     }
+}
+
+/// Acción que debe reintentarse tras aprobar la huella de un host.
+#[derive(Debug, Clone)]
+pub(super) enum HostKeyRetry {
+    /// Reconectar ambos lados y comparar esquemas.
+    Introspect,
+    /// Repetir la prueba de conexión del lado indicado.
+    Test(Side, Box<DbProfile>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,9 +197,22 @@ pub(super) enum UiMsg {
         task: u64,
         result: Result<DiffStats, String>,
     },
+    DataProgress {
+        task: u64,
+        left_only: u64,
+        right_only: u64,
+        modified: u64,
+    },
+    DataChecksum {
+        task: u64,
+        stats: ChecksumStats,
+    },
+    ScriptReady {
+        result: Result<ScriptFile, String>,
+    },
     Applied {
         task: u64,
-        result: Result<(), String>,
+        result: Result<ApplyOutcome, String>,
     },
     DryRunFinished {
         task: u64,
@@ -159,6 +223,7 @@ pub(super) enum UiMsg {
         result: Result<ConnectionProbe, String>,
     },
     Saved(Result<PathBuf, String>),
+    ReportSaved(Result<String, String>),
     ProfilesSaved(Result<(), String>),
 }
 
@@ -238,6 +303,8 @@ impl DbUiState {
     }
 
     pub(super) fn cancel_all(&mut self) {
+        let applying = self.apply_task.is_some();
+        let comparing = self.data_task.is_some();
         if let Some(cancel) = self.cancel.take() {
             cancel.cancel();
         }
@@ -248,8 +315,12 @@ impl DbUiState {
             state.busy = false;
             state.test_task = 0;
         }
+        if comparing {
+            // El almacén temporal se libera al cancelar: no debe quedar en disco
+            // ni consumir espacio tras una comparación abandonada.
+            self.grid.release_store();
+        }
         self.running = false;
-        self.data_rx = None;
         self.introspection_task = None;
         self.data_task = None;
         self.apply_task = None;
@@ -261,6 +332,11 @@ impl DbUiState {
         if let Some(modal) = self.modal.as_mut() {
             modal.testing = false;
         }
-        self.status = "Operación cancelada.".to_string();
+        self.status = if applying {
+            "Operación cancelada: si el script ya estaba aplicándose puede haber cambios parciales. Revisa el esquema."
+                .to_string()
+        } else {
+            "Operación cancelada.".to_string()
+        };
     }
 }

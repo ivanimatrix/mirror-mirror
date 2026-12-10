@@ -26,6 +26,7 @@ pub(super) struct SideOut {
 }
 
 /// Panel de un archivo (izquierdo o derecho): todo lo que es de ese lado.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn side_panel(
     ui: &mut Ui,
     left: bool,
@@ -361,7 +362,11 @@ pub(super) fn meta_section(
 /// la que controla el despliegue de ambos lados.
 fn side_meta_body(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &mut SideOut) {
     let (mine, other) = (meta_fields(d, left), meta_fields(d, !left));
-    let gid = if left { "meta_grid_izq" } else { "meta_grid_der" };
+    let gid = if left {
+        "meta_grid_izq"
+    } else {
+        "meta_grid_der"
+    };
     let normal = ui.visuals().text_color();
     match &mine {
         None => {
@@ -374,8 +379,7 @@ fn side_meta_body(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &mut Si
                 .striped(true)
                 .show(ui, |ui| {
                     for (k, name) in META_LABELS.iter().enumerate() {
-                        let differs =
-                            other.as_ref().is_some_and(|o| o[k] != vals[k]) && k != 6;
+                        let differs = other.as_ref().is_some_and(|o| o[k] != vals[k]) && k != 6;
                         let color = if differs {
                             warn_color(ui.visuals().dark_mode)
                         } else {

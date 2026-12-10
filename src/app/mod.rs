@@ -17,20 +17,24 @@ mod sessions;
 mod state;
 mod status;
 mod sync;
+mod sync_execute;
 mod sync_plan;
 mod sync_window;
+#[cfg(test)]
+mod tests;
+mod tools;
 mod vault_window;
 mod worker;
 mod workspaces;
-#[cfg(test)]
-mod tests;
 pub(crate) use fonts::*;
 pub(crate) use format::*;
 pub(crate) use helpers::*;
 pub(crate) use helpers_ui::*;
 pub(crate) use models::*;
 pub(crate) use status::*;
+pub(crate) use sync_execute::*;
 pub(crate) use sync_plan::*;
+pub(crate) use tools::*;
 
 use crate::{preferences, App};
 use eframe::egui;
@@ -53,7 +57,6 @@ fn load_icon() -> egui::IconData {
         height,
     }
 }
-
 
 pub(crate) fn run() -> eframe::Result<()> {
     let icon = load_icon();

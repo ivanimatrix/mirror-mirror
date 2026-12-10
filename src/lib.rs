@@ -7,11 +7,16 @@
 pub mod analysis;
 pub mod cli;
 pub mod db;
+pub mod fsio;
+pub mod hex_diff;
 pub mod highlight;
 pub mod icons;
+pub mod image_diff;
 pub mod profiles;
 pub mod remote;
 pub mod scan;
+pub mod ssh;
 pub mod structured_diff;
+pub mod structured_extra;
 pub mod vault;
 pub mod workspace;

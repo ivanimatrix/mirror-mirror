@@ -111,7 +111,7 @@ impl Fs for LocalFs {
 
     fn write(&mut self, rel: &Path, data: &[u8], mtime: Option<SystemTime>) -> Result<(), String> {
         let p = self.root.join(rel);
-        fs::write(&p, data).map_err(|e| format!("{}: {e}", p.display()))?;
+        crate::fsio::write_atomic(&p, data)?;
         if let Some(t) = mtime {
             if let Ok(f) = fs::OpenOptions::new().write(true).open(&p) {
                 let _ = f.set_modified(t);
@@ -158,4 +158,3 @@ impl Fs for LocalFs {
         false
     }
 }
-
