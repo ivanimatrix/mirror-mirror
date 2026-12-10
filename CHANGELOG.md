@@ -7,7 +7,7 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
 ## [Sin publicar]
 
-## [0.9.3.1] - 2026-12-09
+## [0.9.4] - 2026-12-09
 
 ### Cambiado
 
@@ -34,6 +34,9 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
   para los metadatos AppStream.
 - Flatpak: la entrada exportada usa el app-id como `Icon=` para que coincida con
   los iconos que Flatpak exporta.
+- Versión: se usa `0.9.4` en lugar de `0.9.3.1`. Cargo exige versiones SemVer de
+  tres componentes, por lo que `0.9.3.1` impedía compilar todas las plataformas
+  en CI. `Cargo.lock` se sincroniza con la nueva versión para `--locked`.
 
 ## [0.9.3] - 2026-12-09
 
