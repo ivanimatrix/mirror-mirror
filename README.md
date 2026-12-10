@@ -210,6 +210,7 @@ La actualización descarga el archivo correspondiente al sistema y a la instalac
 - **AppImage**: reemplaza el propio archivo `.AppImage` y permite reiniciar.
 - **macOS**: reemplaza el binario universal de la aplicación.
 - **Windows**: descarga el nuevo `.exe` y usa un pequeño script que espera a que la aplicación se cierre, reemplaza el archivo y la vuelve a abrir.
+- **Iconos**: al arrancar, la nueva versión reinstala sus iconos en el prefijo de Linux (`share/icons`, `.desktop`), en el `.app` de macOS y en `icon.ico` de Windows si estaban instalados. Así una actualización desde versiones anteriores también refresca el icono.
 
 Si la carpeta de instalación está protegida (por ejemplo `/usr/bin` o `Program Files`), la aplicación no intenta saltarse los permisos: muestra el mensaje y el enlace al release para completar la instalación manualmente. La comprobación automática falla en silencio si no hay conexión; la comprobación manual sí muestra el error.
 

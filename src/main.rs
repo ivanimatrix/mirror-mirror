@@ -228,5 +228,8 @@ fn main() -> eframe::Result<()> {
     if mirror_mirror::cli::has_cli_args(&args) {
         std::process::exit(mirror_mirror::cli::run(args));
     }
+    // El ejecutable pudo actualizarse desde una versión anterior; reinstala
+    // los iconos de escritorio de esta versión en segundo plano.
+    std::thread::spawn(update::refresh_installed_icons);
     app::run()
 }

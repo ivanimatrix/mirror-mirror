@@ -52,7 +52,7 @@ También se puede generar desde el repositorio:
 ```bash
 cd packaging/debian
 dpkg-buildpackage -us -uc -b
-# Genera ../mirror-mirror_0.9.4-1_amd64.deb
+# Genera ../mirror-mirror_0.9.5-1_amd64.deb
 ```
 O con `cargo-bundle`:
 ```bash
@@ -101,7 +101,7 @@ Requiere:
 ```bash
 hdiutil create -volname "Mirror Mirror" \
   -srcfolder "target/release/bundle/macos/MirrorMirror.app" \
-  -ov -format UDZO "MirrorMirror-0.9.4-macos.dmg"
+  -ov -format UDZO "MirrorMirror-0.9.5-macos.dmg"
 ```
 
 ### Firmar y notarizar (requiere Apple Developer Program)
@@ -117,7 +117,7 @@ export APPLE_APP_SPECIFIC_PASSWORD="xxxx-xxxx-xxxx-xxxx"
 
 packaging/macos/sign_and_notarize.sh \
   "target/release/bundle/macos/MirrorMirror.app" \
-  "MirrorMirror-0.9.4-macos.dmg" \
+  "MirrorMirror-0.9.5-macos.dmg" \
   "target/release/mirror-mirror"
 ```
 
@@ -275,9 +275,10 @@ signtool verify /pa /v MirrorMirror-<versión>-windows-setup.exe
 - [ ] Actualizar `packaging/debian/changelog`
 - [ ] Generar `assets/mirror-mirror.icns` en macOS
 - [ ] (Opcional) Configurar los secrets de firma en GitHub Actions
-- [ ] Tag: `git tag v0.9.4 && git push origin v0.9.4`
+- [ ] Tag: `git tag v0.9.5 && git push origin v0.9.5`
 - [ ] Verificar GitHub Actions y que las firmas se validen
 - [ ] Probar instaladores en VMs limpias
+- [ ] Probar una actualización desde la versión anterior y comprobar el icono en Linux (`share/icons` y `.desktop`), macOS (`.app`) y Windows (`icon.ico` y accesos directos)
 - [ ] Publicar en Flathub, AUR, Homebrew, Chocolatey, Scoop, Winget
 
 ---

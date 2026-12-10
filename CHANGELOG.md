@@ -5,7 +5,7 @@ Todos los cambios relevantes de Mirror Mirror se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/)
 y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
-## [Sin publicar]
+## [0.9.5] - 2026-12-10
 
 ### Añadido
 
@@ -57,6 +57,10 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 - Cancelación de SQL entre sentencias y ejecución sobre una única conexión.
 - Errores de introspección en MySQL 5.7 y dependencias de collation/expresiones
   que antes podían perderse.
+- La actualización automática actualiza también los iconos de escritorio:
+  `share/icons` y `.desktop` en Linux, `Contents/Resources` en macOS e
+  `icon.ico` en Windows. La nueva versión repara el icono al arrancar, por lo
+  que también se corrige una actualización hecha desde una versión anterior.
 
 ### Seguridad
 

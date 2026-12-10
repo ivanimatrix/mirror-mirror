@@ -538,9 +538,12 @@ pub struct UpdateUi {
     startup_checked: bool,
     close_now: bool,
 }
+mod icons;
 #[cfg(test)]
 mod tests;
 mod ui;
+
+pub(crate) use icons::refresh_installed_icons;
 
 impl Default for UpdateUi {
     fn default() -> Self {

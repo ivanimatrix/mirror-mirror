@@ -2992,7 +2992,7 @@ dependencies = [
 
 [[package]]
 name = "mirror-mirror"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

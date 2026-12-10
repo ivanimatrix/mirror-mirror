@@ -1,7 +1,7 @@
 # Database Compare — documentación técnica
 
 Estado real del módulo de comparación de bases de datos de Mirror Mirror
-(versión 0.9.4). Sustituye al plan inicial de implementación: describe la
+(versión 0.9.5). Sustituye al plan inicial de implementación: describe la
 arquitectura y los algoritmos que se ejecutan actualmente.
 
 ## 1. Alcance

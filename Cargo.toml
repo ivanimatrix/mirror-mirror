@@ -1,6 +1,6 @@
 [package]
 name = "mirror-mirror"
-version = "0.9.4"
+version = "0.9.5"
 edition = "2021"
 rust-version = "1.88"
 description = "Comparador open source de carpetas, archivos, ramas Git, servidores SFTP/FTP y bases de datos (PostgreSQL, MySQL/MariaDB y SQLite)"
@@ -85,7 +85,7 @@ strip = true
 [package.metadata.bundle]
 name = "Mirror Mirror"
 identifier = "org.mirror_mirror.MirrorMirror"
-version = "0.9.4"
+version = "0.9.5"
 authors = ["Ivan Imatrix <ivan@example.com>"]
 description = "Comparador de carpetas, archivos, Git, SFTP/FTP y bases de datos (PostgreSQL, MySQL/MariaDB y SQLite)"
 license = "MIT"
