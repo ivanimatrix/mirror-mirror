@@ -442,3 +442,314 @@ fn diff_semantico_csv_alinea_columnas() {
     assert!(d.set_semantic(true, "a.csv", "b.csv"));
     assert_eq!((d.added, d.removed), (0, 0));
 }
+
+/// Tras pasar un bloque, las flechas de los bloques restantes siguen ahí.
+///
+/// Reproduce el error informado: al traspasar un bloque de texto desaparecían
+/// las flechas de fusión y ya no se podían pasar más bloques.
+#[test]
+fn las_flechas_sobreviven_al_traspaso_de_un_bloque() {
+    let a = "base\nizq1\nmedio\nizq2\nfin\n";
+    let b = "base\nder1\nmedio\nder2\nfin\n";
+    let mut d = DiffView::from_texts(a, b, true, true, true);
+    assert_eq!(d.hunks.len(), 2, "dos bloques de diferencias");
+    let ctx = egui::Context::default();
+    let run = |d: &mut DiffView, events: Vec<egui::Event>| -> DiffAction {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
+            events,
+            ..Default::default()
+        };
+        let mut act = DiffAction::default();
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                act = paint_diff(ui, d, true, true);
+            });
+        });
+        act
+    };
+
+    // Fotograma inicial: hay botones para los dos bloques.
+    let act = run(&mut d, vec![]);
+    assert!(act.hunk.is_none());
+    let botones: Vec<(usize, bool)> = d
+        .dbg_merge_buttons
+        .iter()
+        .map(|&(_, h, to_right)| (h, to_right))
+        .collect();
+    assert!(botones.contains(&(0, true)), "falta flecha → del bloque 0: {botones:?}");
+    assert!(botones.contains(&(1, true)), "falta flecha → del bloque 1: {botones:?}");
+
+    // Clic en la flecha → del bloque 0.
+    let Some(&(r, _, _)) = d
+        .dbg_merge_buttons
+        .iter()
+        .find(|&&(_, h, to_right)| h == 0 && to_right)
+    else {
+        panic!("no se encontró la flecha del bloque 0");
+    };
+    let c = r.center();
+    let act = run(
+        &mut d,
+        vec![
+            egui::Event::PointerButton {
+                pos: c,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            },
+            egui::Event::PointerButton {
+                pos: c,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            },
+        ],
+    );
+    assert_eq!(act.hunk, Some((0, true)), "el clic debe devolver la acción de fusionar");
+    d.apply_hunk(0, true);
+
+    // El primer bloque se resolvió; el segundo sigue con sus flechas.
+    assert_eq!(d.hunks.len(), 1, "queda un bloque de diferencias");
+    assert!(
+        !d.applied_r.is_empty(),
+        "las líneas pasadas quedan marcadas para verlas"
+    );
+    let _ = run(&mut d, vec![]);
+    let botones: Vec<(usize, bool)> = d
+        .dbg_merge_buttons
+        .iter()
+        .map(|&(_, h, to_right)| (h, to_right))
+        .collect();
+    assert!(
+        botones.contains(&(0, true)),
+        "las flechas del bloque restante deben seguir: {botones:?}"
+    );
+
+    // Y se puede pasar el segundo bloque también.
+    let Some(&(r, _, _)) = d
+        .dbg_merge_buttons
+        .iter()
+        .find(|&&(_, _h, to_right)| to_right)
+    else {
+        panic!("no quedan flechas tras el primer traspaso");
+    };
+    let c = r.center();
+    let act = run(
+        &mut d,
+        vec![
+            egui::Event::PointerButton {
+                pos: c,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            },
+            egui::Event::PointerButton {
+                pos: c,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            },
+        ],
+    );
+    assert!(act.hunk.is_some(), "debe poder fusionar el bloque restante");
+    d.apply_hunk(act.hunk.unwrap().0, act.hunk.unwrap().1);
+    assert!(d.hunks.is_empty(), "sin diferencias tras pasar ambos bloques");
+    assert_eq!(d.buf_l, d.buf_r, "ambos lados quedan iguales");
+}
+
+/// Lo mismo en el modo «Solo diferencias»: tras pasar un bloque, las flechas
+/// del bloque restante siguen visibles y el bloque pasado se conserva a la vista.
+#[test]
+fn las_flechas_sobreviven_en_solo_diferencias() {
+    let a = "base\nizq1\nmedio\nizq2\nfin\n";
+    let b = "base\nder1\nmedio\nder2\nfin\n";
+    let mut d = DiffView::from_texts(a, b, true, true, true);
+    d.set_view(false, 1);
+    let ctx = egui::Context::default();
+    let mut run = |d: &mut DiffView, events: Vec<egui::Event>| -> DiffAction {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
+            events,
+            ..Default::default()
+        };
+        let mut act = DiffAction::default();
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                act = paint_diff(ui, d, true, true);
+            });
+        });
+        act
+    };
+
+    let click = |d: &mut DiffView, run: &mut dyn FnMut(&mut DiffView, Vec<egui::Event>) -> DiffAction,
+                 h: usize|
+     -> Option<(usize, bool)> {
+        let Some(&(r, _, _)) = d
+            .dbg_merge_buttons
+            .iter()
+            .find(|&&(_, hh, to_right)| hh == h && to_right)
+        else {
+            return None;
+        };
+        let c = r.center();
+        let act = run(
+            d,
+            vec![
+                egui::Event::PointerButton {
+                    pos: c,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+                egui::Event::PointerButton {
+                    pos: c,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        act.hunk
+    };
+
+    let _ = run(&mut d, vec![]);
+    assert!(click(&mut d, &mut run, 0).is_some(), "flecha del bloque 0 en solo diferencias");
+    d.apply_hunk(0, true);
+    assert_eq!(d.hunks.len(), 1);
+    let _ = run(&mut d, vec![]);
+    let botones: Vec<(usize, bool)> = d
+        .dbg_merge_buttons
+        .iter()
+        .map(|&(_, h, to_right)| (h, to_right))
+        .collect();
+    assert!(
+        botones.contains(&(0, true)),
+        "las flechas del bloque restante deben seguir en solo diferencias: {botones:?}"
+    );
+    let act = click(&mut d, &mut run, 0);
+    assert!(act.is_some(), "debe poder pasar el bloque restante");
+    let (h, tr) = act.unwrap();
+    d.apply_hunk(h, tr);
+    assert!(d.hunks.is_empty());
+    assert_eq!(d.buf_l, d.buf_r);
+}
+
+/// Tras pasar un bloque y escribir texto, las flechas de los bloques restantes
+/// siguen ahí (recalculando el diff tras la pausa de escritura).
+#[test]
+fn las_flechas_sobreviven_a_escribir_tras_traspasar() {
+    let a = "base\nizq1\nmedio\nizq2\nfin\n";
+    let b = "base\nder1\nmedio\nder2\nfin\n";
+    let mut d = DiffView::from_texts(a, b, true, true, true);
+    d.apply_hunk(0, true);
+    assert_eq!(d.hunks.len(), 1);
+    // Editar a la izquierda: línea nueva (edición estructural → recompute).
+    d.set_caret(true, 0, 4, false);
+    d.insert_text("\nextra", 0.0);
+    d.refresh_diff();
+    assert!(d.hunks.len() >= 1, "sigue habiendo diferencias: {:?}", d.hunks);
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
+        ..Default::default()
+    };
+    let _ = ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = paint_diff(ui, &mut d, true, true);
+        });
+    });
+    let botones: Vec<(usize, bool)> = d
+        .dbg_merge_buttons
+        .iter()
+        .map(|&(_, h, to_right)| (h, to_right))
+        .collect();
+    assert!(
+        botones.contains(&(0, true)),
+        "las flechas deben seguir tras editar tras traspasar: {botones:?}"
+    );
+}
+
+/// Con altas y bajas (no solo cambios), pasar un bloque conserva las flechas
+/// del resto, también al deshacer el traspaso.
+#[test]
+fn las_flechas_sobreviven_a_altas_bajas_y_al_deshacer() {
+    // Bloque 0: alta (línea solo a la derecha). Bloque 1: cambio. Bloque 2: baja.
+    let a = "uno\nA\nnueve\nB\ndiez\n";
+    let b = "uno\nX\nnueve\nY\nZ\ndiez\n";
+    let mut d = DiffView::from_texts(a, b, true, true, true);
+    assert!(d.hunks.len() >= 2, "varios bloques: {:?}", d.hunks);
+    let ctx = egui::Context::default();
+    let run = |d: &mut DiffView, events: Vec<egui::Event>| -> DiffAction {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
+            events,
+            ..Default::default()
+        };
+        let mut act = DiffAction::default();
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                act = paint_diff(ui, d, true, true);
+            });
+        });
+        act
+    };
+    let _ = run(&mut d, vec![]);
+    assert!(
+        !d.dbg_merge_buttons.is_empty(),
+        "hay flechas al principio: {:?}",
+        d.dbg_merge_buttons
+    );
+
+    // Pasar el primer bloque a la derecha.
+    d.apply_hunk(0, true);
+    assert!(d.hunks.len() >= 1, "quedan bloques: {:?}", d.hunks);
+    let _ = run(&mut d, vec![]);
+    assert!(
+        !d.dbg_merge_buttons.is_empty(),
+        "las flechas siguen tras el traspaso: {:?}",
+        d.dbg_merge_buttons
+    );
+
+    // Deshacer: el primer bloque vuelve y las flechas también.
+    d.undo();
+    assert_eq!(d.hunks.len(), 2, "al deshacer vuelven los dos bloques");
+    let _ = run(&mut d, vec![]);
+    assert!(
+        !d.dbg_merge_buttons.is_empty(),
+        "las flechas vuelven al deshacer: {:?}",
+        d.dbg_merge_buttons
+    );
+}
+
+/// Pasar una selección de filas (menú contextual) conserva las flechas restantes.
+#[test]
+fn las_flechas_sobreviven_al_traspaso_de_seleccion() {
+    let a = "base\nizq1\nmedio\nizq2\nfin\n";
+    let b = "base\nder1\nmedio\nder2\nfin\n";
+    let mut d = DiffView::from_texts(a, b, true, true, true);
+    // Seleccionar la fila del primer bloque (fila 1) y pasarla a la derecha.
+    d.sel.insert(1);
+    d.apply_selection(true);
+    assert_eq!(d.hunks.len(), 1, "queda el segundo bloque: {:?}", d.hunks);
+    assert!(!d.applied_r.is_empty());
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
+        ..Default::default()
+    };
+    let _ = ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = paint_diff(ui, &mut d, true, true);
+        });
+    });
+    let botones: Vec<(usize, bool)> = d
+        .dbg_merge_buttons
+        .iter()
+        .map(|&(_, h, to_right)| (h, to_right))
+        .collect();
+    assert!(
+        botones.contains(&(0, true)),
+        "las flechas siguen tras pasar una selección: {botones:?}"
+    );
+}

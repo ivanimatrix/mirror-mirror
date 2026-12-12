@@ -85,6 +85,8 @@ impl DiffView {
             future: vec![],
             semantic: false,
             semantic_backup: None,
+            #[cfg(test)]
+            dbg_merge_buttons: vec![],
         }
     }
 
@@ -175,7 +177,10 @@ impl DiffView {
         let lines: Vec<String> = if buf.is_empty() {
             vec![String::new()]
         } else {
-            let mut v: Vec<String> = buf.split('\n').map(String::from).collect();
+            let mut v: Vec<String> = buf
+                .split('\n')
+                .map(|s| s.trim_end_matches('\r').to_string())
+                .collect();
             if trail {
                 v.pop();
             }

@@ -1,8 +1,11 @@
 use super::paint_events::apply_events;
-use super::paint_helpers::{paint_hbar, paint_line, wrapped_selection_rects};
+use super::paint_helpers::{
+    build_display_rows, intra_line_range, paint_empty_hatch, paint_fold_marker, paint_hbar,
+    paint_line, paint_merge_ribbon, wrapped_selection_rects, DisplayRow,
+};
 use super::{
     col_to_x, expanded_col, original_col, word_bounds, wrapped_job, x_to_col, DiffAction, DiffView,
-    Ev, Item, Kind, Search, DEFAULT_DIFF_ROW_H, GUTTER,
+    DiffViewMode, Ev, Item, Kind, Search, DEFAULT_DIFF_ROW_H,
 };
 use crate::icons::{paint_icon, Icon};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
@@ -27,31 +30,65 @@ pub fn paint_diff_with_font(
 ) -> DiffAction {
     let dark = ui.visuals().dark_mode;
     let editable = d.editable_now();
-    let fg = ui.visuals().text_color();
-    let dim = ui.visuals().weak_text_color();
-    let acc = if dark {
-        Color32::from_rgb(79, 134, 247)
+    #[cfg(test)]
+    d.dbg_merge_buttons.clear();
+    let palette = crate::ui::ThemePalette::from_mode(if dark {
+        crate::ui::ThemeMode::Dark
     } else {
-        Color32::from_rgb(45, 100, 220)
-    };
+        crate::ui::ThemeMode::Light
+    });
+    // Controles de la pestaña de archivo.
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            egui::RichText::new("View:")
+                .size(11.5)
+                .color(palette.text_muted),
+        );
+        if ui
+            .selectable_label(matches!(d.view_mode, DiffViewMode::SideBySide), "Side-by-Side")
+            .clicked()
+        {
+            d.view_mode = DiffViewMode::SideBySide;
+        }
+        if ui
+            .selectable_label(matches!(d.view_mode, DiffViewMode::Unified), "Unified")
+            .clicked()
+        {
+            d.view_mode = DiffViewMode::Unified;
+        }
+        ui.separator();
+        if ui.selectable_label(d.fold_unchanged, "Fold Unchanged").clicked() {
+            d.fold_unchanged = !d.fold_unchanged;
+            if !d.fold_unchanged {
+                d.expanded_folds.clear();
+            }
+        }
+        if ui
+            .selectable_label(d.show_whitespace, "Show Whitespace")
+            .clicked()
+        {
+            d.show_whitespace = !d.show_whitespace;
+        }
+        if ui.selectable_label(d.detect_moved, "Detect Moved").clicked() {
+            d.detect_moved = !d.detect_moved;
+            d.rebuild_view();
+        }
+    });
+    ui.add_space(2.0);
+    let fg = palette.text_primary;
+    let dim = palette.text_muted;
+    let acc = palette.accent;
     let row_h = (DEFAULT_DIFF_ROW_H + (font.size - 13.0) * 1.5).max(DEFAULT_DIFF_ROW_H);
-    let a = if dark { 58 } else { 55 };
-    let red = Color32::from_rgba_unmultiplied(255, 80, 80, a);
-    let green = Color32::from_rgba_unmultiplied(60, 190, 120, a);
-    let empty = Color32::from_rgba_unmultiplied(128, 128, 128, 18);
-    let selected = Color32::from_rgba_unmultiplied(79, 134, 247, if dark { 60 } else { 50 });
-    let text_sel_bg = Color32::from_rgba_unmultiplied(79, 134, 247, if dark { 90 } else { 70 });
-    // La columna de números crece con la fuente para no invadir el texto.
-    let gut = if editable {
-        GUTTER.max(font.size * 3.4)
-    } else {
-        2.0
-    };
-    let text_off = if editable {
-        (gut - 10.0).max(38.0)
-    } else {
-        48.0
-    };
+    let red = palette.diff_del_bg;
+    let green = palette.diff_add_bg;
+    let modbg = palette.diff_mod_bg;
+    let selected = palette.accent.linear_multiply(0.25);
+    let text_sel_bg = palette.accent.linear_multiply(0.35);
+    // Canal central Bézier de merge (28 px) y gutter de números (52 px).
+    let gut = 28.0;
+    let text_off = 52.0_f32.max(font.size * 3.4);
+    // Minimapa / overview scrollbar a la derecha.
+    let mm_w = 12.0;
     let focus_id = ui.id().with("diff_editor_focus");
     // Hay que registrar el foco como un widget de este fotograma; si no, egui lo
     // descarta al final del pase y el teclado deja de llegar al editor.
@@ -91,6 +128,9 @@ pub fn paint_diff_with_font(
             / 4.0
     });
 
+    if matches!(d.view_mode, DiffViewMode::Unified) {
+        return paint_unified(ui, d, can_l, can_r, font, &palette, row_h, cw);
+    }
     let mut act = DiffAction::default();
     let mut evs: Vec<Ev> = Vec::new();
     let down = ui.input(|i| i.pointer.primary_down());
@@ -98,7 +138,7 @@ pub fn paint_diff_with_font(
     // Ancho disponible para el texto de cada panel (descontando la barra vertical).
     let bar = ui.spacing().scroll.bar_width + ui.spacing().scroll.bar_inner_margin;
     let outer_w = ui.available_width();
-    let pane_avail = ((outer_w - bar - gut) / 2.0).max(120.0);
+    let pane_avail = ((outer_w - bar - gut - mm_w) / 2.0).max(120.0);
     let wrap_w = if d.wrap {
         Some((pane_avail - text_off - 10.0).max(48.0))
     } else {
@@ -174,12 +214,6 @@ pub fn paint_diff_with_font(
         }
         None => None,
     };
-    let height_at = |vi: usize| -> f32 {
-        match &wrap_prefix {
-            Some(p) => p[vi + 1] - p[vi],
-            None => row_h,
-        }
-    };
     let total_h = || -> f32 {
         match &wrap_prefix {
             Some(p) => p.last().copied().unwrap_or(0.0),
@@ -218,13 +252,18 @@ pub fn paint_diff_with_font(
     let avail = ui.available_size_before_wrap();
     let content_h = (avail.y - bar_h).max(40.0);
 
+    #[cfg(test)]
+    let mut dbg_buttons: Vec<(egui::Rect, usize, bool)> = Vec::new();
+    let display_rows = build_display_rows(&*d);
+    let mut fold_actions: Vec<usize> = Vec::new();
+    let mut jump_to: Option<usize> = None;
     {
         let dv: &DiffView = &*d;
         ui.allocate_ui_with_layout(
-            vec2(avail.x, content_h),
+            vec2(avail.x - mm_w, content_h),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                ui.set_min_size(vec2(avail.x, content_h));
+                ui.set_min_size(vec2(avail.x - mm_w, content_h));
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.spacing_mut().scroll.floating = false;
                 let mut area = egui::ScrollArea::vertical()
@@ -233,63 +272,49 @@ pub fn paint_diff_with_font(
                 if let Some(off) = scroll_off {
                     area = area.vertical_scroll_offset(off);
                 }
-                area.show_viewport(ui, |ui, viewport| {
-                    let total_h = total_h();
-                    ui.set_min_height(total_h);
+                area.show_rows(ui, row_h, display_rows.len(), |ui, range| {
+                    ui.set_min_width(row_w);
+                    let viewport = ui.clip_rect();
                     // Desplazamiento horizontal (0 si el texto está ajustado).
                     let x_off = if wrap_w.is_some() { 0.0 } else { dv.h_off };
-                    // Primera fila visible: búsqueda binaria sobre las alturas
-                    // acumuladas (o aritmética directa si todas son iguales).
-                    let (first, top) = match &wrap_prefix {
-                        Some(p) => {
-                            let i = p[1..].partition_point(|&y| y <= viewport.min.y);
-                            (i, p[i])
-                        }
-                        None => {
-                            let i = ((viewport.min.y / row_h).floor().max(0.0) as usize)
-                                .min(dv.items.len());
-                            (i, i as f32 * row_h)
-                        }
-                    };
-                    ui.add_space(top);
-                    seen_first = first;
                     let mut seen = 0usize;
-                    let mut yy = top;
-                    for vi in first..dv.items.len() {
-                        let h = height_at(vi);
-                        if yy > viewport.max.y {
-                            break;
-                        }
-                        yy += h;
-                        seen += 1;
-                        let i = match dv.items[vi] {
-                            Item::Row(i) => i,
-                            Item::Gap { start, end } => {
-                                let (rect, resp) =
-                                    ui.allocate_exact_size(vec2(row_w, h), Sense::click());
-                                let p = ui.painter().clone();
-                                let a = if resp.hovered() { 44 } else { 24 };
-                                p.rect_filled(
+                    let mut first_seen: Option<usize> = None;
+                    // Geometría de los hunks visibles para el canal Bézier.
+                    let mut chan_x: Option<f32> = None;
+                    let mut hunk_geo: Vec<(usize, f32, f32, Color32)> = Vec::new();
+                    let mut row_geo: Vec<(usize, f32, f32)> = Vec::new();
+                    let mut moved_rows: Vec<usize> = Vec::new();
+                    for vi in range {
+                        let h = row_h;
+                        let i = match display_rows[vi] {
+                            DisplayRow::FoldMarker {
+                                fold_id,
+                                start_line,
+                                end_line,
+                                hidden_count,
+                            } => {
+                                let (rect, _) =
+                                    ui.allocate_exact_size(vec2(row_w, h), Sense::hover());
+                                let (expand, show_all) = paint_fold_marker(
+                                    ui,
                                     rect,
-                                    0.0,
-                                    Color32::from_rgba_unmultiplied(128, 128, 128, a),
-                                );
-                                p.text(
-                                    pos2(ui.clip_rect().center().x, rect.center().y),
-                                    Align2::CENTER_CENTER,
-                                    format!(
-                                        "···  {} líneas iguales (clic para mostrarlas)  ···",
-                                        end - start
-                                    ),
-                                    FontId::proportional(12.0),
+                                    hidden_count,
+                                    start_line,
+                                    end_line,
+                                    palette.bg_chrome,
+                                    palette.border_subtle,
                                     dim,
+                                    acc,
                                 );
-                                if resp.clicked() {
-                                    evs.push(Ev::Expand(start, end));
+                                if expand || show_all {
+                                    fold_actions.push(fold_id);
                                 }
                                 continue;
                             }
+                            DisplayRow::DiffRow(i) => i,
                         };
+                        seen += 1;
+                        first_seen.get_or_insert(i);
                         let row = &dv.rows[i];
                         let sense = if editable {
                             Sense::click_and_drag()
@@ -297,6 +322,10 @@ pub fn paint_diff_with_font(
                             Sense::hover()
                         };
                         let (rect, resp) = ui.allocate_exact_size(vec2(row_w, h), sense);
+                        row_geo.push((i, rect.top(), rect.bottom()));
+                        if row.moved_peer_line.is_some() {
+                            moved_rows.push(i);
+                        }
                         let p = ui.painter().clone();
                         let w = (rect.width() - gut) / 2.0;
                         let lr = Rect::from_min_size(rect.min, vec2(w, h));
@@ -304,12 +333,29 @@ pub fn paint_diff_with_font(
                             Rect::from_min_size(pos2(rect.min.x + w, rect.min.y), vec2(gut, h));
                         let rr =
                             Rect::from_min_size(pos2(rect.min.x + w + gut, rect.min.y), vec2(w, h));
-                        let (lbg, rbg) = match row.kind {
+                        let moved = row.moved_peer_line.is_some();
+                        let (mut lbg, mut rbg) = match row.kind {
                             Kind::Same => (Color32::TRANSPARENT, Color32::TRANSPARENT),
-                            Kind::Changed => (red, green),
-                            Kind::Removed => (red, empty),
-                            Kind::Added => (empty, green),
+                            Kind::Changed => (modbg, modbg),
+                            Kind::Removed => (red, Color32::TRANSPARENT),
+                            Kind::Added => (Color32::TRANSPARENT, green),
                         };
+                        if moved {
+                            lbg = palette.diff_moved_bg;
+                            rbg = palette.diff_moved_bg;
+                            p.rect_filled(
+                                Rect::from_min_size(rect.min, vec2(2.0, h)),
+                                0.0,
+                                palette.diff_moved_stroke,
+                            );
+                        }
+                        // Padding de alineación: hatch diagonal en el lado vacío.
+                        if row.kind == Kind::Added {
+                            paint_empty_hatch(&p, lr, palette.diff_empty_hatch);
+                        }
+                        if row.kind == Kind::Removed {
+                            paint_empty_hatch(&p, rr, palette.diff_empty_hatch);
+                        }
                         let app_l = row.l.is_some_and(|n| dv.applied_l.contains(&(n - 1)));
                         let app_r = row.r.is_some_and(|n| dv.applied_r.contains(&(n - 1)));
                         let sp_l = if dv.highlight {
@@ -331,6 +377,29 @@ pub fn paint_diff_with_font(
                         let rno = row.r;
                         let ltxt = lno.and_then(|n| dv.lines_l.get(n - 1)).map(String::as_str);
                         let rtxt = rno.and_then(|n| dv.lines_r.get(n - 1)).map(String::as_str);
+                        // Resaltado intra-línea de las palabras modificadas.
+                        let (word_l, word_r) = if row.kind == Kind::Changed && wrap_w.is_none() {
+                            match (ltxt, rtxt) {
+                                (Some(lt), Some(rt)) => {
+                                    let (ls, le, rs, re) = intra_line_range(lt, rt);
+                                    let (lx0, lx1) = (col_to_x(lt, ls, cw), col_to_x(lt, le, cw));
+                                    let (rx0, rx1) = (col_to_x(rt, rs, cw), col_to_x(rt, re, cw));
+                                    (
+                                        Some((lx0, lx1.max(lx0 + 2.0), palette.diff_mod_word)),
+                                        Some((rx0, rx1.max(rx0 + 2.0), palette.diff_mod_word)),
+                                    )
+                                }
+                                _ => (None, None),
+                            }
+                        } else {
+                            (None, None)
+                        };
+                        let sign = match row.kind {
+                            Kind::Added => Some(('+', palette.diff_add_fg)),
+                            Kind::Removed => Some(('-', palette.diff_del_fg)),
+                            Kind::Changed => Some(('!', palette.diff_mod_fg)),
+                            Kind::Same => None,
+                        };
                         // Fondo de la selección de texto del lado activo.
                         let sel = dv.selection_bounds();
                         for (left_side, pane, line_no, text) in
@@ -393,6 +462,7 @@ pub fn paint_diff_with_font(
                             lr,
                             lbg,
                             lno.zip(ltxt),
+                            true,
                             app_l,
                             sp_l,
                             dark,
@@ -402,12 +472,18 @@ pub fn paint_diff_with_font(
                             text_off,
                             wrap_w,
                             x_off,
+                            sign,
+                            word_l,
+                            dv.show_whitespace,
+                            palette.whitespace_glyph,
+                            cw,
                         );
                         paint_line(
                             &p,
                             rr,
                             rbg,
                             rno.zip(rtxt),
+                            true,
                             app_r,
                             sp_r,
                             dark,
@@ -417,7 +493,45 @@ pub fn paint_diff_with_font(
                             text_off,
                             wrap_w,
                             x_off,
+                            sign,
+                            word_r,
+                            dv.show_whitespace,
+                            palette.whitespace_glyph,
+                            cw,
                         );
+                        if let Some(peer) = row.moved_peer_line {
+                            let br = Rect::from_min_size(
+                                pos2(rect.right() - 58.0, rect.top() + 2.0),
+                                vec2(54.0, (h - 4.0).max(12.0)),
+                            );
+                            let bresp = ui.interact(
+                                br,
+                                ui.id().with(("moved_badge", i)),
+                                Sense::click(),
+                            );
+                            p.rect(
+                                br,
+                                egui::Rounding::same(3.0),
+                                palette.diff_moved_bg,
+                                Stroke::new(1.0_f32, palette.diff_moved_stroke),
+                            );
+                            p.text(
+                                br.center(),
+                                Align2::CENTER_CENTER,
+                                format!("L{} ⇄", peer),
+                                FontId::proportional(10.0),
+                                palette.diff_moved_stroke,
+                            );
+                            if bresp.clicked() {
+                                jump_to = Some(
+                                    dv.row_for_line(true, peer.saturating_sub(1))
+                                        .or_else(|| {
+                                            dv.row_for_line(false, peer.saturating_sub(1))
+                                        })
+                                        .unwrap_or(peer.saturating_sub(1)),
+                                );
+                            }
+                        }
                         // Coincidencias de la búsqueda (amarillo) y línea a la que se saltó (contorno)
                         let found = |s: &Search, row: usize| -> (bool, bool) {
                             if !s.open || s.query.is_empty() {
@@ -460,7 +574,7 @@ pub fn paint_diff_with_font(
                         if let Some((s, e)) = cur_hunk {
                             if i >= s && i < e {
                                 // Contorno de la diferencia actual
-                                let c = Color32::from_rgb(240, 160, 40);
+                                let c = acc;
                                 let h = rect.height();
                                 p.rect_filled(Rect::from_min_size(rect.min, vec2(2.0, h)), 0.0, c);
                                 p.rect_filled(
@@ -544,12 +658,26 @@ pub fn paint_diff_with_font(
                             continue;
                         }
 
-                        if row.kind != Kind::Same {
-                            p.rect_filled(
-                                gr,
-                                0.0,
-                                Color32::from_rgba_unmultiplied(128, 128, 128, 14),
-                            );
+                        p.rect_filled(gr, 0.0, palette.bg_chrome);
+                        chan_x = Some(gr.left());
+                        let h = dv.hunks.partition_point(|&(s, _)| s <= i).saturating_sub(1);
+                        if let Some(&(s, e)) = dv.hunks.get(h) {
+                            if i >= s && i < e {
+                                let col = match row.kind {
+                                    Kind::Changed => palette.diff_mod_fg,
+                                    Kind::Added => palette.diff_add_fg,
+                                    _ => palette.diff_del_fg,
+                                };
+                                match hunk_geo.last_mut() {
+                                    Some((hh, _, bot, c)) if *hh == h => {
+                                        *bot = rect.bottom();
+                                        if row.kind == Kind::Changed {
+                                            *c = col;
+                                        }
+                                    }
+                                    _ => hunk_geo.push((h, rect.top(), rect.bottom(), col)),
+                                }
+                            }
                         }
 
                         // Clic y arrastre: cursor de texto, o selección de filas en el
@@ -560,8 +688,8 @@ pub fn paint_diff_with_font(
                             // Solo dentro de esta fila; si no, el cursor de texto se
                             // aplicaría también sobre la barra de pestañas.
                             rect.contains(p)
-                                && ((p.x >= lr.left() + 44.0 && p.x <= lr.right())
-                                    || (p.x >= rr.left() + 44.0 && p.x <= rr.right()))
+                                && ((p.x >= lr.left() + text_off && p.x <= lr.right())
+                                    || (p.x >= rr.left() + text_off && p.x <= rr.right()))
                         }) {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
                         }
@@ -570,8 +698,8 @@ pub fn paint_diff_with_font(
                         let on_left = press.is_none_or(|pp| pp.x < rect.center().x);
                         let in_gutter = press.is_some_and(|pp| {
                             gr.contains(pp)
-                                || (pp.x >= lr.left() && pp.x < lr.left() + 44.0)
-                                || (pp.x >= rr.left() && pp.x < rr.left() + 44.0)
+                                || (pp.x >= lr.left() && pp.x < lr.left() + text_off)
+                                || (pp.x >= rr.left() && pp.x < rr.left() + text_off)
                         });
                         let map_caret = |pos: Option<egui::Pos2>| -> Option<(bool, usize, usize)> {
                             let pos = pos?;
@@ -669,73 +797,207 @@ pub fn paint_diff_with_font(
                             }
                         });
 
-                        // Flechas para pasar el bloque completo
-                        if let Ok(h) = dv.hunks.binary_search_by_key(&i, |h| h.0) {
-                            let b_right = Rect::from_min_size(
-                                pos2(gr.left() + 3.0, gr.top() + 1.0),
-                                vec2(24.0, row_h - 2.0),
+                    }
+                    // Canal central Bézier de merge: cinta por hunk visible y
+                    // botones → ← (20x20) en su centro vertical.
+                    if let Some(cx) = chan_x {
+                        let p = ui.painter();
+                        for (_, top_y, bot_y, col) in &hunk_geo {
+                            paint_merge_ribbon(
+                                &p,
+                                cx,
+                                cx + gut,
+                                *top_y,
+                                *bot_y,
+                                *top_y,
+                                *bot_y,
+                                *col,
                             );
-                            let b_left = Rect::from_min_size(
-                                pos2(gr.left() + 31.0, gr.top() + 1.0),
-                                vec2(24.0, row_h - 2.0),
-                            );
-                            let btns = [
-                                (
-                                    b_right,
-                                    Icon::ArrowR,
-                                    true,
-                                    can_r,
-                                    "Pasar este bloque a la derecha",
-                                ),
-                                (
-                                    b_left,
-                                    Icon::ArrowL,
-                                    false,
-                                    can_l,
-                                    "Pasar este bloque a la izquierda",
-                                ),
-                            ];
-                            for (r, glyph, to_right, enabled, tip) in btns {
-                                let sense = if enabled {
-                                    Sense::click()
-                                } else {
-                                    Sense::hover()
-                                };
-                                let bresp =
-                                    ui.interact(r, ui.id().with(("hunk", i, to_right)), sense);
-                                let hot = enabled && bresp.hovered();
-                                let fill = if hot {
-                                    acc
-                                } else {
-                                    Color32::from_rgba_unmultiplied(
-                                        128,
-                                        128,
-                                        128,
-                                        if enabled { 60 } else { 20 },
-                                    )
-                                };
-                                p.rect_filled(r, 4.0, fill);
-                                paint_icon(
-                                    &p,
-                                    Rect::from_center_size(r.center(), vec2(13.0, 13.0)),
-                                    glyph,
-                                    if hot { Color32::WHITE } else { fg },
-                                );
-                                if enabled {
-                                    let bresp = bresp.on_hover_text(tip);
-                                    if bresp.clicked() {
-                                        act.hunk = Some((h, to_right));
+                        }
+                        if editable {
+                            for (h, top_y, bot_y, _) in &hunk_geo {
+                                let cy = ((top_y + bot_y) / 2.0)
+                                    .clamp(viewport.min.y + 22.0, viewport.max.y - 22.0);
+                                let btns = [
+                                    (
+                                        Rect::from_center_size(
+                                            pos2(cx + gut / 2.0, cy - 11.0),
+                                            vec2(20.0, 20.0),
+                                        ),
+                                        true,
+                                        Icon::ArrowR,
+                                        can_r,
+                                        "Pasar este bloque a la derecha",
+                                    ),
+                                    (
+                                        Rect::from_center_size(
+                                            pos2(cx + gut / 2.0, cy + 11.0),
+                                            vec2(20.0, 20.0),
+                                        ),
+                                        false,
+                                        Icon::ArrowL,
+                                        can_l,
+                                        "Pasar este bloque a la izquierda",
+                                    ),
+                                ];
+                                for (r, to_right, glyph, enabled, tip) in btns {
+                                    #[cfg(test)]
+                                    dbg_buttons.push((r, *h, to_right));
+                                    let sense = if enabled {
+                                        Sense::click()
+                                    } else {
+                                        Sense::hover()
+                                    };
+                                    let bresp = ui.interact(
+                                        r,
+                                        ui.id().with(("merge_hunk", h, to_right)),
+                                        sense,
+                                    );
+                                    let hot = enabled && bresp.hovered();
+                                    let fill = if hot { acc } else { palette.bg_elevated };
+                                    p.rect(
+                                        r,
+                                        egui::Rounding::same(4.0),
+                                        fill,
+                                        Stroke::new(1.0_f32, palette.border_subtle),
+                                    );
+                                    paint_icon(
+                                        &p,
+                                        Rect::from_center_size(r.center(), vec2(12.0, 12.0)),
+                                        glyph,
+                                        if hot { palette.accent_text } else { fg },
+                                    );
+                                    if enabled {
+                                        let bresp = bresp.on_hover_text(tip);
+                                        if bresp.clicked() {
+                                            act.hunk = Some((*h, to_right));
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                    if let Some(cx) = chan_x {
+                        let p = ui.painter();
+                        for &i in &moved_rows {
+                            let Some(peer) = dv.rows[i].moved_peer_line else {
+                                continue;
+                            };
+                            let prow = dv
+                                .row_for_line(true, peer.saturating_sub(1))
+                                .or_else(|| dv.row_for_line(false, peer.saturating_sub(1)));
+                            let Some(prow) = prow else { continue };
+                            let Some(&(_, t1, b1)) =
+                                row_geo.iter().find(|(r, _, _)| *r == i)
+                            else {
+                                continue;
+                            };
+                            let Some(&(_, t2, b2)) =
+                                row_geo.iter().find(|(r, _, _)| *r == prow)
+                            else {
+                                continue;
+                            };
+                            paint_merge_ribbon(
+                                &p,
+                                cx,
+                                cx + gut,
+                                t1,
+                                b1,
+                                t2,
+                                b2,
+                                palette.diff_moved_stroke,
+                            );
+                        }
+                    }
+                    seen_first = first_seen.unwrap_or(0);
                     seen_len = seen;
                 });
             },
         );
         if dv.dragging && !down {
             evs.push(Ev::EndDrag);
+        }
+    }
+    // Para las pruebas: los botones de fusión dibujados en este fotograma.
+    #[cfg(test)]
+    {
+        d.dbg_merge_buttons = dbg_buttons;
+    }
+    for id in fold_actions {
+        d.expanded_folds.insert(id);
+    }
+    if let Some(row) = jump_to {
+        d.scroll_to = Some(row);
+    }
+    // Minimapa / overview scrollbar (12 px) a la derecha del scroll vertical.
+    {
+        let total = total_h();
+        let mm_rect = Rect::from_min_size(
+            pos2(editor_rect.right() - mm_w, editor_rect.top()),
+            vec2(mm_w, content_h),
+        );
+        let p = ui.painter();
+        p.rect_filled(mm_rect, 0.0, palette.bg_chrome);
+        p.vline(
+            mm_rect.left() + 0.5,
+            mm_rect.y_range(),
+            Stroke::new(1.0_f32, palette.border_subtle),
+        );
+        if total > 0.0 {
+            for &(s, e) in &d.hunks {
+                let y0 = offset_at(d.item_of_row(s)) / total * content_h;
+                let y1 = offset_at(d.item_of_row(e.saturating_sub(1)) + 1) / total * content_h;
+                let col = if d.rows[s..e].iter().any(|r| r.kind == Kind::Changed) {
+                    palette.diff_mod_fg
+                } else if d.rows[s..e].iter().any(|r| r.kind == Kind::Added) {
+                    palette.diff_add_fg
+                } else {
+                    palette.diff_del_fg
+                };
+                p.rect_filled(
+                    Rect::from_min_max(
+                        pos2(mm_rect.left() + 2.0, mm_rect.top() + y0),
+                        pos2(mm_rect.right() - 2.0, mm_rect.top() + y1.max(y0 + 2.0)),
+                    ),
+                    0.0,
+                    col,
+                );
+            }
+            // Ventana visible actual.
+            let vy0 = offset_at(d.view_first) / total * content_h;
+            let vy1 = offset_at((d.view_first + d.view_len).min(d.items.len())) / total * content_h;
+            let vr = Rect::from_min_max(
+                pos2(mm_rect.left() + 1.0, mm_rect.top() + vy0),
+                pos2(mm_rect.right() - 1.0, mm_rect.top() + vy1.max(vy0 + 4.0)),
+            );
+            p.rect_filled(vr, 0.0, palette.accent.linear_multiply(0.25));
+            p.rect_stroke(vr, 0.0, Stroke::new(1.0_f32, palette.accent.linear_multiply(0.6)));
+        }
+        let mm_resp = ui.interact(
+            mm_rect,
+            ui.id().with("diff_minimap"),
+            Sense::click_and_drag(),
+        );
+        if mm_resp.contains_pointer() || mm_resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
+        }
+        if (mm_resp.clicked() || mm_resp.dragged()) && total > 0.0 {
+            if let Some(pos) = mm_resp.interact_pointer_pos() {
+                let frac = ((pos.y - mm_rect.top()) / content_h).clamp(0.0, 1.0);
+                let target = frac * total;
+                let idx = match &wrap_prefix {
+                    Some(pfx) => pfx[1..]
+                        .partition_point(|&y| y <= target)
+                        .min(d.items.len().saturating_sub(1)),
+                    None => ((target / row_h) as usize).min(d.items.len().saturating_sub(1)),
+                };
+                if let Some(it) = d.items.get(idx) {
+                    d.scroll_to = Some(match *it {
+                        Item::Row(i) => i,
+                        Item::Gap { start, end } => start.min(end),
+                    });
+                }
+            }
         }
     }
     // Una barra por panel, ambas sobre el mismo desplazamiento.
@@ -767,4 +1029,274 @@ pub fn paint_diff_with_font(
 
     apply_events(d, evs);
     act
+}
+
+/// Modo Unified: un único panel a ancho completo con doble gutter `L`/`R`.
+fn paint_unified(
+    ui: &mut Ui,
+    d: &mut DiffView,
+    _can_l: bool,
+    _can_r: bool,
+    font: &FontId,
+    palette: &crate::ui::ThemePalette,
+    row_h: f32,
+    cw: f32,
+) -> DiffAction {
+    let act = DiffAction::default();
+    let dark = ui.visuals().dark_mode;
+    let display_rows = build_display_rows(&*d);
+    let nav = d.scroll_to.take();
+    let mut fold_actions: Vec<usize> = Vec::new();
+    let mut jump_to: Option<usize> = None;
+    let mut caret_click: Option<(bool, usize, usize)> = None;
+    {
+        let dv: &DiffView = &*d;
+        let editable = dv.editable_now();
+        let mut area = egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .drag_to_scroll(false);
+        if let Some(row) = nav {
+            area = area.vertical_scroll_offset(row as f32 * row_h);
+        }
+        area.show_rows(ui, row_h, display_rows.len(), |ui, range| {
+            let full_w = ui.available_width().max(320.0);
+            ui.set_min_width(full_w);
+            for vi in range {
+                match display_rows[vi] {
+                    DisplayRow::FoldMarker {
+                        fold_id,
+                        start_line,
+                        end_line,
+                        hidden_count,
+                    } => {
+                        let (rect, _) = ui.allocate_exact_size(vec2(full_w, row_h), Sense::hover());
+                        let (expand, show_all) = paint_fold_marker(
+                            ui,
+                            rect,
+                            hidden_count,
+                            start_line,
+                            end_line,
+                            palette.bg_chrome,
+                            palette.border_subtle,
+                            palette.text_muted,
+                            palette.accent,
+                        );
+                        if expand || show_all {
+                            fold_actions.push(fold_id);
+                        }
+                    }
+                    DisplayRow::DiffRow(i) => {
+                        let row = &dv.rows[i];
+                        let sense = if editable {
+                            Sense::click()
+                        } else {
+                            Sense::hover()
+                        };
+                        let (rect, resp) = ui.allocate_exact_size(vec2(full_w, row_h), sense);
+                        let p = ui.painter().clone();
+                        let moved = row.moved_peer_line.is_some();
+                        let bg = match row.kind {
+                            Kind::Same => Color32::TRANSPARENT,
+                            Kind::Changed => palette.diff_mod_bg,
+                            Kind::Removed => palette.diff_del_bg,
+                            Kind::Added => palette.diff_add_bg,
+                        };
+                        let bg = if moved { palette.diff_moved_bg } else { bg };
+                        p.rect_filled(rect, 0.0, bg);
+                        let gutter = Rect::from_min_size(rect.min, vec2(106.0, row_h));
+                        p.rect_filled(gutter, 0.0, palette.bg_chrome);
+                        let txt_x = rect.left() + 108.0;
+                        let ltxt = row.l.and_then(|n| dv.lines_l.get(n - 1)).map(String::as_str);
+                        let rtxt = row.r.and_then(|n| dv.lines_r.get(n - 1)).map(String::as_str);
+                        let num = |x: f32, n: Option<usize>, p: &egui::Painter| {
+                            p.text(
+                                pos2(x, rect.center().y),
+                                Align2::RIGHT_CENTER,
+                                n.map(|v| v.to_string()).unwrap_or_else(|| "-".to_owned()),
+                                font.clone(),
+                                palette.text_muted,
+                            );
+                        };
+                        num(rect.left() + 40.0, row.l, &p);
+                        num(rect.left() + 84.0, row.r, &p);
+                        let (sch, scol) = if moved {
+                            ('⇄', palette.diff_moved_stroke)
+                        } else {
+                            match row.kind {
+                                Kind::Added => ('+', palette.diff_add_fg),
+                                Kind::Removed => ('-', palette.diff_del_fg),
+                                Kind::Changed => ('!', palette.diff_mod_fg),
+                                Kind::Same => (' ', palette.text_muted),
+                            }
+                        };
+                        p.text(
+                            pos2(rect.left() + 96.0, rect.center().y),
+                            Align2::CENTER_CENTER,
+                            sch.to_string(),
+                            FontId::proportional(11.0),
+                            scol,
+                        );
+                        if moved {
+                            p.rect_filled(
+                                Rect::from_min_size(pos2(rect.left() + 106.0, rect.top()), vec2(2.0, row_h)),
+                                0.0,
+                                palette.diff_moved_stroke,
+                            );
+                        }
+                        let text_rect = Rect::from_min_max(
+                            pos2(txt_x, rect.top()),
+                            rect.right_bottom(),
+                        );
+                        if row.kind == Kind::Changed && row.l.is_some() && row.r.is_some() {
+                            let half = Rect::from_min_size(text_rect.min, vec2(text_rect.width(), row_h / 2.0));
+                            let bot = Rect::from_min_size(
+                                pos2(text_rect.left(), rect.center().y),
+                                vec2(text_rect.width(), row_h / 2.0),
+                            );
+                            paint_line(
+                                &p,
+                                half,
+                                palette.diff_del_bg,
+                                row.l.zip(ltxt),
+                                false,
+                                false,
+                                None,
+                                dark,
+                                palette.text_primary,
+                                palette.text_muted,
+                                font,
+                                0.0,
+                                None,
+                                0.0,
+                                None,
+                                None,
+                                dv.show_whitespace,
+                                palette.whitespace_glyph,
+                                cw,
+                            );
+                            paint_line(
+                                &p,
+                                bot,
+                                palette.diff_add_bg,
+                                row.r.zip(rtxt),
+                                false,
+                                false,
+                                None,
+                                dark,
+                                palette.text_primary,
+                                palette.text_muted,
+                                font,
+                                0.0,
+                                None,
+                                0.0,
+                                None,
+                                None,
+                                dv.show_whitespace,
+                                palette.whitespace_glyph,
+                                cw,
+                            );
+                        } else {
+                            let (line, text) = if row.kind == Kind::Added || row.l.is_none() {
+                                (row.r, rtxt)
+                            } else {
+                                (row.l, ltxt)
+                            };
+                            paint_line(
+                                &p,
+                                text_rect,
+                                bg,
+                                line.zip(text),
+                                false,
+                                false,
+                                None,
+                                dark,
+                                palette.text_primary,
+                                palette.text_muted,
+                                font,
+                                0.0,
+                                None,
+                                0.0,
+                                None,
+                                None,
+                                dv.show_whitespace,
+                                palette.whitespace_glyph,
+                                cw,
+                            );
+                        }
+                        if let Some(peer) = row.moved_peer_line {
+                            let br = Rect::from_min_size(
+                                pos2(rect.right() - 98.0, rect.top() + 2.0),
+                                vec2(94.0, (row_h - 4.0).max(12.0)),
+                            );
+                            let bresp = ui.interact(
+                                br,
+                                ui.id().with(("unified_moved", i)),
+                                Sense::click(),
+                            );
+                            p.rect(
+                                br,
+                                egui::Rounding::same(3.0),
+                                palette.diff_moved_bg,
+                                Stroke::new(1.0_f32, palette.diff_moved_stroke),
+                            );
+                            p.text(
+                                br.center(),
+                                Align2::CENTER_CENTER,
+                                format!("[Moved L{} ⇄]", peer),
+                                FontId::proportional(10.0),
+                                palette.diff_moved_stroke,
+                            );
+                            if bresp.clicked() {
+                                jump_to = Some(
+                                    dv.row_for_line(true, peer.saturating_sub(1))
+                                        .or_else(|| {
+                                            dv.row_for_line(false, peer.saturating_sub(1))
+                                        })
+                                        .unwrap_or(peer.saturating_sub(1)),
+                                );
+                            }
+                        }
+                        if editable && resp.clicked() {
+                            if let Some(pos) = resp.interact_pointer_pos() {
+                                if pos.x >= txt_x && !br_contains(rect, pos) {
+                                    let old_side = row.kind == Kind::Changed
+                                        && pos.y < rect.center().y;
+                                    let (left, line, text) = if old_side {
+                                        (true, row.l, ltxt)
+                                    } else if row.kind == Kind::Added || row.l.is_none() {
+                                        (false, row.r, rtxt)
+                                    } else {
+                                        (true, row.l, ltxt)
+                                    };
+                                    if let (Some(line), Some(text)) = (line, text) {
+                                        let col = x_to_col(text, pos.x - txt_x, cw);
+                                        caret_click = Some((left, line - 1, col));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+    for id in fold_actions {
+        d.expanded_folds.insert(id);
+    }
+    if let Some(row) = jump_to {
+        d.scroll_to = Some(row);
+    }
+    if let Some((left, line, col)) = caret_click {
+        let shift = ui.input(|i| i.modifiers.shift);
+        d.set_caret(left, line, col, shift);
+    }
+    act
+}
+
+fn br_contains(rect: Rect, pos: egui::Pos2) -> bool {
+    Rect::from_min_size(
+        pos2(rect.right() - 98.0, rect.top() + 2.0),
+        vec2(94.0, (rect.height() - 4.0).max(12.0)),
+    )
+    .contains(pos)
 }

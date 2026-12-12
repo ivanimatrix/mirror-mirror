@@ -1,15 +1,296 @@
-use super::expand_tabs;
+use super::{expand_tabs, DiffView, Kind};
 use crate::highlight::Line;
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui};
+
+#[derive(Clone, Copy, Debug)]
+pub enum DisplayRow {
+    DiffRow(usize),
+    FoldMarker {
+        fold_id: usize,
+        start_line: usize,
+        end_line: usize,
+        hidden_count: usize,
+    },
+}
+
+/// Proyección ligera de filas visibles: colapsa tramos largos de líneas
+/// idénticas en un único marcador de pliegue expandible.
+pub(super) fn build_display_rows(d: &DiffView) -> Vec<DisplayRow> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < d.rows.len() {
+        let equal = |r: &super::Row| r.kind == Kind::Same && r.moved_peer_line.is_none();
+        if d.fold_unchanged && equal(&d.rows[i]) {
+            let start = i;
+            while i < d.rows.len() && equal(&d.rows[i]) {
+                i += 1;
+            }
+            let end = i;
+            let len = end - start;
+            let ctx = d.fold_context.max(1);
+            if len > ctx * 2 + 2 {
+                let fold_id = start;
+                if d.expanded_folds.contains(&fold_id) {
+                    for k in start..end {
+                        out.push(DisplayRow::DiffRow(k));
+                    }
+                } else {
+                    for k in start..start + ctx {
+                        out.push(DisplayRow::DiffRow(k));
+                    }
+                    let start_line = d.rows[start].l.or(d.rows[start].r).unwrap_or(start + 1);
+                    let end_line = d.rows[end - 1]
+                        .l
+                        .or(d.rows[end - 1].r)
+                        .unwrap_or(end);
+                    out.push(DisplayRow::FoldMarker {
+                        fold_id,
+                        start_line,
+                        end_line,
+                        hidden_count: len.saturating_sub(ctx * 2),
+                    });
+                    for k in end - ctx..end {
+                        out.push(DisplayRow::DiffRow(k));
+                    }
+                }
+            } else {
+                for k in start..end {
+                    out.push(DisplayRow::DiffRow(k));
+                }
+            }
+            continue;
+        }
+        out.push(DisplayRow::DiffRow(i));
+        i += 1;
+    }
+    out
+}
+
+/// Franja de pliegue a ancho completo con texto centrado y dos acciones inline.
+/// Devuelve `(expandir_10, mostrar_todo)`.
+pub(super) fn paint_fold_marker(
+    ui: &mut Ui,
+    rect: Rect,
+    hidden_count: usize,
+    start_line: usize,
+    end_line: usize,
+    bg: Color32,
+    border: Color32,
+    text: Color32,
+    button: Color32,
+) -> (bool, bool) {
+    let p = ui.painter().clone();
+    p.rect_filled(rect, 0.0, bg);
+    let dash = 5.0;
+    let mut y = rect.top() + 1.0;
+    while y < rect.bottom() {
+        let y1 = (y + dash).min(rect.bottom() - 1.0);
+        p.line_segment([pos2(rect.left(), y), pos2(rect.left(), y1)], Stroke::new(1.0_f32, border));
+        p.line_segment(
+            [pos2(rect.right(), y), pos2(rect.right(), y1)],
+            Stroke::new(1.0_f32, border),
+        );
+        y += dash * 2.0;
+    }
+    let label = format!(
+        "⋯ {hidden_count} identical lines collapsed (lines {start_line}-{end_line}) ⋯"
+    );
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(11.5),
+        text,
+    );
+    let bh = (rect.height() - 4.0).max(14.0);
+    let expand = Rect::from_min_size(
+        pos2(rect.right() - 172.0, rect.center().y - bh / 2.0),
+        vec2(82.0, bh),
+    );
+    let show_all = Rect::from_min_size(
+        pos2(rect.right() - 84.0, rect.center().y - bh / 2.0),
+        vec2(78.0, bh),
+    );
+    let mut hit = (false, false);
+    for (r, txt, idx) in [(expand, "Expand 10 ↑↓", 0), (show_all, "Show All", 1)] {
+        let resp = ui.interact(r, ui.id().with(("fold_btn", r.left() as i32, idx)), Sense::click());
+        p.rect(
+            r,
+            egui::Rounding::same(3.0),
+            if resp.hovered() {
+                button.linear_multiply(0.25)
+            } else {
+                bg
+            },
+            Stroke::new(1.0_f32, border),
+        );
+        p.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            txt,
+            FontId::proportional(10.5),
+            button,
+        );
+        if resp.clicked() {
+            if idx == 0 {
+                hit.0 = true;
+            } else {
+                hit.1 = true;
+            }
+        }
+    }
+    hit
+}
+
+/// Glifos de espacios (punto) y tabulaciones (flecha) sobre el texto ya pintado.
+pub(super) fn paint_whitespace_glyphs(
+    p: &Painter,
+    rect: Rect,
+    text_x: f32,
+    text: &str,
+    char_width: f32,
+    color: Color32,
+) {
+    let mut col = 0usize;
+    for ch in text.chars() {
+        match ch {
+            ' ' => {
+                let x = text_x + col as f32 * char_width + char_width * 0.5;
+                p.circle_filled(pos2(x, rect.center().y), 1.1, color);
+                col += 1;
+            }
+            '\t' => {
+                let x = text_x + col as f32 * char_width + 2.0;
+                let x1 = x + char_width * 3.0;
+                let stroke = Stroke::new(1.0_f32, color);
+                p.line_segment([pos2(x, rect.center().y), pos2(x1, rect.center().y)], stroke);
+                p.line_segment(
+                    [pos2(x1 - 3.0, rect.center().y - 3.0), pos2(x1, rect.center().y)],
+                    stroke,
+                );
+                p.line_segment(
+                    [pos2(x1 - 3.0, rect.center().y + 3.0), pos2(x1, rect.center().y)],
+                    stroke,
+                );
+                col += 4;
+            }
+            _ => col += 1,
+        }
+    }
+}
+
+/// Rango intra-línea `[inicio, fin)` (en caracteres) que difiere entre dos
+/// líneas: se recortan el prefijo y el sufijo comunes.
+pub(super) fn intra_line_range(a: &str, b: &str) -> (usize, usize, usize, usize) {
+    let ac: Vec<char> = a.chars().collect();
+    let bc: Vec<char> = b.chars().collect();
+    let mut pre = 0;
+    while pre < ac.len() && pre < bc.len() && ac[pre] == bc[pre] {
+        pre += 1;
+    }
+    let mut suf = 0;
+    while suf < ac.len() - pre && suf < bc.len() - pre && ac[ac.len() - 1 - suf] == bc[bc.len() - 1 - suf]
+    {
+        suf += 1;
+    }
+    (pre, ac.len() - suf, pre, bc.len() - suf)
+}
+
+/// Padding de alineación: patrón diagonal sutil con borde punteado para el
+/// lado donde no existe la línea (sin insertar líneas falsas en el buffer).
+pub(super) fn paint_empty_hatch(p: &Painter, r: Rect, color: Color32) {
+    let pc = p.with_clip_rect(r);
+    let stroke = Stroke::new(1.0_f32, color);
+    let step = 8.0;
+    let mut x = r.left() - r.height();
+    while x < r.right() {
+        pc.line_segment([pos2(x, r.bottom()), pos2(x + r.height(), r.top())], stroke);
+        x += step;
+    }
+    let dash = 4.0;
+    let mut x = r.left();
+    while x < r.right() {
+        let x1 = (x + dash).min(r.right());
+        pc.line_segment([pos2(x, r.top()), pos2(x1, r.top())], stroke);
+        pc.line_segment([pos2(x, r.bottom()), pos2(x1, r.bottom())], stroke);
+        x += dash * 2.0;
+    }
+    let mut y = r.top();
+    while y < r.bottom() {
+        let y1 = (y + dash).min(r.bottom());
+        pc.line_segment([pos2(r.left(), y), pos2(r.left(), y1)], stroke);
+        pc.line_segment([pos2(r.right(), y), pos2(r.right(), y1)], stroke);
+        y += dash * 2.0;
+    }
+}
+
+/// Canal central de merge: cinta cerrada entre los dos lados del hunk,
+/// rellena con el color semántico (alpha 35) y bordes de 1.2 px.
+pub(super) fn paint_merge_ribbon(
+    p: &Painter,
+    xl: f32,
+    xr: f32,
+    lt: f32,
+    lb: f32,
+    rt: f32,
+    rb: f32,
+    color: Color32,
+) {
+    let mid = (xl + xr) / 2.0;
+    let top = [pos2(xl, lt), pos2(mid, lt), pos2(mid, rt), pos2(xr, rt)];
+    let bot = [pos2(xl, lb), pos2(mid, lb), pos2(mid, rb), pos2(xr, rb)];
+    let cubic = |pts: [egui::Pos2; 4], t: f32| -> egui::Pos2 {
+        let u = 1.0 - t;
+        let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+        pos2(
+            a * pts[0].x + b * pts[1].x + c * pts[2].x + d * pts[3].x,
+            a * pts[0].y + b * pts[1].y + c * pts[2].y + d * pts[3].y,
+        )
+    };
+    let fill = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 35);
+    let n = 16;
+    let mut mesh = egui::epaint::Mesh::default();
+    for k in 0..=n {
+        let t = k as f32 / n as f32;
+        let i = mesh.vertices.len() as u32;
+        mesh.colored_vertex(cubic(top, t), fill);
+        mesh.colored_vertex(cubic(bot, t), fill);
+        if k > 0 {
+            mesh.add_triangle(i - 2, i - 1, i);
+            mesh.add_triangle(i - 1, i + 1, i);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
+    let edge = Stroke::new(
+        1.2_f32,
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 140),
+    );
+    p.add(egui::epaint::CubicBezierShape::from_points_stroke(
+        top,
+        false,
+        Color32::TRANSPARENT,
+        edge,
+    ));
+    p.add(egui::epaint::CubicBezierShape::from_points_stroke(
+        bot,
+        false,
+        Color32::TRANSPARENT,
+        edge,
+    ));
+}
 
 /// `applied`: la línea se pasó desde el otro lado (se marca en turquesa).
 /// `spans`: colores de sintaxis de la línea, si hay.
+/// `sign`: marcador (+, -, !) en el borde interior del gutter.
+/// `word`: rectángulo intra-línea (x0, x1 relativos al inicio del texto) que
+/// se pinta sobre el fondo de fila y bajo el texto.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_line(
     p: &Painter,
     r: Rect,
     bg: Color32,
     line: Option<(usize, &str)>,
+    show_number: bool,
     applied: bool,
     spans: Option<&Line>,
     dark: bool,
@@ -19,8 +300,35 @@ pub(super) fn paint_line(
     text_off: f32,
     wrap: Option<f32>,
     x_off: f32,
+    sign: Option<(char, Color32)>,
+    word: Option<(f32, f32, Color32)>,
+    show_whitespace: bool,
+    ws_glyph: Color32,
+    char_width: f32,
 ) {
     p.rect_filled(r, 0.0, bg);
+    if let Some((x0, x1, col)) = word {
+        if wrap.is_none() {
+            let clip = Rect::from_min_max(pos2(r.left() + text_off, r.top()), r.right_bottom());
+            p.with_clip_rect(clip).rect_filled(
+                Rect::from_min_max(
+                    pos2(r.left() + text_off + x0 - x_off, r.top() + 1.0),
+                    pos2(r.left() + text_off + x1 - x_off, r.bottom() - 1.0),
+                ),
+                0.0,
+                col,
+            );
+        }
+    }
+    if let Some((ch, col)) = sign {
+        p.text(
+            pos2(r.left() + text_off - 2.0, r.center().y),
+            Align2::RIGHT_CENTER,
+            ch.to_string(),
+            FontId::proportional(font.size * 0.8),
+            col,
+        );
+    }
     if applied && line.is_some() {
         p.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(0, 190, 200, 36));
         p.rect_filled(
@@ -31,12 +339,14 @@ pub(super) fn paint_line(
     }
     if let Some((n, s)) = line {
         let num_right = r.left() + text_off - 8.0;
-        let (num_pos, num_align) = if wrap.is_some() {
-            (pos2(num_right, r.top() + 2.0), Align2::RIGHT_TOP)
-        } else {
-            (pos2(num_right, r.center().y), Align2::RIGHT_CENTER)
-        };
-        p.text(num_pos, num_align, n.to_string(), font.clone(), dim);
+        if show_number {
+            let (num_pos, num_align) = if wrap.is_some() {
+                (pos2(num_right, r.top() + 2.0), Align2::RIGHT_TOP)
+            } else {
+                (pos2(num_right, r.center().y), Align2::RIGHT_CENTER)
+            };
+            p.text(num_pos, num_align, n.to_string(), font.clone(), dim);
+        }
         let text_x = r.left() + text_off - x_off;
         let clip = Rect::from_min_max(pos2(r.left() + text_off, r.top()), r.right_bottom());
         let pc = p.with_clip_rect(clip);
@@ -100,6 +410,9 @@ pub(super) fn paint_line(
                     fg,
                 );
             }
+        }
+        if show_whitespace {
+            paint_whitespace_glyphs(&pc, r, text_x, s, char_width, ws_glyph);
         }
     }
 }

@@ -9,7 +9,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 const DEFAULT_DIFF_ROW_H: f32 = 19.0;
-const GUTTER: f32 = 58.0;
 const HISTORY_MAX: usize = 50;
 /// Memoria máxima del historial de deshacer/rehacer por vista.
 const HISTORY_MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -357,6 +356,9 @@ pub struct DiffView {
     pub semantic: bool,
     /// Contenido original que se restaura al desactivar el modo semántico.
     semantic_backup: Option<SemanticBackup>,
+    /// Botones de fusión por bloque dibujados en el último fotograma (pruebas).
+    #[cfg(test)]
+    pub dbg_merge_buttons: Vec<(eframe::egui::Rect, usize, bool)>,
 }
 
 struct SemanticBackup {
