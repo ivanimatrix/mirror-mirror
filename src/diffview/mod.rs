@@ -5,7 +5,7 @@
 use crate::analysis::FileInfo;
 use crate::highlight::Line;
 use eframe::egui::{self, Color32, FontId};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 const DEFAULT_DIFF_ROW_H: f32 = 19.0;
@@ -15,6 +15,18 @@ const HISTORY_MAX: usize = 50;
 const HISTORY_MAX_BYTES: usize = 64 * 1024 * 1024;
 /// Entradas máximas de la caché de resaltado por línea.
 const SPAN_CACHE_MAX: usize = 100_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum DiffViewMode {
+    SideBySide,
+    Unified,
+}
+
+impl Default for DiffViewMode {
+    fn default() -> Self {
+        Self::SideBySide
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -29,6 +41,10 @@ pub struct Row {
     pub l: Option<usize>,
     pub r: Option<usize>,
     pub kind: Kind,
+    /// Número de línea (base 1) del bloque equivalente en el archivo opuesto.
+    pub moved_peer_line: Option<usize>,
+    /// La fila forma parte de un bloque que se ha movido de sitio.
+    pub is_moved: bool,
 }
 
 /// Elemento visible de la lista: una fila, o un tramo de filas iguales ocultas.
@@ -293,6 +309,18 @@ pub struct DiffView {
     pub context: usize,
     /// Ajustar las líneas largas al ancho del panel (word wrap).
     pub wrap: bool,
+    /// Disposición de la vista: dos paneles o una única columna unificada.
+    pub view_mode: DiffViewMode,
+    /// Colapsar los tramos largos de líneas idénticas.
+    pub fold_unchanged: bool,
+    /// Líneas de contexto que se conservan visibles en cada extremo de un pliegue.
+    pub fold_context: usize,
+    /// Pliegues que el usuario ha expandido explícitamente.
+    pub expanded_folds: HashSet<usize>,
+    /// Mostrar glifos para espacios y tabulaciones.
+    pub show_whitespace: bool,
+    /// Detectar bloques de líneas movidos de sitio.
+    pub detect_moved: bool,
     /// Desplazamiento horizontal compartido por ambos paneles (en píxeles).
     pub h_off: f32,
     /// Mayor número de celdas por línea de cada lado (para el ancho del desplazamiento horizontal).
