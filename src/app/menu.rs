@@ -88,7 +88,6 @@ impl App {
                 }
             }
         }
-
     }
 
     /// Barra de herramientas contextual del IDE: acciones primarias y filtros

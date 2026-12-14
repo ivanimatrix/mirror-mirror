@@ -100,7 +100,11 @@ pub(crate) fn run() -> eframe::Result<()> {
             if changed {
                 let _ = preferences.save();
             }
-            apply_theme(&cc.egui_ctx, preferences.theme_mode, preferences.density_mode);
+            apply_theme(
+                &cc.egui_ctx,
+                preferences.theme_mode,
+                preferences.density_mode,
+            );
             Ok(Box::new(App::with_preferences(preferences)))
         }),
     )

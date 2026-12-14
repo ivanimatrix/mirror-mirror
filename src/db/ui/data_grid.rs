@@ -498,18 +498,19 @@ impl DataGridState {
 fn paint_status(ui: &mut Ui, diff: &RowDiff) {
     let palette = grid_palette(ui);
     let (glyph, label, color, background) = match diff {
-        RowDiff::LeftOnly(_) => {
-            ("-", "Solo izquierda", palette.diff_del_fg, palette.diff_del_bg)
-        }
-        RowDiff::RightOnly(_) => {
-            ("+", "Solo derecha", palette.diff_add_fg, palette.diff_add_bg)
-        }
-        RowDiff::Modified { .. } => (
-            "M",
-            "Modificada",
-            palette.diff_mod_fg,
-            palette.diff_mod_bg,
+        RowDiff::LeftOnly(_) => (
+            "-",
+            "Solo izquierda",
+            palette.diff_del_fg,
+            palette.diff_del_bg,
         ),
+        RowDiff::RightOnly(_) => (
+            "+",
+            "Solo derecha",
+            palette.diff_add_fg,
+            palette.diff_add_bg,
+        ),
+        RowDiff::Modified { .. } => ("M", "Modificada", palette.diff_mod_fg, palette.diff_mod_bg),
     };
     egui::Frame::none()
         .fill(background)
@@ -562,11 +563,7 @@ fn paint_cell(
                                 .color(palette.diff_del_fg),
                         );
                     }
-                    ui.label(
-                        RichText::new("→")
-                            .size(10.5)
-                            .color(palette.text_muted),
-                    );
+                    ui.label(RichText::new("→").size(10.5).color(palette.text_muted));
                     if let Some(value) = right_value {
                         ui.label(
                             RichText::new(format_value(value, &column.right_type))

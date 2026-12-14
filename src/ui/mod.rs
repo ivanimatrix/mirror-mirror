@@ -4,9 +4,7 @@ pub mod theme;
 
 pub use theme::{DensityMetrics, DensityMode, ThemeMode, ThemePalette};
 
-use eframe::egui::{
-    self, Align, Align2, Layout, Margin, RichText, Rounding, Stroke, Ui,
-};
+use eframe::egui::{self, Align, Align2, Layout, Margin, RichText, Rounding, Stroke, Ui};
 
 /// Cabecera unificada de modal (34 px): icono, título y botón cerrar `×`.
 fn ide_modal_header(ui: &mut Ui, palette: &ThemePalette, title: &str, close: &mut bool) {
@@ -34,9 +32,7 @@ fn ide_modal_header(ui: &mut Ui, palette: &ThemePalette, title: &str, close: &mu
                     let resp = ui
                         .add(
                             egui::Button::new(
-                                RichText::new("×")
-                                    .size(14.0)
-                                    .color(palette.text_muted),
+                                RichText::new("×").size(14.0).color(palette.text_muted),
                             )
                             .frame(false),
                         )

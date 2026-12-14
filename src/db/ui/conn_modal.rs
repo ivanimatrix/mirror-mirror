@@ -484,7 +484,8 @@ impl ConnModal {
                             });
                         });
                     });
-            });
+            },
+        );
 
         if !open || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             return ConnAction::Cancel;

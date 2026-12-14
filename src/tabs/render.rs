@@ -49,9 +49,16 @@ pub(super) fn side_panel(
         .or_else(|| info.map(|i| i.eol))
         .map(|e| e.label())
         .unwrap_or_else(|| "—".to_string());
-    if let Some(ch) =
-        pane_header(ui, title, f, syntax.as_deref(), remote_profiles, dirty, info, &eol)
-    {
+    if let Some(ch) = pane_header(
+        ui,
+        title,
+        f,
+        syntax.as_deref(),
+        remote_profiles,
+        dirty,
+        info,
+        &eol,
+    ) {
         out.change = Some(ch);
     }
 
@@ -279,26 +286,26 @@ pub(super) fn pane_header(
                     );
                 }
                 ui.menu_button("Cambiar archivo", |ui| {
-            if ui.button("Elegir archivo local…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().pick_file() {
-                    out = Some(FileChange::Local(p));
-                }
-                ui.close_menu();
-            }
-            if f.spec.is_remote() && ui.button("Ruta en el servidor…").clicked() {
-                out = Some(FileChange::Server);
-                ui.close_menu();
-            }
-            if !sites.is_empty() {
-                ui.separator();
-                ui.menu_button("Desde un sitio guardado", |ui| {
-                    for (i, site) in sites.iter().enumerate() {
-                        let kind = match site.kind.as_str() {
-                            "sftp" => "SFTP",
-                            "ftp" => "FTP",
-                            _ => "local",
-                        };
-                        if ui
+                    if ui.button("Elegir archivo local…").clicked() {
+                        if let Some(p) = rfd::FileDialog::new().pick_file() {
+                            out = Some(FileChange::Local(p));
+                        }
+                        ui.close_menu();
+                    }
+                    if f.spec.is_remote() && ui.button("Ruta en el servidor…").clicked() {
+                        out = Some(FileChange::Server);
+                        ui.close_menu();
+                    }
+                    if !sites.is_empty() {
+                        ui.separator();
+                        ui.menu_button("Desde un sitio guardado", |ui| {
+                            for (i, site) in sites.iter().enumerate() {
+                                let kind = match site.kind.as_str() {
+                                    "sftp" => "SFTP",
+                                    "ftp" => "FTP",
+                                    _ => "local",
+                                };
+                                if ui
                             .button(format!("{} ({kind})", site.name))
                             .on_hover_text(
                                 "Pide la ruta del archivo en este sitio y lo carga en este lado",
@@ -308,9 +315,9 @@ pub(super) fn pane_header(
                             out = Some(FileChange::Site(i));
                             ui.close_menu();
                         }
+                            }
+                        });
                     }
-                });
-            }
                 });
                 // Derecha de la cabecera: codificación | saltos | lenguaje.
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

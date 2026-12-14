@@ -39,7 +39,6 @@ impl StructNode {
             Self::Leaf(v) => v.clone(),
         }
     }
-
 }
 
 /// Parsea un documento estructurado a su árbol de nodos.
@@ -56,8 +55,7 @@ pub fn parse_node(text: &str, kind: StructuredKind) -> Result<StructNode, String
             Ok(StructNode::from_json(&j))
         }
         StructuredKind::Toml => {
-            let v: toml::Value =
-                toml::from_str(text).map_err(|e| format!("TOML inválido: {e}"))?;
+            let v: toml::Value = toml::from_str(text).map_err(|e| format!("TOML inválido: {e}"))?;
             let j = crate::structured_diff::toml_to_json(v);
             Ok(StructNode::from_json(&j))
         }
@@ -74,7 +72,11 @@ fn xml_node(text: &str) -> Result<StructNode, String> {
     let mut root: Option<StructNode> = None;
     for token in markup_tokens(text, false)? {
         match token {
-            MarkupToken::Start { name, attributes, self_closing } => {
+            MarkupToken::Start {
+                name,
+                attributes,
+                self_closing,
+            } => {
                 let mut entries: Vec<(String, StructNode)> = attributes
                     .into_iter()
                     .map(|(k, v)| {
@@ -233,7 +235,11 @@ fn diff_at(path: &str, l: &StructNode, r: &StructNode) -> NodeDiff {
             let has_changes = children.iter().any(|c| c.kind != NodeKind::Unchanged);
             NodeDiff {
                 path: path.to_string(),
-                kind: if has_changes { NodeKind::Changed } else { NodeKind::Unchanged },
+                kind: if has_changes {
+                    NodeKind::Changed
+                } else {
+                    NodeKind::Unchanged
+                },
                 left: Some(l.summary()),
                 right: Some(r.summary()),
                 children,
@@ -245,7 +251,11 @@ fn diff_at(path: &str, l: &StructNode, r: &StructNode) -> NodeDiff {
             let has_changes = children.iter().any(|c| c.kind != NodeKind::Unchanged);
             NodeDiff {
                 path: path.to_string(),
-                kind: if has_changes { NodeKind::Changed } else { NodeKind::Unchanged },
+                kind: if has_changes {
+                    NodeKind::Changed
+                } else {
+                    NodeKind::Unchanged
+                },
                 left: Some(l.summary()),
                 right: Some(r.summary()),
                 children,
@@ -254,7 +264,11 @@ fn diff_at(path: &str, l: &StructNode, r: &StructNode) -> NodeDiff {
         }
         (StructNode::Leaf(x), StructNode::Leaf(y)) => NodeDiff {
             path: path.to_string(),
-            kind: if x == y { NodeKind::Unchanged } else { NodeKind::Changed },
+            kind: if x == y {
+                NodeKind::Unchanged
+            } else {
+                NodeKind::Changed
+            },
             left: Some(x.clone()),
             right: Some(y.clone()),
             children: vec![],
@@ -343,7 +357,11 @@ fn diff_array(path: &str, a: &[StructNode], b: &[StructNode]) -> Vec<NodeDiff> {
         let sb: Vec<String> = b.iter().map(canonical).collect();
         for op in similar::capture_diff_slices(similar::Algorithm::Myers, &sa, &sb) {
             match op {
-                similar::DiffOp::Equal { old_index, new_index, len } => {
+                similar::DiffOp::Equal {
+                    old_index,
+                    new_index,
+                    len,
+                } => {
                     for k in 0..len {
                         out.push(diff_at(
                             &format!("{path}[{}]", old_index + k),
@@ -352,7 +370,9 @@ fn diff_array(path: &str, a: &[StructNode], b: &[StructNode]) -> Vec<NodeDiff> {
                         ));
                     }
                 }
-                similar::DiffOp::Delete { old_index, old_len, .. } => {
+                similar::DiffOp::Delete {
+                    old_index, old_len, ..
+                } => {
                     for k in 0..old_len {
                         out.push(subtree(
                             &format!("{path}[{}]", old_index + k),
@@ -361,7 +381,9 @@ fn diff_array(path: &str, a: &[StructNode], b: &[StructNode]) -> Vec<NodeDiff> {
                         ));
                     }
                 }
-                similar::DiffOp::Insert { new_index, new_len, .. } => {
+                similar::DiffOp::Insert {
+                    new_index, new_len, ..
+                } => {
                     for k in 0..new_len {
                         out.push(subtree(
                             &format!("{path}[{}]", new_index + k),
@@ -370,7 +392,12 @@ fn diff_array(path: &str, a: &[StructNode], b: &[StructNode]) -> Vec<NodeDiff> {
                         ));
                     }
                 }
-                similar::DiffOp::Replace { old_index, old_len, new_index, new_len } => {
+                similar::DiffOp::Replace {
+                    old_index,
+                    old_len,
+                    new_index,
+                    new_len,
+                } => {
                     let common = old_len.min(new_len);
                     for k in 0..common {
                         out.push(diff_at(
@@ -542,7 +569,10 @@ mod tests {
         let b = r#"<raiz a="2"><hijo>texto</hijo></raiz>"#;
         let d = diff_texts(a, b, "a.xml", "b.xml").unwrap();
         assert_eq!(find(&d, "$.raiz.@a").unwrap().kind, NodeKind::Changed);
-        assert_eq!(find(&d, "$.raiz.hijo.#text").unwrap().kind, NodeKind::Unchanged);
+        assert_eq!(
+            find(&d, "$.raiz.hijo.#text").unwrap().kind,
+            NodeKind::Unchanged
+        );
     }
 
     #[test]

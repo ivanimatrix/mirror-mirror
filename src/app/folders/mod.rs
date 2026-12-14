@@ -116,7 +116,10 @@ impl App {
                     .hint_text("Filtrar por nombre o ruta…"),
             );
             if !vstate.query.is_empty()
-                && ui.small_button("×").on_hover_text("Quitar búsqueda").clicked()
+                && ui
+                    .small_button("×")
+                    .on_hover_text("Quitar búsqueda")
+                    .clicked()
             {
                 vstate.query.clear();
             }
@@ -127,7 +130,9 @@ impl App {
                     "Plan de sincronización…",
                     !self.busy() && self.spec_l.is_some() && self.spec_r.is_some(),
                 )
-                .on_hover_text("Simula (dry-run) y aplica cambios entre los dos lados (Ctrl+Mayús+S)")
+                .on_hover_text(
+                    "Simula (dry-run) y aplica cambios entre los dos lados (Ctrl+Mayús+S)",
+                )
                 .clicked()
                 {
                     sync_plan = true;
@@ -571,9 +576,7 @@ impl App {
         let hist_id = egui::Id::new(("ide_path_hist", left));
         let idx_id = egui::Id::new(("ide_path_hist_idx", left));
         let mut hist: Vec<String> = ui.ctx().data(|d| d.get_temp(hist_id).unwrap_or_default());
-        let mut idx: usize = ui
-            .ctx()
-            .data(|d| d.get_temp(idx_id).unwrap_or(usize::MAX));
+        let mut idx: usize = ui.ctx().data(|d| d.get_temp(idx_id).unwrap_or(usize::MAX));
         let (mut back, mut fwd, mut refresh, mut browse, mut list) =
             (false, false, false, false, false);
         let mut commit: Option<String> = None;
@@ -620,7 +623,11 @@ impl App {
                     {
                         refresh = true;
                     }
-                    let cfg = if left { &mut self.cfg_l } else { &mut self.cfg_r };
+                    let cfg = if left {
+                        &mut self.cfg_l
+                    } else {
+                        &mut self.cfg_r
+                    };
                     let path = if remote {
                         &mut cfg.remote_path
                     } else {
@@ -665,7 +672,11 @@ impl App {
                 idx + 1
             };
             if let Some(p) = hist.get(idx).cloned() {
-                let cfg = if left { &mut self.cfg_l } else { &mut self.cfg_r };
+                let cfg = if left {
+                    &mut self.cfg_l
+                } else {
+                    &mut self.cfg_r
+                };
                 if remote {
                     cfg.remote_path = p;
                 } else {
@@ -698,7 +709,11 @@ impl App {
             if remote {
                 self.open_remote_browse(left, &ctx);
             } else if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                let cfg = if left { &mut self.cfg_l } else { &mut self.cfg_r };
+                let cfg = if left {
+                    &mut self.cfg_l
+                } else {
+                    &mut self.cfg_r
+                };
                 cfg.path = p.display().to_string();
                 cfg.kind = SrcKind::Local;
                 cfg.site_just_loaded = false;
@@ -797,7 +812,10 @@ impl App {
                         let st = Stroke::new(1.4_f32, col);
                         if open_dir {
                             p.line_segment([pos2(x0, cy - 1.5), pos2(x0 + 3.5, cy + 2.0)], st);
-                            p.line_segment([pos2(x0 + 3.5, cy + 2.0), pos2(x0 + 7.0, cy - 1.5)], st);
+                            p.line_segment(
+                                [pos2(x0 + 3.5, cy + 2.0), pos2(x0 + 7.0, cy - 1.5)],
+                                st,
+                            );
                         } else {
                             p.line_segment([pos2(x0 + 1.5, cy - 3.5), pos2(x0 + 5.0, cy)], st);
                             p.line_segment([pos2(x0 + 5.0, cy), pos2(x0 + 1.5, cy + 3.5)], st);

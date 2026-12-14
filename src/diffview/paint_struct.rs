@@ -65,9 +65,11 @@ fn paint_tree(ui: &mut Ui, tree: &NodeDiff, palette: &crate::ui::ThemePalette) {
         ui.label(RichText::new(format!("-{r}")).color(palette.diff_del_fg));
         ui.label(RichText::new(format!("≠{c}")).color(palette.diff_mod_fg));
         ui.label(
-            RichText::new("nodos · vista estructural de solo lectura · clic para expandir/contraer")
-                .weak()
-                .size(12.0),
+            RichText::new(
+                "nodos · vista estructural de solo lectura · clic para expandir/contraer",
+            )
+            .weak()
+            .size(12.0),
         );
     });
     ui.add_space(2.0);
@@ -90,7 +92,9 @@ fn paint_node(ui: &mut Ui, node: &NodeDiff, palette: &crate::ui::ThemePalette) {
                 node.right.as_deref().unwrap_or("∅")
             ),
             NodeKind::Added => format!("{marker} {label}: {}", node.right.as_deref().unwrap_or("")),
-            NodeKind::Removed => format!("{marker} {label}: {}", node.left.as_deref().unwrap_or("")),
+            NodeKind::Removed => {
+                format!("{marker} {label}: {}", node.left.as_deref().unwrap_or(""))
+            }
             NodeKind::Unchanged => format!("{label}: {}", node.left.as_deref().unwrap_or("")),
         };
         let mut rich = RichText::new(text).monospace().size(12.5).color(color);
@@ -101,11 +105,7 @@ fn paint_node(ui: &mut Ui, node: &NodeDiff, palette: &crate::ui::ThemePalette) {
         resp.on_hover_text(&node.path);
         return;
     }
-    let summary = node
-        .right
-        .as_deref()
-        .or(node.left.as_deref())
-        .unwrap_or("");
+    let summary = node.right.as_deref().or(node.left.as_deref()).unwrap_or("");
     let head = format!("{marker} {label} {summary}");
     let rich = RichText::new(head).monospace().size(12.5).color(color);
     let resp = egui::CollapsingHeader::new(rich)
@@ -181,11 +181,7 @@ fn paint_csv(ui: &mut Ui, d: &mut DiffView, palette: &crate::ui::ThemePalette) {
             for (i, col) in cd.columns.iter().enumerate() {
                 header.col(|ui| {
                     if cd.key_cols.contains(&i) {
-                        ui.label(
-                            RichText::new("🔑")
-                                .size(10.0)
-                                .color(palette.accent),
-                        );
+                        ui.label(RichText::new("🔑").size(10.0).color(palette.accent));
                     }
                     ui.strong(RichText::new(col).size(11.0));
                 });
@@ -217,22 +213,17 @@ fn paint_csv(ui: &mut Ui, d: &mut DiffView, palette: &crate::ui::ThemePalette) {
                         let rv = r.right.as_ref().and_then(|v| v.get(i)).map(String::as_str);
                         let kind = r.cells.get(i).copied().unwrap_or(CellKind::Same);
                         let (text, color) = match kind {
-                            CellKind::Same => (
-                                lv.or(rv).unwrap_or("").to_string(),
-                                palette.text_primary,
-                            ),
+                            CellKind::Same => {
+                                (lv.or(rv).unwrap_or("").to_string(), palette.text_primary)
+                            }
                             CellKind::Changed => (
                                 format!("{} → {}", lv.unwrap_or("∅"), rv.unwrap_or("∅")),
                                 palette.diff_mod_fg,
                             ),
-                            CellKind::Added => (
-                                rv.unwrap_or("").to_string(),
-                                palette.diff_add_fg,
-                            ),
-                            CellKind::Removed => (
-                                lv.unwrap_or("").to_string(),
-                                palette.diff_del_fg,
-                            ),
+                            CellKind::Added => (rv.unwrap_or("").to_string(), palette.diff_add_fg),
+                            CellKind::Removed => {
+                                (lv.unwrap_or("").to_string(), palette.diff_del_fg)
+                            }
                         };
                         ui.label(RichText::new(text).monospace().size(12.0).color(color));
                     });

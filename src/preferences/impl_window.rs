@@ -109,7 +109,8 @@ impl App {
                         }
                     });
                 });
-            });
+            },
+        );
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             close = true;
         }

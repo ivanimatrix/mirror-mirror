@@ -249,7 +249,8 @@ impl App {
                             ui.add_space(4.0);
                         }
                     });
-            });
+            },
+        );
 
         if close || !open {
             self.vault_open = false;

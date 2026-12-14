@@ -87,4 +87,3 @@ pub(crate) fn apply_theme(
     // cierre, cambio de tamaño ni transiciones internas.
     ctx.style_mut(|s| s.animation_time = 0.0);
 }
-

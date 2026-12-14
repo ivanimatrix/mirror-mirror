@@ -280,15 +280,11 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             // Disquete: contorno del cuerpo, pestaña superior y etiqueta.
             let body = Rect::from_center_size(c, vec2(1.5 * s, 1.5 * s));
             p.rect_stroke(body, 0.1 * s, Stroke::new((s * 0.18).max(1.1), color));
-            let shutter = Rect::from_min_size(
-                pos2(c.x - 0.4 * s, c.y - 0.72 * s),
-                vec2(0.8 * s, 0.5 * s),
-            );
+            let shutter =
+                Rect::from_min_size(pos2(c.x - 0.4 * s, c.y - 0.72 * s), vec2(0.8 * s, 0.5 * s));
             p.rect_filled(shutter, 0.04 * s, color);
-            let label = Rect::from_min_size(
-                pos2(c.x - 0.5 * s, c.y + 0.25 * s),
-                vec2(1.0 * s, 0.45 * s),
-            );
+            let label =
+                Rect::from_min_size(pos2(c.x - 0.5 * s, c.y + 0.25 * s), vec2(1.0 * s, 0.45 * s));
             p.rect_stroke(label, 0.04 * s, Stroke::new((s * 0.16).max(1.0), color));
         }
         Icon::PanelOpen => {

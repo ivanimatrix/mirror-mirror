@@ -103,9 +103,8 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label("Ruta:");
                     let w = (ui.available_width() - 60.0).max(120.0);
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut b.path_edit).desired_width(w),
-                    );
+                    let resp =
+                        ui.add(egui::TextEdit::singleline(&mut b.path_edit).desired_width(w));
                     if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         nav = Some(b.path_edit.trim().to_string());
                     }
@@ -155,10 +154,8 @@ impl App {
                         if can_up {
                             let resp = ui
                                 .horizontal(|ui| {
-                                    let (icon_rect, _) = ui.allocate_exact_size(
-                                        vec2(18.0, 18.0),
-                                        Sense::hover(),
-                                    );
+                                    let (icon_rect, _) =
+                                        ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                                     paint_icon(ui.painter(), icon_rect, Icon::ArrowU, dim);
                                     ui.selectable_label(false, "..")
                                 })
@@ -174,10 +171,8 @@ impl App {
                             let selected = b.selected.as_deref() == Some(name.as_str());
                             let resp = ui
                                 .horizontal(|ui| {
-                                    let (icon_rect, _) = ui.allocate_exact_size(
-                                        vec2(18.0, 18.0),
-                                        Sense::hover(),
-                                    );
+                                    let (icon_rect, _) =
+                                        ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                                     let (icon, color) = if is_dir {
                                         (Icon::FolderClosed, Color32::from_rgb(222, 174, 68))
                                     } else {
@@ -233,7 +228,8 @@ impl App {
                     .weak()
                     .size(11.5),
                 );
-            });
+            },
+        );
 
         if let Some(p) = nav {
             b.path = p;
@@ -355,7 +351,8 @@ impl App {
                         close = true;
                     }
                 });
-            });
+            },
+        );
 
         if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             // No hacer nada, ya se cerró

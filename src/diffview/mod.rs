@@ -15,36 +15,30 @@ const HISTORY_MAX_BYTES: usize = 64 * 1024 * 1024;
 /// Entradas máximas de la caché de resaltado por línea.
 const SPAN_CACHE_MAX: usize = 100_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// Segmentos intralínea cacheados para un par de líneas.
+type IntraCache =
+    HashMap<(u64, u64), (Arc<Vec<intraline::DiffSpan>>, Arc<Vec<intraline::DiffSpan>>)>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DiffViewMode {
+    #[default]
     SideBySide,
     Unified,
     /// Una sola columna compacta: solo diferencias, con contexto plegable.
     Inline,
 }
 
-impl Default for DiffViewMode {
-    fn default() -> Self {
-        Self::SideBySide
-    }
-}
-
 /// Estrategia de comparación de líneas. La selección del algoritmo está
 /// desacoplada del alineamiento de bloques modificados y de la presentación.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DiffAlgorithm {
     /// Predeterminado: rápido y con diffs legibles (imara-diff).
+    #[default]
     Histogram,
     /// Alternativa general de diff mínimo (imara-diff).
     Myers,
     /// Anclajes en líneas únicas: útil en refactorizaciones y bloques reordenados.
     Patience,
-}
-
-impl Default for DiffAlgorithm {
-    fn default() -> Self {
-        Self::Histogram
-    }
 }
 
 impl DiffAlgorithm {
@@ -356,9 +350,7 @@ pub struct DiffView {
     /// Algoritmo de comparación de líneas (no afecta al alineamiento interno).
     pub algorithm: DiffAlgorithm,
     /// Caché de segmentos intralínea por par de contenidos (bajo demanda).
-    intra_cache: std::cell::RefCell<
-        HashMap<(u64, u64), (Arc<Vec<intraline::DiffSpan>>, Arc<Vec<intraline::DiffSpan>>)>,
-    >,
+    intra_cache: std::cell::RefCell<IntraCache>,
     /// Comparación de fondo en curso (archivos grandes).
     pending_diff: Option<engine::PendingDiff>,
     /// Señal de cancelación de la comparación de fondo actual.
@@ -432,10 +424,8 @@ impl DiffView {
         let mut count = 0usize;
         let mut prev = false;
         for row in &self.rows {
-            let source = row.is_moved
-                && row.moved_peer_line.is_some()
-                && row.l.is_some()
-                && row.r.is_none();
+            let source =
+                row.is_moved && row.moved_peer_line.is_some() && row.l.is_some() && row.r.is_none();
             if source && !prev {
                 count += 1;
             }

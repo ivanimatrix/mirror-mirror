@@ -17,7 +17,11 @@ fn paint_tab_bg(
             egui::Stroke::new(2.0_f32, palette.accent),
         );
     } else {
-        let fill = if hovered { palette.bg_elevated } else { palette.bg_chrome };
+        let fill = if hovered {
+            palette.bg_elevated
+        } else {
+            palette.bg_chrome
+        };
         p.rect_filled(rect, 0.0, fill);
         p.vline(
             rect.right() - 0.5,
@@ -28,11 +32,7 @@ fn paint_tab_bg(
 }
 
 /// Color del texto de una pestaña según su estado.
-fn tab_text_color(
-    palette: &crate::ui::ThemePalette,
-    selected: bool,
-    hovered: bool,
-) -> Color32 {
+fn tab_text_color(palette: &crate::ui::ThemePalette, selected: bool, hovered: bool) -> Color32 {
     if selected {
         palette.text_primary
     } else if hovered {
@@ -98,12 +98,20 @@ impl App {
             });
             // Tooltip con las carpetas actualmente comparadas
             if let (Some(left), Some(right)) = (&self.spec_l, &self.spec_r) {
-                folder_resp
-                    .clone()
-                    .on_hover_text(format!("{}\n{}", left.describe(), right.describe()));
+                folder_resp.clone().on_hover_text(format!(
+                    "{}\n{}",
+                    left.describe(),
+                    right.describe()
+                ));
             }
             let selected = self.active == 0;
-            paint_tab_bg(ui.painter(), folder_rect, &palette, selected, folder_resp.hovered());
+            paint_tab_bg(
+                ui.painter(),
+                folder_rect,
+                &palette,
+                selected,
+                folder_resp.hovered(),
+            );
             if folder_resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -175,7 +183,13 @@ impl App {
                 }
 
                 let selected = self.active == idx;
-                paint_tab_bg(ui.painter(), tab_rect, &palette, selected, tab_resp.hovered());
+                paint_tab_bg(
+                    ui.painter(),
+                    tab_rect,
+                    &palette,
+                    selected,
+                    tab_resp.hovered(),
+                );
                 let fg = tab_text_color(&palette, selected, tab_resp.hovered());
 
                 // Icono del tipo de sesión: archivo o rama de git.
@@ -229,7 +243,11 @@ impl App {
             // ── Botón «+»: abrir una nueva comparación de archivos ──
             ui.add_space(4.0);
             if ui
-                .add(egui::Button::new(RichText::new("+").size(14.0)).small().frame(false))
+                .add(
+                    egui::Button::new(RichText::new("+").size(14.0))
+                        .small()
+                        .frame(false),
+                )
                 .on_hover_text("Comparar archivos nuevos…")
                 .clicked()
             {
@@ -239,11 +257,7 @@ impl App {
             // ── Controles globales a la derecha ──
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                if ui
-                    .small_button("?")
-                    .on_hover_text("Ayuda")
-                    .clicked()
-                {
+                if ui.small_button("?").on_hover_text("Ayuda").clicked() {
                     self.show_help = true;
                 }
                 if crate::icons::icon_only(ui, Icon::Gear, "Preferencias").clicked() {
@@ -257,12 +271,12 @@ impl App {
                     .width(96.0)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut d, crate::ui::DensityMode::Compact, "Compacta");
-                        ui.selectable_value(&mut d, crate::ui::DensityMode::Balanced, "Equilibrada");
                         ui.selectable_value(
                             &mut d,
-                            crate::ui::DensityMode::Comfortable,
-                            "Cómoda",
+                            crate::ui::DensityMode::Balanced,
+                            "Equilibrada",
                         );
+                        ui.selectable_value(&mut d, crate::ui::DensityMode::Comfortable, "Cómoda");
                     });
                 if d != self.density_mode {
                     density_pick = Some(d);
@@ -291,13 +305,21 @@ impl App {
                     p,
                     Rect::from_center_size(dark_half.center(), vec2(11.0, 11.0)),
                     Icon::Moon,
-                    if dark { palette.text_primary } else { palette.text_muted },
+                    if dark {
+                        palette.text_primary
+                    } else {
+                        palette.text_muted
+                    },
                 );
                 crate::icons::paint_icon(
                     p,
                     Rect::from_center_size(light_half.center(), vec2(11.0, 11.0)),
                     Icon::Sun,
-                    if dark { palette.text_muted } else { palette.text_primary },
+                    if dark {
+                        palette.text_muted
+                    } else {
+                        palette.text_primary
+                    },
                 );
                 if seg_resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

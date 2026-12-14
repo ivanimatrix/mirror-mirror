@@ -77,7 +77,9 @@ impl App {
         let mut recompare = false;
         let mut toggle_ro = false;
         let ro_id = egui::Id::new(("diff_read_only", tab_id));
-        let read_only = ui.ctx().data(|d| d.get_temp::<bool>(ro_id).unwrap_or(false));
+        let read_only = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(ro_id).unwrap_or(false));
         let mut meta_act: Option<MetaAct> = None;
         let mut act = DiffAction::default();
         let (mut out_l, mut out_r) = (SideOut::default(), SideOut::default());
@@ -641,8 +643,7 @@ impl App {
             }
         }
         if toggle_ro {
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(ro_id, !read_only));
+            ui.ctx().data_mut(|d| d.insert_temp(ro_id, !read_only));
         }
         // Resaltado de sintaxis en segundo plano para la vista alineada.
         if hl_stale {

@@ -20,7 +20,11 @@ fn motor_archivos_vacios_y_de_una_linea() {
     assert_eq!(d.rows.len(), 1);
     assert_eq!((d.added, d.removed), (0, 0));
     let d = DiffView::from_texts("", "uno\n", true, true, true);
-    assert_eq!(d.added + d.removed, 2, "vacío → contenido es una diferencia");
+    assert_eq!(
+        d.added + d.removed,
+        2,
+        "vacío → contenido es una diferencia"
+    );
     let d = DiffView::from_texts("uno\n", "", true, true, true);
     assert_eq!(d.added + d.removed, 2);
     let d = DiffView::from_texts("uno\n", "uno\n", true, true, true);
@@ -515,8 +519,14 @@ fn las_flechas_sobreviven_al_traspaso_de_un_bloque() {
         .iter()
         .map(|&(_, h, to_right)| (h, to_right))
         .collect();
-    assert!(botones.contains(&(0, true)), "falta flecha → del bloque 0: {botones:?}");
-    assert!(botones.contains(&(1, true)), "falta flecha → del bloque 1: {botones:?}");
+    assert!(
+        botones.contains(&(0, true)),
+        "falta flecha → del bloque 0: {botones:?}"
+    );
+    assert!(
+        botones.contains(&(1, true)),
+        "falta flecha → del bloque 1: {botones:?}"
+    );
 
     // Clic en la flecha → del bloque 0.
     let Some(&(r, _, _)) = d
@@ -544,7 +554,11 @@ fn las_flechas_sobreviven_al_traspaso_de_un_bloque() {
             },
         ],
     );
-    assert_eq!(act.hunk, Some((0, true)), "el clic debe devolver la acción de fusionar");
+    assert_eq!(
+        act.hunk,
+        Some((0, true)),
+        "el clic debe devolver la acción de fusionar"
+    );
     d.apply_hunk(0, true);
 
     // El primer bloque se resolvió; el segundo sigue con sus flechas.
@@ -592,7 +606,10 @@ fn las_flechas_sobreviven_al_traspaso_de_un_bloque() {
     );
     assert!(act.hunk.is_some(), "debe poder fusionar el bloque restante");
     d.apply_hunk(act.hunk.unwrap().0, act.hunk.unwrap().1);
-    assert!(d.hunks.is_empty(), "sin diferencias tras pasar ambos bloques");
+    assert!(
+        d.hunks.is_empty(),
+        "sin diferencias tras pasar ambos bloques"
+    );
     assert_eq!(d.buf_l, d.buf_r, "ambos lados quedan iguales");
 }
 
@@ -620,16 +637,14 @@ fn las_flechas_sobreviven_en_solo_diferencias() {
         act
     };
 
-    let click = |d: &mut DiffView, run: &mut dyn FnMut(&mut DiffView, Vec<egui::Event>) -> DiffAction,
+    let click = |d: &mut DiffView,
+                 run: &mut dyn FnMut(&mut DiffView, Vec<egui::Event>) -> DiffAction,
                  h: usize|
      -> Option<(usize, bool)> {
-        let Some(&(r, _, _)) = d
+        let &(r, _, _) = d
             .dbg_merge_buttons
             .iter()
-            .find(|&&(_, hh, to_right)| hh == h && to_right)
-        else {
-            return None;
-        };
+            .find(|&&(_, hh, to_right)| hh == h && to_right)?;
         let c = r.center();
         let act = run(
             d,
@@ -652,7 +667,10 @@ fn las_flechas_sobreviven_en_solo_diferencias() {
     };
 
     let _ = run(&mut d, vec![]);
-    assert!(click(&mut d, &mut run, 0).is_some(), "flecha del bloque 0 en solo diferencias");
+    assert!(
+        click(&mut d, &mut run, 0).is_some(),
+        "flecha del bloque 0 en solo diferencias"
+    );
     d.apply_hunk(0, true);
     assert_eq!(d.hunks.len(), 1);
     let _ = run(&mut d, vec![]);
@@ -686,7 +704,11 @@ fn las_flechas_sobreviven_a_escribir_tras_traspasar() {
     d.set_caret(true, 0, 4, false);
     d.insert_text("\nextra", 0.0);
     d.refresh_diff();
-    assert!(d.hunks.len() >= 1, "sigue habiendo diferencias: {:?}", d.hunks);
+    assert!(
+        !d.hunks.is_empty(),
+        "sigue habiendo diferencias: {:?}",
+        d.hunks
+    );
     let ctx = egui::Context::default();
     let raw = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
@@ -741,7 +763,7 @@ fn las_flechas_sobreviven_a_altas_bajas_y_al_deshacer() {
 
     // Pasar el primer bloque a la derecha.
     d.apply_hunk(0, true);
-    assert!(d.hunks.len() >= 1, "quedan bloques: {:?}", d.hunks);
+    assert!(!d.hunks.is_empty(), "quedan bloques: {:?}", d.hunks);
     let _ = run(&mut d, vec![]);
     assert!(
         !d.dbg_merge_buttons.is_empty(),
@@ -829,21 +851,33 @@ fn unified_e_inline_fusionan_bloques() {
             .iter()
             .map(|&(_, h, tr)| (h, tr))
             .collect();
-        assert!(botones.contains(&(0, true)), "falta flecha del bloque 0 en {mode:?}: {botones:?}");
-        assert!(botones.contains(&(1, true)), "falta flecha del bloque 1 en {mode:?}: {botones:?}");
-        let Some(&(r, _, _)) = d
-            .dbg_merge_buttons
-            .iter()
-            .find(|&&(_, h, tr)| h == 0 && tr)
-        else {
+        assert!(
+            botones.contains(&(0, true)),
+            "falta flecha del bloque 0 en {mode:?}: {botones:?}"
+        );
+        assert!(
+            botones.contains(&(1, true)),
+            "falta flecha del bloque 1 en {mode:?}: {botones:?}"
+        );
+        let Some(&(r, _, _)) = d.dbg_merge_buttons.iter().find(|&&(_, h, tr)| h == 0 && tr) else {
             panic!("sin flecha del bloque 0 en {mode:?}");
         };
         let c = r.center();
         let act = run(
             &mut d,
             vec![
-                egui::Event::PointerButton { pos: c, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() },
-                egui::Event::PointerButton { pos: c, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() },
+                egui::Event::PointerButton {
+                    pos: c,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+                egui::Event::PointerButton {
+                    pos: c,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
             ],
         );
         assert_eq!(act.hunk, Some((0, true)), "clic de fusión en {mode:?}");
@@ -892,7 +926,13 @@ fn unified_edita_con_el_teclado() {
 fn unified_con_word_wrap() {
     let long_l = format!("{} alpha", "palabra ".repeat(60));
     let long_r = format!("{} beta", "palabra ".repeat(60));
-    let mut d = DiffView::from_texts(&format!("{long_l}\n"), &format!("{long_r}\n"), true, true, true);
+    let mut d = DiffView::from_texts(
+        &format!("{long_l}\n"),
+        &format!("{long_r}\n"),
+        true,
+        true,
+        true,
+    );
     d.view_mode = DiffViewMode::Unified;
     d.wrap = true;
     let ctx = egui::Context::default();
@@ -905,10 +945,19 @@ fn unified_con_word_wrap() {
             let _ = paint_diff(ui, &mut d, true, true);
         });
     });
-    let (_, _, hs) = d.col_wrap_cache.as_ref().expect("sin caché de alturas de columna");
+    let (_, _, hs) = d
+        .col_wrap_cache
+        .as_ref()
+        .expect("sin caché de alturas de columna");
     assert!(hs.len() >= 3, "línea - y línea + visibles");
-    assert!(hs[1] - hs[0] > DEFAULT_DIFF_ROW_H * 2.0, "la línea larga debe ocupar varias filas");
-    assert_eq!(d.h_off, 0.0, "con word wrap no hay desplazamiento horizontal");
+    assert!(
+        hs[1] - hs[0] > DEFAULT_DIFF_ROW_H * 2.0,
+        "la línea larga debe ocupar varias filas"
+    );
+    assert_eq!(
+        d.h_off, 0.0,
+        "con word wrap no hay desplazamiento horizontal"
+    );
 }
 
 /// Inline pliega el contexto idéntico y permite navegar entre diferencias.
@@ -1088,7 +1137,10 @@ fn comparacion_grande_es_asincrona() {
         })
         .collect();
     let mut d = DiffView::from_texts(&a, &b, true, true, true);
-    assert!(d.diff_pending(), "la comparación grande debe ir en segundo plano");
+    assert!(
+        d.diff_pending(),
+        "la comparación grande debe ir en segundo plano"
+    );
     let mut applied = false;
     for _ in 0..600 {
         if d.poll_pending_diff() {
@@ -1132,7 +1184,11 @@ fn comparacion_obsoleta_se_cancela() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(applied);
-    assert_eq!((d.added, d.removed), (1, 1), "solo la última comparación cuenta");
+    assert_eq!(
+        (d.added, d.removed),
+        (1, 1),
+        "solo la última comparación cuenta"
+    );
     // Sondeos posteriores no aplican nada obsoleto.
     assert!(!d.poll_pending_diff());
 }
@@ -1174,8 +1230,7 @@ fn diffview_bench_algoritmos() {
             DiffAlgorithm::Patience,
         ] {
             let t = std::time::Instant::now();
-            let (rows, added, removed) =
-                super::engine::compute_rows(&la, &lb, alg, false, None);
+            let (rows, added, removed) = super::engine::compute_rows(&la, &lb, alg, false, None);
             let dt = t.elapsed();
             println!(
                 "bench algoritmos n={n} cada={every} alg={alg:?} filas={} +{added} -{removed} tiempo={dt:?}",

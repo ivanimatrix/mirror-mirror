@@ -550,6 +550,7 @@ impl<'a> imara_diff::intern::TokenSource for LineSource<'a> {
     type Tokenizer = std::iter::Map<std::slice::Iter<'a, String>, fn(&'a String) -> &'a str>;
 
     fn tokenize(&self) -> Self::Tokenizer {
+        #[allow(clippy::ptr_arg)]
         fn as_str(s: &String) -> &str {
             s.as_str()
         }
@@ -620,12 +621,16 @@ pub(super) fn compute_rows(
             };
             let input =
                 imara_diff::intern::InternedInput::new(LineSource(lines_l), LineSource(lines_r));
-            imara_diff::diff(alg, &input, |before: std::ops::Range<u32>, after: std::ops::Range<u32>| {
-                changes.push((
-                    before.start as usize..before.end as usize,
-                    after.start as usize..after.end as usize,
-                ));
-            });
+            imara_diff::diff(
+                alg,
+                &input,
+                |before: std::ops::Range<u32>, after: std::ops::Range<u32>| {
+                    changes.push((
+                        before.start as usize..before.end as usize,
+                        after.start as usize..after.end as usize,
+                    ));
+                },
+            );
         }
     }
 

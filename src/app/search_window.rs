@@ -617,7 +617,8 @@ impl App {
                         }
                     });
                 });
-            });
+            },
+        );
 
         let closing = close || accept.is_some() || open_diff.is_some() || copy.is_some();
         if closing || !open {

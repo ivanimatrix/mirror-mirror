@@ -366,10 +366,7 @@ impl DbUiState {
                                     let label =
                                         format!("{} ({})", profile.name, profile.engine.name());
                                     if ui
-                                        .selectable_label(
-                                            state.profile_index == Some(index),
-                                            label,
-                                        )
+                                        .selectable_label(state.profile_index == Some(index), label)
                                         .clicked()
                                     {
                                         pending_side = Some((
@@ -380,14 +377,13 @@ impl DbUiState {
                                     }
                                 }
                             });
-                        if side == Side::Left {
-                            if ui
+                        if side == Side::Left
+                            && ui
                                 .button("⇄")
                                 .on_hover_text("Intercambia los lados izquierdo y derecho")
                                 .clicked()
-                            {
-                                swap = true;
-                            }
+                        {
+                            swap = true;
                         }
                     }
                     ui.separator();
@@ -409,35 +405,26 @@ impl DbUiState {
                     {
                         refresh = true;
                     }
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            let can_apply = !self.running
-                                && self.selected_table.is_some()
-                                && self.left.meta.is_some()
-                                && self.right.meta.is_some();
-                            if db_primary_button(
-                                ui,
-                                &palette,
-                                "Apply Changes…",
-                                can_apply,
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let can_apply = !self.running
+                            && self.selected_table.is_some()
+                            && self.left.meta.is_some()
+                            && self.right.meta.is_some();
+                        if db_primary_button(ui, &palette, "Apply Changes…", can_apply).clicked()
+                        {
+                            apply_changes = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                !self.running && self.left.meta.is_some(),
+                                egui::Button::new("Generate Sync Script ⚡"),
                             )
+                            .on_hover_text("Genera DDL + DML en una transacción")
                             .clicked()
-                            {
-                                apply_changes = true;
-                            }
-                            if ui
-                                .add_enabled(
-                                    !self.running && self.left.meta.is_some(),
-                                    egui::Button::new("Generate Sync Script ⚡"),
-                                )
-                                .on_hover_text("Genera DDL + DML en una transacción")
-                                .clicked()
-                            {
-                                generate = true;
-                            }
-                        },
-                    );
+                        {
+                            generate = true;
+                        }
+                    });
                 });
             });
 
@@ -454,13 +441,8 @@ impl DbUiState {
                         .filter(|row| row.status != TableStatus::Same)
                         .count();
                     let data_count = self.grid.total();
-                    if db_mode_button(
-                        ui,
-                        &palette,
-                        "Conexiones",
-                        self.tab == DbTab::Connections,
-                    )
-                    .clicked()
+                    if db_mode_button(ui, &palette, "Conexiones", self.tab == DbTab::Connections)
+                        .clicked()
                     {
                         self.tab = DbTab::Connections;
                     }
@@ -573,11 +555,23 @@ fn db_mode_button(
     let (rect, resp) = ui.allocate_exact_size(galley.size() + pad * 2.0, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let (fill, border, fg) = if active {
-            (palette.accent.linear_multiply(0.16), palette.accent, palette.accent)
+            (
+                palette.accent.linear_multiply(0.16),
+                palette.accent,
+                palette.accent,
+            )
         } else if resp.hovered() {
-            (palette.bg_elevated, palette.border_strong, palette.text_primary)
+            (
+                palette.bg_elevated,
+                palette.border_strong,
+                palette.text_primary,
+            )
         } else {
-            (palette.bg_chrome, palette.border_subtle, palette.text_secondary)
+            (
+                palette.bg_chrome,
+                palette.border_subtle,
+                palette.text_secondary,
+            )
         };
         ui.painter().rect(
             rect,
@@ -597,14 +591,10 @@ fn db_primary_button(
     label: &str,
     enabled: bool,
 ) -> egui::Response {
-    let button = egui::Button::new(
-        RichText::new(label)
-            .strong()
-            .color(palette.accent_text),
-    )
-    .fill(palette.accent)
-    .rounding(4.0)
-    .stroke(egui::Stroke::NONE);
+    let button = egui::Button::new(RichText::new(label).strong().color(palette.accent_text))
+        .fill(palette.accent)
+        .rounding(4.0)
+        .stroke(egui::Stroke::NONE);
     ui.add_enabled(enabled, button)
 }
 

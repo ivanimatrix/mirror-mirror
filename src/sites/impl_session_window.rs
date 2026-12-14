@@ -421,7 +421,8 @@ impl App {
                         });
                     });
                 });
-            });
+            },
+        );
 
         if !open {
             self.session_manager = false;

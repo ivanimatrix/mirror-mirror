@@ -484,10 +484,7 @@ impl DbUiState {
                 .filter(|row| needle.is_empty() || row.name.to_lowercase().contains(&needle))
                 .collect::<Vec<_>>();
             let mut nodes = Vec::new();
-            for (title, kind) in [
-                ("TABLES", TableKind::Table),
-                ("VIEWS", TableKind::View),
-            ] {
+            for (title, kind) in [("TABLES", TableKind::Table), ("VIEWS", TableKind::View)] {
                 let group = visible_rows
                     .iter()
                     .filter(|row| row.kind == kind)
@@ -545,23 +542,14 @@ impl DbUiState {
                                             palette.accent.linear_multiply(0.18),
                                         );
                                     } else if response.hovered() || response.has_focus() {
-                                        ui.painter().rect_filled(
-                                            rect,
-                                            3.0,
-                                            palette.bg_elevated,
-                                        );
+                                        ui.painter().rect_filled(rect, 3.0, palette.bg_elevated);
                                     }
                                     let color = table_status_color(&palette, row.status);
                                     let icon_rect = egui::Rect::from_center_size(
                                         rect.left_center() + egui::vec2(13.0, 0.0),
                                         egui::vec2(13.0, 13.0),
                                     );
-                                    paint_icon(
-                                        ui.painter(),
-                                        icon_rect,
-                                        row.status.icon(),
-                                        color,
-                                    );
+                                    paint_icon(ui.painter(), icon_rect, row.status.icon(), color);
                                     let name_rect = egui::Rect::from_min_max(
                                         rect.left_center() + egui::vec2(25.0, -9.0),
                                         rect.right_center() - egui::vec2(34.0, 9.0),
@@ -696,10 +684,7 @@ impl DbUiState {
     }
 }
 
-fn table_status_color(
-    palette: &crate::ui::ThemePalette,
-    status: TableStatus,
-) -> egui::Color32 {
+fn table_status_color(palette: &crate::ui::ThemePalette, status: TableStatus) -> egui::Color32 {
     match status {
         TableStatus::Same => palette.text_muted,
         TableStatus::OnlyLeft => palette.diff_del_fg,

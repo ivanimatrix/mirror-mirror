@@ -18,6 +18,7 @@ pub enum DisplayRow {
 /// idénticas en un único marcador de pliegue expandible. Devuelve también un
 /// mapa fila del modelo → índice de la proyección (las filas plegadas apuntan
 /// a su marcador), para navegar y desplazar con altura variable.
+#[allow(clippy::needless_range_loop)]
 pub(super) fn build_display_rows(d: &DiffView) -> (Vec<DisplayRow>, Vec<usize>) {
     let mut out = Vec::new();
     let mut map = vec![0usize; d.rows.len()];
@@ -45,10 +46,7 @@ pub(super) fn build_display_rows(d: &DiffView) -> (Vec<DisplayRow>, Vec<usize>) 
                         out.push(DisplayRow::DiffRow(k));
                     }
                     let start_line = d.rows[start].l.or(d.rows[start].r).unwrap_or(start + 1);
-                    let end_line = d.rows[end - 1]
-                        .l
-                        .or(d.rows[end - 1].r)
-                        .unwrap_or(end);
+                    let end_line = d.rows[end - 1].l.or(d.rows[end - 1].r).unwrap_or(end);
                     let marker = out.len();
                     out.push(DisplayRow::FoldMarker {
                         fold_id,
@@ -81,6 +79,7 @@ pub(super) fn build_display_rows(d: &DiffView) -> (Vec<DisplayRow>, Vec<usize>) 
 
 /// Franja de pliegue a ancho completo con texto centrado y dos acciones inline.
 /// Devuelve `(expandir_10, mostrar_todo)`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_fold_marker(
     ui: &mut Ui,
     rect: Rect,
@@ -98,16 +97,18 @@ pub(super) fn paint_fold_marker(
     let mut y = rect.top() + 1.0;
     while y < rect.bottom() {
         let y1 = (y + dash).min(rect.bottom() - 1.0);
-        p.line_segment([pos2(rect.left(), y), pos2(rect.left(), y1)], Stroke::new(1.0_f32, border));
+        p.line_segment(
+            [pos2(rect.left(), y), pos2(rect.left(), y1)],
+            Stroke::new(1.0_f32, border),
+        );
         p.line_segment(
             [pos2(rect.right(), y), pos2(rect.right(), y1)],
             Stroke::new(1.0_f32, border),
         );
         y += dash * 2.0;
     }
-    let label = format!(
-        "⋯ {hidden_count} identical lines collapsed (lines {start_line}-{end_line}) ⋯"
-    );
+    let label =
+        format!("⋯ {hidden_count} identical lines collapsed (lines {start_line}-{end_line}) ⋯");
     p.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -127,7 +128,11 @@ pub(super) fn paint_fold_marker(
     let mut hit = (false, false);
     for (r, txt, idx) in [(expand, "Expand 10 ↑↓", 0), (show_all, "Show All", 1)] {
         let resp = ui
-            .interact(r, ui.id().with(("fold_btn", r.left() as i32, idx)), Sense::click())
+            .interact(
+                r,
+                ui.id().with(("fold_btn", r.left() as i32, idx)),
+                Sense::click(),
+            )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         p.rect(
             r,
@@ -178,13 +183,22 @@ pub(super) fn paint_whitespace_glyphs(
                 let x = text_x + col as f32 * char_width + 2.0;
                 let x1 = x + char_width * 3.0;
                 let stroke = Stroke::new(1.0_f32, color);
-                p.line_segment([pos2(x, rect.center().y), pos2(x1, rect.center().y)], stroke);
                 p.line_segment(
-                    [pos2(x1 - 3.0, rect.center().y - 3.0), pos2(x1, rect.center().y)],
+                    [pos2(x, rect.center().y), pos2(x1, rect.center().y)],
                     stroke,
                 );
                 p.line_segment(
-                    [pos2(x1 - 3.0, rect.center().y + 3.0), pos2(x1, rect.center().y)],
+                    [
+                        pos2(x1 - 3.0, rect.center().y - 3.0),
+                        pos2(x1, rect.center().y),
+                    ],
+                    stroke,
+                );
+                p.line_segment(
+                    [
+                        pos2(x1 - 3.0, rect.center().y + 3.0),
+                        pos2(x1, rect.center().y),
+                    ],
                     stroke,
                 );
                 col += 4;
@@ -305,6 +319,7 @@ pub(super) fn paint_empty_hatch(p: &Painter, r: Rect, color: Color32) {
 
 /// Canal central de merge: cinta cerrada entre los dos lados del hunk,
 /// rellena con el color semántico (alpha 35) y bordes de 1.2 px.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_merge_ribbon(
     p: &Painter,
     xl: f32,
@@ -473,9 +488,8 @@ pub(super) fn paint_line(
         let clip = Rect::from_min_max(pos2(r.left() + text_off, r.top()), r.right_bottom());
         let pc = p.with_clip_rect(clip);
         if let Some(ww) = wrap {
-            let has_diff = wrap_diff.is_some_and(|(d, _)| {
-                d.iter().any(|s| s.kind != SpanKind::Unchanged)
-            });
+            let has_diff =
+                wrap_diff.is_some_and(|(d, _)| d.iter().any(|s| s.kind != SpanKind::Unchanged));
             let job = if has_diff {
                 let (d, dcol) = wrap_diff.unwrap();
                 wrapped_diff_job(s, spans, d, dcol, font, fg, dark, ww)

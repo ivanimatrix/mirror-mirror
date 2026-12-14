@@ -238,15 +238,15 @@ fn block_similarity(a: &[String], b: &[String]) -> f32 {
 }
 
 fn mark_pair(rows: &mut [Row], d: &MovedBlock, t: &MovedBlock, fuzzy: bool) {
-    for idx in d.start..d.end {
-        rows[idx].is_moved = true;
-        rows[idx].moved_peer_line = Some(t.start_line);
-        rows[idx].moved_fuzzy = fuzzy;
+    for row in rows[d.start..d.end].iter_mut() {
+        row.is_moved = true;
+        row.moved_peer_line = Some(t.start_line);
+        row.moved_fuzzy = fuzzy;
     }
-    for idx in t.start..t.end {
-        rows[idx].is_moved = true;
-        rows[idx].moved_peer_line = Some(d.start_line);
-        rows[idx].moved_fuzzy = fuzzy;
+    for row in rows[t.start..t.end].iter_mut() {
+        row.is_moved = true;
+        row.moved_peer_line = Some(d.start_line);
+        row.moved_fuzzy = fuzzy;
     }
 }
 

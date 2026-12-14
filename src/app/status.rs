@@ -329,8 +329,12 @@ impl App {
         ui.horizontal(|ui| {
             // Izquierda: estado de la operación y contadores de diferencias.
             ui.add(
-                egui::Label::new(RichText::new(text).size(small).color(palette.text_secondary))
-                    .truncate(),
+                egui::Label::new(
+                    RichText::new(text)
+                        .size(small)
+                        .color(palette.text_secondary),
+                )
+                .truncate(),
             );
             if !self.db_compare_open && self.active == 0 && !self.entries.is_empty() {
                 let (mut add, mut del, mut changed) = (0usize, 0usize, 0usize);
@@ -399,7 +403,8 @@ impl App {
                     );
                     // Lenguaje, saltos de línea y codificación del archivo activo.
                     if !self.db_compare_open && self.active > 0 {
-                        if let Some(d) = self.tabs.get(self.active - 1).and_then(|t| t.diff.as_ref())
+                        if let Some(d) =
+                            self.tabs.get(self.active - 1).and_then(|t| t.diff.as_ref())
                         {
                             if d.note.is_none() && d.editable {
                                 sep(ui);
@@ -418,9 +423,7 @@ impl App {
                                     );
                                 }
                             }
-                            if let Some(syntax) =
-                                d.syntax_l.as_deref().or(d.syntax_r.as_deref())
-                            {
+                            if let Some(syntax) = d.syntax_l.as_deref().or(d.syntax_r.as_deref()) {
                                 sep(ui);
                                 ui.label(
                                     RichText::new(syntax)
@@ -451,17 +454,25 @@ impl App {
                     // Estado de conexión (extremo izquierdo del bloque derecho).
                     if self.db_compare_open {
                         sep(ui);
-                        ui.label(RichText::new("DB").size(small).color(palette.text_secondary));
+                        ui.label(
+                            RichText::new("DB")
+                                .size(small)
+                                .color(palette.text_secondary),
+                        );
                     } else {
-                        let conn = [&self.cfg_l, &self.cfg_r].iter().find_map(|c| match c.kind {
-                            SrcKind::Sftp => Some(format!("SSH: {}", c.host)),
-                            SrcKind::Ftp => Some(format!("FTP: {}", c.host)),
-                            SrcKind::Local => None,
-                        });
+                        let conn = [&self.cfg_l, &self.cfg_r]
+                            .iter()
+                            .find_map(|c| match c.kind {
+                                SrcKind::Sftp => Some(format!("SSH: {}", c.host)),
+                                SrcKind::Ftp => Some(format!("FTP: {}", c.host)),
+                                SrcKind::Local => None,
+                            });
                         if let Some(conn) = conn {
                             sep(ui);
                             ui.label(
-                                RichText::new(conn).size(small).color(palette.text_secondary),
+                                RichText::new(conn)
+                                    .size(small)
+                                    .color(palette.text_secondary),
                             );
                             let (dot, _) = ui.allocate_exact_size(vec2(6.0, 6.0), Sense::hover());
                             ui.painter()

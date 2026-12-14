@@ -107,8 +107,7 @@ impl App {
                 let spacing = ui.spacing().item_spacing.x;
                 let gap = 28.0;
                 let card_h = 54.0;
-                let card_w =
-                    ((ui.available_width() - gap - 2.0 * spacing) / 2.0).max(220.0);
+                let card_w = ((ui.available_width() - gap - 2.0 * spacing) / 2.0).max(220.0);
                 let side_card = |ui: &mut Ui, title: &str, side: &str, desc: &str, origin: bool| {
                     let dot = if origin {
                         status_text(Status::RightOnly, dark)
@@ -134,7 +133,10 @@ impl App {
                                 ui.label(RichText::new(side).strong().size(12.5));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
-                                        RichText::new(proto_label(desc)).strong().size(10.0).color(dot),
+                                        RichText::new(proto_label(desc))
+                                            .strong()
+                                            .size(10.0)
+                                            .color(dot),
                                     );
                                 });
                             });
@@ -601,19 +603,21 @@ impl App {
                         let can_exec = p.plan.as_ref().is_some_and(|pl| {
                             pl.selected.iter().any(|index| {
                                 pl.items.get(*index).is_some_and(|item| {
-                                    !matches!(
-                                        item.action,
-                                        SyncAction::Skip | SyncAction::Conflict
-                                    )
+                                    !matches!(item.action, SyncAction::Skip | SyncAction::Conflict)
                                 })
                             })
                         });
                         let primary = if p.plan.is_some() {
-                            ui.add_enabled(can_exec, egui::Button::new("Confirmar y ejecutar").fill(ui.visuals().selection.bg_fill))
+                            ui.add_enabled(
+                                can_exec,
+                                egui::Button::new("Confirmar y ejecutar")
+                                    .fill(ui.visuals().selection.bg_fill),
+                            )
                         } else {
                             ui.add_enabled(
                                 mode_ok && any_action && !p.loading,
-                                egui::Button::new("Simular (dry-run)").fill(ui.visuals().selection.bg_fill),
+                                egui::Button::new("Simular (dry-run)")
+                                    .fill(ui.visuals().selection.bg_fill),
                             )
                         };
                         if primary.clicked() {
@@ -629,7 +633,8 @@ impl App {
                         }
                     });
                 });
-            });
+            },
+        );
 
         if close || !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             p.step = 2;

@@ -131,12 +131,7 @@ pub fn intra_line_spans(a: &str, b: &str) -> (Vec<DiffSpan>, Vec<DiffSpan>) {
                 if old_len == new_len {
                     // Refinado por caracteres dentro de cada token emparejado.
                     for k in 0..old_len {
-                        refine_token(
-                            &ta[old_index + k],
-                            &tb[new_index + k],
-                            &mut ma,
-                            &mut mb,
-                        );
+                        refine_token(&ta[old_index + k], &tb[new_index + k], &mut ma, &mut mb);
                     }
                 } else {
                     mark_tokens(&ta, old_index, old_len, SpanKind::Changed, &mut ma);
@@ -145,10 +140,7 @@ pub fn intra_line_spans(a: &str, b: &str) -> (Vec<DiffSpan>, Vec<DiffSpan>) {
             }
         }
     }
-    (
-        fill_unchanged(ma, na),
-        fill_unchanged(mb, nb),
-    )
+    (fill_unchanged(ma, na), fill_unchanged(mb, nb))
 }
 
 fn unchanged(s: &str) -> DiffSpan {
@@ -228,11 +220,27 @@ fn refine_token(a: &Token<'_>, b: &Token<'_>, ma: &mut Vec<DiffSpan>, mb: &mut V
     let (b0, b1) = (b.start + pre, b.end - suf);
     match (a1 > a0, b1 > b0) {
         (true, true) => {
-            ma.push(DiffSpan { start: a0, end: a1, kind: SpanKind::Changed });
-            mb.push(DiffSpan { start: b0, end: b1, kind: SpanKind::Changed });
+            ma.push(DiffSpan {
+                start: a0,
+                end: a1,
+                kind: SpanKind::Changed,
+            });
+            mb.push(DiffSpan {
+                start: b0,
+                end: b1,
+                kind: SpanKind::Changed,
+            });
         }
-        (true, false) => ma.push(DiffSpan { start: a0, end: a1, kind: SpanKind::Removed }),
-        (false, true) => mb.push(DiffSpan { start: b0, end: b1, kind: SpanKind::Added }),
+        (true, false) => ma.push(DiffSpan {
+            start: a0,
+            end: a1,
+            kind: SpanKind::Removed,
+        }),
+        (false, true) => mb.push(DiffSpan {
+            start: b0,
+            end: b1,
+            kind: SpanKind::Added,
+        }),
         (false, false) => {}
     }
 }
@@ -259,15 +267,27 @@ fn fill_unchanged(mut marks: Vec<DiffSpan>, len: usize) -> Vec<DiffSpan> {
         let start = s.start.min(len);
         let end = s.end.min(len);
         if start > pos {
-            out.push(DiffSpan { start: pos, end: start, kind: SpanKind::Unchanged });
+            out.push(DiffSpan {
+                start: pos,
+                end: start,
+                kind: SpanKind::Unchanged,
+            });
         }
         if end > start {
-            out.push(DiffSpan { start, end, kind: s.kind });
+            out.push(DiffSpan {
+                start,
+                end,
+                kind: s.kind,
+            });
             pos = end;
         }
     }
     if pos < len {
-        out.push(DiffSpan { start: pos, end: len, kind: SpanKind::Unchanged });
+        out.push(DiffSpan {
+            start: pos,
+            end: len,
+            kind: SpanKind::Unchanged,
+        });
     }
     out
 }
@@ -348,7 +368,9 @@ mod tests {
             vec![(0, 3, SpanKind::Changed), (8, 12, SpanKind::Changed)]
         );
         // El texto idéntico no se resalta.
-        assert!(a.iter().any(|s| s.kind == SpanKind::Unchanged && s.start == 3 && s.end == 8));
+        assert!(a
+            .iter()
+            .any(|s| s.kind == SpanKind::Unchanged && s.start == 3 && s.end == 8));
     }
 
     #[test]

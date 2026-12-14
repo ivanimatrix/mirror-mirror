@@ -182,8 +182,8 @@ fn dp_align(old: &[&str], new: &[&str], cheap: bool) -> Vec<(usize, usize)> {
     let mut dir = vec![0u8; n * m];
     let mut prev = vec![0f32; m + 1];
     let mut cur = vec![0f32; m + 1];
-    for j in 0..=m {
-        prev[j] = -(j as f32) * GAP_COST;
+    for (j, slot) in prev.iter_mut().enumerate().take(m + 1) {
+        *slot = -(j as f32) * GAP_COST;
     }
     for i in 1..=n {
         cur[0] = -(i as f32) * GAP_COST;
@@ -233,6 +233,7 @@ fn dp_align(old: &[&str], new: &[&str], cheap: bool) -> Vec<(usize, usize)> {
 
 /// Emite las filas del alineamiento: pares en orden y huecos como líneas
 /// eliminadas/agregadas reales (nunca emparejadas por posición).
+#[allow(clippy::too_many_arguments)]
 fn emit_pairs(
     old: &[&str],
     new: &[&str],

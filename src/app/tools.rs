@@ -220,8 +220,16 @@ impl App {
                                     &format!("{tok} "),
                                     0.0,
                                     fmt(
-                                        if differs { palette.diff_mod_fg } else { palette.text_primary },
-                                        if differs { palette.diff_mod_bg } else { Color32::TRANSPARENT },
+                                        if differs {
+                                            palette.diff_mod_fg
+                                        } else {
+                                            palette.text_primary
+                                        },
+                                        if differs {
+                                            palette.diff_mod_bg
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        },
                                     ),
                                 );
                             }
@@ -237,8 +245,16 @@ impl App {
                                     &ch.to_string(),
                                     0.0,
                                     fmt(
-                                        if differs { palette.diff_mod_fg } else { palette.text_secondary },
-                                        if differs { palette.diff_mod_bg } else { Color32::TRANSPARENT },
+                                        if differs {
+                                            palette.diff_mod_fg
+                                        } else {
+                                            palette.text_secondary
+                                        },
+                                        if differs {
+                                            palette.diff_mod_bg
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        },
                                     ),
                                 );
                             }
@@ -248,11 +264,7 @@ impl App {
                                 0.0,
                                 fmt(palette.text_primary, Color32::TRANSPARENT),
                             );
-                            job.append(
-                                " | ",
-                                0.0,
-                                fmt(palette.text_muted, Color32::TRANSPARENT),
-                            );
+                            job.append(" | ", 0.0, fmt(palette.text_muted, Color32::TRANSPARENT));
                         }
                         let galley = ui.fonts(|f| f.layout_job(job));
                         let (rect, resp) = ui.allocate_exact_size(

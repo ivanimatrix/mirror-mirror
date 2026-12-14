@@ -39,7 +39,8 @@ impl eframe::App for App {
         // Barra de herramientas contextual: en el modo árbol (sin comparación
         // cargada) va bajo los campos de ruta; en la tabla se dibuja dentro de
         // la vista, debajo de las rutas cargadas.
-        if !self.db_compare_open && self.active == 0 && (self.entries.is_empty() || self.tree_mode) {
+        if !self.db_compare_open && self.active == 0 && (self.entries.is_empty() || self.tree_mode)
+        {
             egui::TopBottomPanel::top("ide_toolbar")
                 .exact_height(density.toolbar_height)
                 .frame(

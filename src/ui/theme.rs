@@ -121,17 +121,17 @@ impl ThemePalette {
     pub fn from_mode(mode: ThemeMode) -> Self {
         let mut palette = match mode {
             ThemeMode::Dark => Self {
-                bg_base: Color32::from_rgb(22, 22, 30),         // #16161E
-                bg_chrome: Color32::from_rgb(31, 31, 40),       // #1F1F28
-                bg_elevated: Color32::from_rgb(41, 42, 55),     // #292A37
-                bg_modal: Color32::from_rgb(26, 27, 38),        // #1A1B26
-                border_subtle: Color32::from_rgb(46, 48, 62),   // #2E303E
-                border_strong: Color32::from_rgb(65, 72, 104),  // #414868
-                text_primary: Color32::from_rgb(226, 228, 237), // #E2E4ED
-                text_secondary: Color32::from_rgb(169, 177, 214),// #A9B1D6
-                text_muted: Color32::from_rgb(126, 130, 153),   // #7E8299
-                accent: Color32::from_rgb(122, 162, 247),       // #7AA2F7
-                accent_hover: Color32::from_rgb(137, 180, 250), // #89B4FA
+                bg_base: Color32::from_rgb(22, 22, 30),           // #16161E
+                bg_chrome: Color32::from_rgb(31, 31, 40),         // #1F1F28
+                bg_elevated: Color32::from_rgb(41, 42, 55),       // #292A37
+                bg_modal: Color32::from_rgb(26, 27, 38),          // #1A1B26
+                border_subtle: Color32::from_rgb(46, 48, 62),     // #2E303E
+                border_strong: Color32::from_rgb(65, 72, 104),    // #414868
+                text_primary: Color32::from_rgb(226, 228, 237),   // #E2E4ED
+                text_secondary: Color32::from_rgb(169, 177, 214), // #A9B1D6
+                text_muted: Color32::from_rgb(126, 130, 153),     // #7E8299
+                accent: Color32::from_rgb(122, 162, 247),         // #7AA2F7
+                accent_hover: Color32::from_rgb(137, 180, 250),   // #89B4FA
                 accent_text: Color32::from_rgb(22, 22, 30),
                 diff_add_bg: Color32::from_rgba_unmultiplied(46, 160, 67, 68),
                 diff_add_word: Color32::from_rgba_unmultiplied(46, 160, 67, 155),
@@ -148,17 +148,17 @@ impl ThemePalette {
                 diff_empty_hatch: Color32::from_rgba_unmultiplied(126, 130, 153, 25),
             },
             ThemeMode::Light => Self {
-                bg_base: Color32::WHITE,                        // #FFFFFF
-                bg_chrome: Color32::from_rgb(244, 245, 247),    // #F4F5F7
-                bg_elevated: Color32::from_rgb(232, 234, 237),  // #E8EAED
+                bg_base: Color32::WHITE,                       // #FFFFFF
+                bg_chrome: Color32::from_rgb(244, 245, 247),   // #F4F5F7
+                bg_elevated: Color32::from_rgb(232, 234, 237), // #E8EAED
                 bg_modal: Color32::WHITE,
-                border_subtle: Color32::from_rgb(208, 215, 222),// #D0D7DE
-                border_strong: Color32::from_rgb(175, 184, 193),// #AFB8C1
-                text_primary: Color32::from_rgb(31, 35, 40),    // #1F2328
-                text_secondary: Color32::from_rgb(66, 74, 83),  // #424A53
-                text_muted: Color32::from_rgb(101, 109, 118),   // #656D76
-                accent: Color32::from_rgb(9, 105, 218),         // #0969DA
-                accent_hover: Color32::from_rgb(5, 80, 174),    // #0550AE
+                border_subtle: Color32::from_rgb(208, 215, 222), // #D0D7DE
+                border_strong: Color32::from_rgb(175, 184, 193), // #AFB8C1
+                text_primary: Color32::from_rgb(31, 35, 40),     // #1F2328
+                text_secondary: Color32::from_rgb(66, 74, 83),   // #424A53
+                text_muted: Color32::from_rgb(101, 109, 118),    // #656D76
+                accent: Color32::from_rgb(9, 105, 218),          // #0969DA
+                accent_hover: Color32::from_rgb(5, 80, 174),     // #0550AE
                 accent_text: Color32::WHITE,
                 diff_add_bg: Color32::from_rgba_unmultiplied(46, 160, 67, 56),
                 diff_add_word: Color32::from_rgba_unmultiplied(46, 160, 67, 125),
@@ -188,10 +188,18 @@ impl ThemePalette {
         style.spacing.scroll.floating = false;
         style.spacing.scroll.bar_width = 10.0;
 
-        style.text_styles.insert(TextStyle::Body, FontId::proportional(density.font_body));
-        style.text_styles.insert(TextStyle::Button, FontId::proportional(density.font_body));
-        style.text_styles.insert(TextStyle::Monospace, FontId::monospace(density.font_code));
-        style.text_styles.insert(TextStyle::Small, FontId::proportional(density.font_small));
+        style
+            .text_styles
+            .insert(TextStyle::Body, FontId::proportional(density.font_body));
+        style
+            .text_styles
+            .insert(TextStyle::Button, FontId::proportional(density.font_body));
+        style
+            .text_styles
+            .insert(TextStyle::Monospace, FontId::monospace(density.font_code));
+        style
+            .text_styles
+            .insert(TextStyle::Small, FontId::proportional(density.font_small));
 
         let mut visuals = match mode {
             ThemeMode::Dark => Visuals::dark(),

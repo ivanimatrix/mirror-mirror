@@ -62,8 +62,8 @@ impl App {
                     if e.is_dir {
                         keep[i] = desc[e.depth + 1];
                         desc[e.depth] |= keep[i];
-                        for d in (e.depth + 1)..desc.len() {
-                            desc[d] = false;
+                        for slot in desc.iter_mut().skip(e.depth + 1) {
+                            *slot = false;
                         }
                     } else if keep[i] {
                         desc[e.depth] = true;
@@ -194,10 +194,7 @@ impl App {
                     let y0 = full_rect.top();
                     let cy = full_rect.center().y;
                     let lr = Rect::from_min_size(full_rect.min, vec2(half, row_h));
-                    let rr = Rect::from_min_size(
-                        pos2(x0 + half + mid_w, y0),
-                        vec2(half, row_h),
-                    );
+                    let rr = Rect::from_min_size(pos2(x0 + half + mid_w, y0), vec2(half, row_h));
                     let lpath = Rect::from_min_size(pos2(x0, y0), vec2(path_w, row_h));
                     let lsize = Rect::from_min_size(pos2(x0 + path_w, y0), vec2(size_w, row_h));
                     let ldate =
@@ -208,8 +205,7 @@ impl App {
                     );
                     let act_rect =
                         Rect::from_min_size(pos2(x0 + half + badge_w, y0), vec2(action_w, row_h));
-                    let rpath =
-                        Rect::from_min_size(pos2(rr.left(), y0), vec2(path_w, row_h));
+                    let rpath = Rect::from_min_size(pos2(rr.left(), y0), vec2(path_w, row_h));
                     let rsize =
                         Rect::from_min_size(pos2(rr.left() + path_w, y0), vec2(size_w, row_h));
                     let rdate = Rect::from_min_size(
@@ -245,26 +241,21 @@ impl App {
                                 },
                             );
                             if open_dir {
-                                p.line_segment(
-                                    [pos2(gx, cy - 1.5), pos2(gx + 3.5, cy + 2.0)],
-                                    st,
-                                );
+                                p.line_segment([pos2(gx, cy - 1.5), pos2(gx + 3.5, cy + 2.0)], st);
                                 p.line_segment(
                                     [pos2(gx + 3.5, cy + 2.0), pos2(gx + 7.0, cy - 1.5)],
                                     st,
                                 );
                             } else {
-                                p.line_segment(
-                                    [pos2(gx + 1.5, cy - 3.5), pos2(gx + 5.0, cy)],
-                                    st,
-                                );
-                                p.line_segment(
-                                    [pos2(gx + 5.0, cy), pos2(gx + 1.5, cy + 3.5)],
-                                    st,
-                                );
+                                p.line_segment([pos2(gx + 1.5, cy - 3.5), pos2(gx + 5.0, cy)], st);
+                                p.line_segment([pos2(gx + 5.0, cy), pos2(gx + 1.5, cy + 3.5)], st);
                             }
                         }
-                        if self.git_l.as_ref().is_some_and(|g| g.dirty.contains(&e.rel)) {
+                        if self
+                            .git_l
+                            .as_ref()
+                            .is_some_and(|g| g.dirty.contains(&e.rel))
+                        {
                             p.circle_filled(pos2(lpath.left() + 2.0, cy), 2.5, warn_color(dark));
                         }
                         let icon = if e.is_dir {
@@ -388,7 +379,9 @@ impl App {
                     }
 
                     // Insignia de estado central (M, +, -, =).
-                    crate::status_letter_badge(&p, badge_rect, e.status, e.has_diff, &palette, true);
+                    crate::status_letter_badge(
+                        &p, badge_rect, e.status, e.has_diff, &palette, true,
+                    );
 
                     // Canal de acción rápida (48 px): → copiar a la derecha,
                     // ← copiar a la izquierda, ⇄ abrir el diff del archivo.

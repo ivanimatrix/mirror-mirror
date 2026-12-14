@@ -18,7 +18,11 @@ pub struct CsvTable {
 impl CsvTable {
     pub fn parse(text: &str, delimiter: u8) -> Self {
         let mut rows = parse_delimited(text, delimiter as char);
-        let header = if rows.is_empty() { Vec::new() } else { rows.remove(0) };
+        let header = if rows.is_empty() {
+            Vec::new()
+        } else {
+            rows.remove(0)
+        };
         Self { header, rows }
     }
 }
@@ -215,7 +219,11 @@ pub fn diff_tables(left: &CsvTable, right: &CsvTable, key_cols: &[usize]) -> Csv
             let rrow = &rrows[ri];
             let cells = cell_kinds(Some(lrow), Some(rrow));
             let is_changed = cells.iter().any(|c| *c != CellKind::Same);
-            let kind = if is_changed { RowKind::Changed } else { RowKind::Same };
+            let kind = if is_changed {
+                RowKind::Changed
+            } else {
+                RowKind::Same
+            };
             if is_changed {
                 changed += 1;
             }
@@ -253,7 +261,14 @@ pub fn diff_tables(left: &CsvTable, right: &CsvTable, key_cols: &[usize]) -> Csv
             dup: false,
         });
     }
-    CsvDiff { columns, key_cols: key_cols.to_vec(), rows: out, added, removed, changed }
+    CsvDiff {
+        columns,
+        key_cols: key_cols.to_vec(),
+        rows: out,
+        added,
+        removed,
+        changed,
+    }
 }
 
 #[cfg(test)]
@@ -284,8 +299,14 @@ mod tests {
         assert_eq!(changed.key, "1");
         assert_eq!(changed.cells[2], CellKind::Changed);
         assert_eq!(changed.cells[1], CellKind::Same);
-        assert!(d.rows.iter().any(|x| x.kind == RowKind::Added && x.key == "4"));
-        assert!(d.rows.iter().any(|x| x.kind == RowKind::Removed && x.key == "2"));
+        assert!(d
+            .rows
+            .iter()
+            .any(|x| x.kind == RowKind::Added && x.key == "4"));
+        assert!(d
+            .rows
+            .iter()
+            .any(|x| x.kind == RowKind::Removed && x.key == "2"));
     }
 
     #[test]

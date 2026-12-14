@@ -204,8 +204,7 @@ impl UpdateUi {
                 };
 
                 ui.horizontal(|ui| {
-                    let (rect, _) =
-                        ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
+                    let (rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
                     ui.painter()
                         .rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
                     ui.painter().text(
@@ -279,13 +278,10 @@ impl UpdateUi {
 
                 if let Some(release) = release.as_ref() {
                     ui.label(
-                        RichText::new(format!(
-                            "Nueva versión disponible: v{}",
-                            release.version
-                        ))
-                        .strong()
-                        .size(13.0)
-                        .color(accent),
+                        RichText::new(format!("Nueva versión disponible: v{}", release.version))
+                            .strong()
+                            .size(13.0)
+                            .color(accent),
                     );
                     ui.add_space(3.0);
                     if !release.notes.trim().is_empty() {
@@ -296,9 +292,7 @@ impl UpdateUi {
                             .max_height(190.0)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(release.notes.trim()).size(11.0),
-                                );
+                                ui.label(RichText::new(release.notes.trim()).size(11.0));
                             });
                     }
                     ui.add_space(6.0);
@@ -315,7 +309,10 @@ impl UpdateUi {
                     ui.add_space(6.0);
                     egui::Frame::none()
                         .fill(ui.visuals().extreme_bg_color)
-                        .stroke(Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color))
+                        .stroke(Stroke::new(
+                            1.0_f32,
+                            ui.visuals().widgets.noninteractive.bg_stroke.color,
+                        ))
                         .rounding(4.0)
                         .inner_margin(egui::Margin::symmetric(8.0, 6.0))
                         .show(ui, |ui| {
@@ -325,10 +322,7 @@ impl UpdateUi {
 
                 if let Some(error) = error.as_ref() {
                     ui.add_space(6.0);
-                    ui.colored_label(
-                        ui.visuals().error_fg_color,
-                        RichText::new(error).size(11.0),
-                    );
+                    ui.colored_label(ui.visuals().error_fg_color, RichText::new(error).size(11.0));
                 }
 
                 ui.add_space(8.0);
@@ -350,9 +344,7 @@ impl UpdateUi {
                     }
                     if restart_path.is_some() {
                         if ui
-                            .add(egui::Button::new(
-                                RichText::new("Reiniciar ahora").strong(),
-                            ))
+                            .add(egui::Button::new(RichText::new("Reiniciar ahora").strong()))
                             .clicked()
                         {
                             restart = true;
@@ -379,7 +371,8 @@ impl UpdateUi {
                         later = true;
                     }
                 });
-            });
+            },
+        );
 
         if install {
             self.start_install(ctx);

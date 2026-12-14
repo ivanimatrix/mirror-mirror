@@ -110,13 +110,12 @@ impl ApplyPrompt {
                 ui.add_space(6.0);
 
                 let accent = ui.visuals().selection.bg_fill;
-                let footer = 92.0
-                    + if self.target.engine == DbEngine::MySql {
+                let footer =
+                    92.0 + if self.target.engine == DbEngine::MySql {
                         16.0
                     } else {
                         0.0
-                    }
-                    + if self.dry_result.is_some() { 20.0 } else { 0.0 };
+                    } + if self.dry_result.is_some() { 20.0 } else { 0.0 };
                 let columns_height = (ui.available_height() - footer).max(160.0);
                 let column_width = ((ui.available_width() - 20.0) / 2.0).max(200.0);
 
@@ -139,9 +138,7 @@ impl ApplyPrompt {
                                         ui.selectable_value(
                                             &mut self.show_sql,
                                             false,
-                                            RichText::new("Resultado esperado")
-                                                .strong()
-                                                .size(10.5),
+                                            RichText::new("Resultado esperado").strong().size(10.5),
                                         );
                                     });
                                     ui.add_space(4.0);
@@ -194,9 +191,7 @@ impl ApplyPrompt {
                                         )
                                         .show(ui, |ui| {
                                             if self.review.is_empty() && self.warnings.is_empty() {
-                                                ui.label(
-                                                    RichText::new("Sin advertencias.").weak(),
-                                                );
+                                                ui.label(RichText::new("Sin advertencias.").weak());
                                             } else {
                                                 for item in &self.review {
                                                     ui.label(
@@ -283,8 +278,8 @@ impl ApplyPrompt {
                                 .color(egui::Color32::WHITE),
                         )
                         .fill(egui::Color32::from_rgb(180, 40, 40));
-                        let authorized =
-                            self.confirm && (!self.requires_destructive || self.destructive_confirm);
+                        let authorized = self.confirm
+                            && (!self.requires_destructive || self.destructive_confirm);
                         if ui
                             .add_enabled(authorized && self.dry_task.is_none(), apply)
                             .clicked()
@@ -296,7 +291,8 @@ impl ApplyPrompt {
                         }
                     });
                 });
-            });
+            },
+        );
         if !open || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             return ApplyAction::Cancel;
         }

@@ -84,12 +84,9 @@ impl DiffView {
             self.csv_diff = None;
             self.csv_data = None;
             self.sync_lines_all();
-            let Ok(tree) = crate::structured_tree::diff_texts(
-                &self.buf_l,
-                &self.buf_r,
-                left_name,
-                right_name,
-            ) else {
+            let Ok(tree) =
+                crate::structured_tree::diff_texts(&self.buf_l, &self.buf_r, left_name, right_name)
+            else {
                 return false;
             };
             self.struct_diff = Some(std::sync::Arc::new(tree));
@@ -113,8 +110,10 @@ impl DiffView {
                 return false;
             }
             use crate::structured_diff::{detect_kind, StructuredKind};
-            let (Some(StructuredKind::Csv { delimiter: dl }), Some(StructuredKind::Csv { delimiter: dr })) =
-                (detect_kind(left_name), detect_kind(right_name))
+            let (
+                Some(StructuredKind::Csv { delimiter: dl }),
+                Some(StructuredKind::Csv { delimiter: dr }),
+            ) = (detect_kind(left_name), detect_kind(right_name))
             else {
                 return false;
             };
@@ -125,7 +124,9 @@ impl DiffView {
             self.struct_diff = None;
             self.sync_lines_all();
             let (l, r) = crate::csv_table::parse_pair(&self.buf_l, &self.buf_r, dl, dr);
-            if l.rows.len() > crate::csv_table::MAX_ROWS || r.rows.len() > crate::csv_table::MAX_ROWS {
+            if l.rows.len() > crate::csv_table::MAX_ROWS
+                || r.rows.len() > crate::csv_table::MAX_ROWS
+            {
                 return false;
             }
             let mut columns = l.header.clone();

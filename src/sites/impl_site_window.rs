@@ -328,7 +328,8 @@ impl App {
                         test_cfg = test_form;
                     }
                 });
-            });
+            },
+        );
 
         if !open {
             self.site_manager = false;
