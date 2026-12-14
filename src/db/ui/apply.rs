@@ -40,15 +40,15 @@ impl ApplyPrompt {
     fn show(&mut self, ctx: &egui::Context) -> ApplyAction {
         let mut open = true;
         let mut action = ApplyAction::None;
-        egui::Window::new("Aplicar cambios estructurales")
-            .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .collapsible(false)
-            .fixed_size([820.0, 600.0])
-            .resizable(false)
-            .fade_in(false)
-            .scroll(true)
-            .show(ctx, |ui| {
+        let palette = crate::ui::palette_for(ctx);
+        crate::ui::show_ide_modal(
+            ctx,
+            &palette,
+            "db-apply-modal",
+            "Aplicar cambios estructurales",
+            egui::vec2(820.0, 600.0),
+            &mut open,
+            |ui| {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
                     "Esta acción modificará la base de datos destino.",

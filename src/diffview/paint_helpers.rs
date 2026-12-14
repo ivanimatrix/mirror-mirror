@@ -1,3 +1,4 @@
+use super::intraline::{DiffSpan, SpanKind};
 use super::{expand_tabs, DiffView, Kind};
 use crate::highlight::Line;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui};
@@ -14,9 +15,12 @@ pub enum DisplayRow {
 }
 
 /// Proyección ligera de filas visibles: colapsa tramos largos de líneas
-/// idénticas en un único marcador de pliegue expandible.
-pub(super) fn build_display_rows(d: &DiffView) -> Vec<DisplayRow> {
+/// idénticas en un único marcador de pliegue expandible. Devuelve también un
+/// mapa fila del modelo → índice de la proyección (las filas plegadas apuntan
+/// a su marcador), para navegar y desplazar con altura variable.
+pub(super) fn build_display_rows(d: &DiffView) -> (Vec<DisplayRow>, Vec<usize>) {
     let mut out = Vec::new();
+    let mut map = vec![0usize; d.rows.len()];
     let mut i = 0usize;
     while i < d.rows.len() {
         let equal = |r: &super::Row| r.kind == Kind::Same && r.moved_peer_line.is_none();
@@ -32,10 +36,12 @@ pub(super) fn build_display_rows(d: &DiffView) -> Vec<DisplayRow> {
                 let fold_id = start;
                 if d.expanded_folds.contains(&fold_id) {
                     for k in start..end {
+                        map[k] = out.len();
                         out.push(DisplayRow::DiffRow(k));
                     }
                 } else {
                     for k in start..start + ctx {
+                        map[k] = out.len();
                         out.push(DisplayRow::DiffRow(k));
                     }
                     let start_line = d.rows[start].l.or(d.rows[start].r).unwrap_or(start + 1);
@@ -43,27 +49,34 @@ pub(super) fn build_display_rows(d: &DiffView) -> Vec<DisplayRow> {
                         .l
                         .or(d.rows[end - 1].r)
                         .unwrap_or(end);
+                    let marker = out.len();
                     out.push(DisplayRow::FoldMarker {
                         fold_id,
                         start_line,
                         end_line,
                         hidden_count: len.saturating_sub(ctx * 2),
                     });
+                    for k in start + ctx..end - ctx {
+                        map[k] = marker;
+                    }
                     for k in end - ctx..end {
+                        map[k] = out.len();
                         out.push(DisplayRow::DiffRow(k));
                     }
                 }
             } else {
                 for k in start..end {
+                    map[k] = out.len();
                     out.push(DisplayRow::DiffRow(k));
                 }
             }
             continue;
         }
+        map[i] = out.len();
         out.push(DisplayRow::DiffRow(i));
         i += 1;
     }
-    out
+    (out, map)
 }
 
 /// Franja de pliegue a ancho completo con texto centrado y dos acciones inline.
@@ -113,7 +126,9 @@ pub(super) fn paint_fold_marker(
     );
     let mut hit = (false, false);
     for (r, txt, idx) in [(expand, "Expand 10 ↑↓", 0), (show_all, "Show All", 1)] {
-        let resp = ui.interact(r, ui.id().with(("fold_btn", r.left() as i32, idx)), Sense::click());
+        let resp = ui
+            .interact(r, ui.id().with(("fold_btn", r.left() as i32, idx)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         p.rect(
             r,
             egui::Rounding::same(3.0),
@@ -179,21 +194,85 @@ pub(super) fn paint_whitespace_glyphs(
     }
 }
 
-/// Rango intra-línea `[inicio, fin)` (en caracteres) que difiere entre dos
-/// líneas: se recortan el prefijo y el sufijo comunes.
-pub(super) fn intra_line_range(a: &str, b: &str) -> (usize, usize, usize, usize) {
-    let ac: Vec<char> = a.chars().collect();
-    let bc: Vec<char> = b.chars().collect();
-    let mut pre = 0;
-    while pre < ac.len() && pre < bc.len() && ac[pre] == bc[pre] {
-        pre += 1;
+/// LayoutJob con word wrap que combina el resaltado sintáctico (color de texto)
+/// con los segmentos intralínea (color de fondo), respetando los tabuladores.
+#[allow(clippy::too_many_arguments)]
+fn wrapped_diff_job(
+    text: &str,
+    spans: Option<&Line>,
+    diff: &[DiffSpan],
+    diff_color: Color32,
+    font: &FontId,
+    fg: Color32,
+    dark: bool,
+    ww: f32,
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = ww;
+    job.wrap.break_anywhere = false;
+    // Límites acumulados (en caracteres) de los tramos de sintaxis.
+    let mut syn: Vec<(usize, Color32)> = Vec::new();
+    if let Some(sp) = spans {
+        let mut acc = 0usize;
+        for s in sp.iter() {
+            acc += s.text.chars().count();
+            syn.push((acc, if dark { s.dark } else { s.light }));
+        }
     }
-    let mut suf = 0;
-    while suf < ac.len() - pre && suf < bc.len() - pre && ac[ac.len() - 1 - suf] == bc[bc.len() - 1 - suf]
-    {
-        suf += 1;
+    let (mut si, mut di) = (0usize, 0usize);
+    let mut cur = String::new();
+    let mut cur_fmt: Option<(Color32, Color32)> = None;
+    fn append_seg(
+        job: &mut egui::text::LayoutJob,
+        text: &str,
+        font: &FontId,
+        color: Color32,
+        background: Color32,
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        job.append(
+            text,
+            0.0,
+            egui::TextFormat {
+                font_id: font.clone(),
+                color,
+                background,
+                ..Default::default()
+            },
+        );
     }
-    (pre, ac.len() - suf, pre, bc.len() - suf)
+    for (i, c) in text.chars().enumerate() {
+        while si < syn.len() && syn[si].0 <= i {
+            si += 1;
+        }
+        let f = if si < syn.len() { syn[si].1 } else { fg };
+        while di < diff.len() && diff[di].end <= i {
+            di += 1;
+        }
+        let b = if di < diff.len() && diff[di].start <= i && diff[di].kind != SpanKind::Unchanged {
+            diff_color
+        } else {
+            Color32::TRANSPARENT
+        };
+        if cur_fmt != Some((f, b)) {
+            if let Some((cf, cb)) = cur_fmt {
+                append_seg(&mut job, &cur, font, cf, cb);
+                cur.clear();
+            }
+            cur_fmt = Some((f, b));
+        }
+        if c == '\t' {
+            cur.push_str("    ");
+        } else {
+            cur.push(c);
+        }
+    }
+    if let Some((cf, cb)) = cur_fmt {
+        append_seg(&mut job, &cur, font, cf, cb);
+    }
+    job
 }
 
 /// Padding de alineación: patrón diagonal sutil con borde punteado para el
@@ -236,6 +315,50 @@ pub(super) fn paint_merge_ribbon(
     rb: f32,
     color: Color32,
 ) {
+    paint_ribbon(
+        p,
+        xl,
+        xr,
+        lt,
+        lb,
+        rt,
+        rb,
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 35),
+        Stroke::new(
+            1.2_f32,
+            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 140),
+        ),
+    );
+}
+
+/// Variante discreta para conectar bloques movidos: relleno tenue y borde suave.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_moved_ribbon(
+    p: &Painter,
+    xl: f32,
+    xr: f32,
+    lt: f32,
+    lb: f32,
+    rt: f32,
+    rb: f32,
+    fill: Color32,
+    stroke: Stroke,
+) {
+    paint_ribbon(p, xl, xr, lt, lb, rt, rb, fill, stroke);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_ribbon(
+    p: &Painter,
+    xl: f32,
+    xr: f32,
+    lt: f32,
+    lb: f32,
+    rt: f32,
+    rb: f32,
+    fill: Color32,
+    edge: Stroke,
+) {
     let mid = (xl + xr) / 2.0;
     let top = [pos2(xl, lt), pos2(mid, lt), pos2(mid, rt), pos2(xr, rt)];
     let bot = [pos2(xl, lb), pos2(mid, lb), pos2(mid, rb), pos2(xr, rb)];
@@ -247,7 +370,6 @@ pub(super) fn paint_merge_ribbon(
             a * pts[0].y + b * pts[1].y + c * pts[2].y + d * pts[3].y,
         )
     };
-    let fill = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 35);
     let n = 16;
     let mut mesh = egui::epaint::Mesh::default();
     for k in 0..=n {
@@ -261,10 +383,6 @@ pub(super) fn paint_merge_ribbon(
         }
     }
     p.add(egui::Shape::mesh(mesh));
-    let edge = Stroke::new(
-        1.2_f32,
-        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 140),
-    );
     p.add(egui::epaint::CubicBezierShape::from_points_stroke(
         top,
         false,
@@ -282,8 +400,10 @@ pub(super) fn paint_merge_ribbon(
 /// `applied`: la línea se pasó desde el otro lado (se marca en turquesa).
 /// `spans`: colores de sintaxis de la línea, si hay.
 /// `sign`: marcador (+, -, !) en el borde interior del gutter.
-/// `word`: rectángulo intra-línea (x0, x1 relativos al inicio del texto) que
-/// se pinta sobre el fondo de fila y bajo el texto.
+/// `words`: rectángulos intralínea (x0, x1 relativos al inicio del texto) que
+/// se pintan sobre el fondo de fila y bajo el texto (sin word wrap).
+/// `wrap_diff`: segmentos intralínea en caracteres + color de fondo, para
+/// integrarlos en el texto ajustado (con word wrap).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_line(
     p: &Painter,
@@ -301,16 +421,18 @@ pub(super) fn paint_line(
     wrap: Option<f32>,
     x_off: f32,
     sign: Option<(char, Color32)>,
-    word: Option<(f32, f32, Color32)>,
+    words: &[(f32, f32, Color32)],
+    wrap_diff: Option<(&[DiffSpan], Color32)>,
     show_whitespace: bool,
     ws_glyph: Color32,
     char_width: f32,
 ) {
     p.rect_filled(r, 0.0, bg);
-    if let Some((x0, x1, col)) = word {
-        if wrap.is_none() {
-            let clip = Rect::from_min_max(pos2(r.left() + text_off, r.top()), r.right_bottom());
-            p.with_clip_rect(clip).rect_filled(
+    if wrap.is_none() && !words.is_empty() {
+        let clip = Rect::from_min_max(pos2(r.left() + text_off, r.top()), r.right_bottom());
+        let pc = p.with_clip_rect(clip);
+        for &(x0, x1, col) in words {
+            pc.rect_filled(
                 Rect::from_min_max(
                     pos2(r.left() + text_off + x0 - x_off, r.top() + 1.0),
                     pos2(r.left() + text_off + x1 - x_off, r.bottom() - 1.0),
@@ -351,36 +473,45 @@ pub(super) fn paint_line(
         let clip = Rect::from_min_max(pos2(r.left() + text_off, r.top()), r.right_bottom());
         let pc = p.with_clip_rect(clip);
         if let Some(ww) = wrap {
-            let mut job = egui::text::LayoutJob::default();
-            job.wrap.max_width = ww;
-            job.wrap.break_anywhere = false;
-            match spans {
-                Some(sp) if !sp.is_empty() => {
-                    for span in sp.iter() {
-                        let col = if dark { span.dark } else { span.light };
+            let has_diff = wrap_diff.is_some_and(|(d, _)| {
+                d.iter().any(|s| s.kind != SpanKind::Unchanged)
+            });
+            let job = if has_diff {
+                let (d, dcol) = wrap_diff.unwrap();
+                wrapped_diff_job(s, spans, d, dcol, font, fg, dark, ww)
+            } else {
+                let mut job = egui::text::LayoutJob::default();
+                job.wrap.max_width = ww;
+                job.wrap.break_anywhere = false;
+                match spans {
+                    Some(sp) if !sp.is_empty() => {
+                        for span in sp.iter() {
+                            let col = if dark { span.dark } else { span.light };
+                            job.append(
+                                &expand_tabs(&span.text),
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: font.clone(),
+                                    color: col,
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                    }
+                    _ => {
                         job.append(
-                            &expand_tabs(&span.text),
+                            &expand_tabs(s),
                             0.0,
                             egui::TextFormat {
                                 font_id: font.clone(),
-                                color: col,
+                                color: fg,
                                 ..Default::default()
                             },
                         );
                     }
                 }
-                _ => {
-                    job.append(
-                        &expand_tabs(s),
-                        0.0,
-                        egui::TextFormat {
-                            font_id: font.clone(),
-                            color: fg,
-                            ..Default::default()
-                        },
-                    );
-                }
-            }
+                job
+            };
             let galley = pc.layout_job(job);
             pc.galley(pos2(text_x, r.top() + 2.0), galley, fg);
             return;

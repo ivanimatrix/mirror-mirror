@@ -408,13 +408,16 @@ impl ConnModal {
     pub fn show(&mut self, ctx: &egui::Context) -> ConnAction {
         let mut open = true;
         let mut action = ConnAction::None;
-        egui::Window::new(self.title())
-            .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .collapsible(false)
-            .fixed_size([620.0, 620.0])
-            .fade_in(false)
-            .show(ctx, |ui| {
+        let title = self.title();
+        let palette = crate::ui::palette_for(ctx);
+        crate::ui::show_ide_modal(
+            ctx,
+            &palette,
+            "db-conn-modal",
+            &title,
+            egui::vec2(620.0, 620.0),
+            &mut open,
+            |ui| {
                 egui::ScrollArea::vertical()
                     .max_height(620.0)
                     .show(ui, |ui| {

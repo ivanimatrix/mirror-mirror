@@ -133,9 +133,39 @@ impl ScriptViewer {
         std::fs::read_to_string(&self.file.path).ok()
     }
 
+    fn statement_counts(&self) -> (usize, usize) {
+        let Some(text) = self.file.small_text.as_deref() else {
+            return (0, 0);
+        };
+        let mut ddl = 0;
+        let mut dml = 0;
+        for line in text.lines() {
+            let head = line.trim_start().to_ascii_uppercase();
+            if head.starts_with("CREATE")
+                || head.starts_with("ALTER")
+                || head.starts_with("DROP")
+                || head.starts_with("COMMENT")
+            {
+                ddl += 1;
+            } else if head.starts_with("INSERT")
+                || head.starts_with("UPDATE")
+                || head.starts_with("DELETE")
+                || head.starts_with("MERGE")
+            {
+                dml += 1;
+            }
+        }
+        (ddl, dml)
+    }
+
     pub(super) fn show(&mut self, ctx: &egui::Context) -> ScriptAction {
         let mut action = ScriptAction::default();
         let mut open = self.open;
+        let palette = crate::ui::ThemePalette::from_mode(if ctx.style().visuals.dark_mode {
+            crate::ui::ThemeMode::Dark
+        } else {
+            crate::ui::ThemeMode::Light
+        });
         egui::Window::new("Script SQL de sincronización")
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -143,8 +173,18 @@ impl ScriptViewer {
             .fade_in(false)
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    let button = |label: &str| {
+                        egui::Button::new(
+                            RichText::new(label)
+                                .size(10.5)
+                                .color(palette.text_primary),
+                        )
+                        .fill(palette.bg_elevated)
+                        .rounding(3.0)
+                        .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
+                    };
                     let copy = ui
-                        .add_enabled(self.can_copy(), egui::Button::new("Copiar al portapapeles"))
+                        .add_enabled(self.can_copy(), button("Copy SQL"))
                         .on_hover_text(if self.can_copy() {
                             "Copia el script completo."
                         } else {
@@ -153,21 +193,34 @@ impl ScriptViewer {
                     if copy.clicked() {
                         action.copy = true;
                     }
-                    if ui.button("Guardar como .sql…").clicked() {
+                    if ui.add(button("Export .sql…")).clicked() {
                         action.save = true;
                     }
                     ui.separator();
-                    ui.label(RichText::new(format!("{} sentencia(s)", self.statements)).weak());
+                    let (ddl, dml) = self.statement_counts();
+                    ui.label(
+                        RichText::new(format!(
+                            "{} sentencia(s) · {ddl} DDL / {dml} DML",
+                            self.statements
+                        ))
+                        .size(10.5)
+                        .color(palette.text_secondary),
+                    );
                     ui.label(
                         RichText::new(format!(
                             "{} línea(s) · {}",
                             self.file.total_lines,
                             format_bytes(self.file.bytes)
                         ))
-                        .weak(),
+                        .size(10.5)
+                        .color(palette.text_muted),
                     );
                     if let Some(saved) = &self.saved {
-                        ui.label(RichText::new(saved).weak());
+                        ui.label(
+                            RichText::new(saved)
+                                .size(10.5)
+                                .color(palette.text_muted),
+                        );
                     }
                 });
                 if !self.warnings.is_empty() {
@@ -207,8 +260,13 @@ impl ScriptViewer {
             return;
         }
         let dark = ui.visuals().dark_mode;
+        let palette = crate::ui::ThemePalette::from_mode(if dark {
+            crate::ui::ThemeMode::Dark
+        } else {
+            crate::ui::ThemeMode::Light
+        });
         let font = FontId::monospace(12.0);
-        let min_width = self.file.max_chars as f32 * 7.2 + 12.0;
+        let min_width = self.file.max_chars as f32 * 7.2 + 44.0;
         let mut file = match File::open(&self.file.path) {
             Ok(file) => file,
             Err(error) => {
@@ -242,9 +300,9 @@ impl ScriptViewer {
                     let background = if line.starts_with("+++") || line.starts_with("---") {
                         egui::Color32::TRANSPARENT
                     } else if line.starts_with('+') {
-                        egui::Color32::from_rgba_unmultiplied(60, 190, 120, 40)
+                        palette.diff_add_bg
                     } else if line.starts_with('-') {
-                        egui::Color32::from_rgba_unmultiplied(240, 90, 90, 40)
+                        palette.diff_del_bg
                     } else {
                         egui::Color32::TRANSPARENT
                     };
@@ -257,6 +315,15 @@ impl ScriptViewer {
                     }
                     let mut job = LayoutJob::default();
                     job.wrap.max_width = f32::INFINITY;
+                    job.append(
+                        &format!("{:>4} ", index + 1),
+                        0.0,
+                        TextFormat {
+                            font_id: font.clone(),
+                            color: palette.text_muted,
+                            ..Default::default()
+                        },
+                    );
                     if let Some(spans) = self
                         .highlighted
                         .as_ref()
@@ -279,7 +346,7 @@ impl ScriptViewer {
                             0.0,
                             TextFormat {
                                 font_id: font.clone(),
-                                color: ui.visuals().text_color(),
+                                color: palette.text_primary,
                                 ..Default::default()
                             },
                         );

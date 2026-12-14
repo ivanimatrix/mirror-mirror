@@ -61,6 +61,8 @@ pub struct HexRow {
     pub right_hex: String,
     pub right_ascii: String,
     pub same: bool,
+    /// Bytes (0..16) que difieren entre los dos lados, para resaltarlos.
+    pub diff_bytes: Vec<bool>,
 }
 
 impl HexDiff {
@@ -96,6 +98,7 @@ impl HexDiff {
             right_hex: hex_text(&right),
             right_ascii: ascii_text(&right),
             same: left == right,
+            diff_bytes: (0..ROW).map(|i| left.get(i) != right.get(i)).collect(),
         })
     }
 

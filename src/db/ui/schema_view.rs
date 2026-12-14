@@ -6,10 +6,12 @@
 
 use std::sync::Arc;
 
+use std::time::{Duration, Instant};
+
 use eframe::egui::{
     self, text::LayoutJob, Align, Color32, FontId, RichText, TextFormat, Ui, UiBuilder,
 };
-use similar::{capture_diff_slices, Algorithm, DiffOp};
+use similar::{capture_diff_slices_deadline, Algorithm, DiffOp};
 
 use crate::db::diff::SchemaDiffResult;
 use crate::highlight::{self, Highlighted, Span};
@@ -34,13 +36,22 @@ enum RowKind {
 }
 
 impl RowKind {
-    fn background(self, dark: bool) -> Color32 {
-        let alpha = if dark { 46 } else { 62 };
+    fn background(self, palette: &crate::ui::ThemePalette) -> Color32 {
         match self {
-            RowKind::Added => Color32::from_rgba_unmultiplied(60, 190, 120, alpha),
-            RowKind::Removed => Color32::from_rgba_unmultiplied(240, 90, 90, alpha),
-            RowKind::Changed => Color32::from_rgba_unmultiplied(235, 180, 60, alpha),
+            RowKind::Added => palette.diff_add_bg,
+            RowKind::Removed => palette.diff_del_bg,
+            RowKind::Changed => palette.diff_mod_bg,
             RowKind::Equal | RowKind::Empty => Color32::TRANSPARENT,
+        }
+    }
+
+    /// Signo de gutter: `+` añadida, `-` eliminada, `~` modificada.
+    fn sign(self, palette: &crate::ui::ThemePalette) -> (&'static str, Color32) {
+        match self {
+            RowKind::Added => ("+", palette.diff_add_fg),
+            RowKind::Removed => ("-", palette.diff_del_fg),
+            RowKind::Changed => ("~", palette.diff_mod_fg),
+            RowKind::Equal | RowKind::Empty => (" ", palette.text_muted),
         }
     }
 }
@@ -124,20 +135,42 @@ impl SchemaViewState {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.mode, SchemaMode::SideBySide, "Lado a lado");
-            ui.selectable_value(&mut self.mode, SchemaMode::Unified, "Unificado");
-            ui.separator();
-            ui.label(RichText::new(&self.summary).weak().size(11.5));
+        let palette = crate::ui::ThemePalette::from_mode(if ui.visuals().dark_mode {
+            crate::ui::ThemeMode::Dark
+        } else {
+            crate::ui::ThemeMode::Light
         });
-        ui.add_space(4.0);
+        egui::Frame::none()
+            .fill(palette.bg_chrome)
+            .inner_margin(egui::Margin::symmetric(6.0, 3.0))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(
+                        &mut self.mode,
+                        SchemaMode::SideBySide,
+                        RichText::new("Side-by-Side").size(11.0),
+                    );
+                    ui.selectable_value(
+                        &mut self.mode,
+                        SchemaMode::Unified,
+                        RichText::new("Unified").size(11.0),
+                    );
+                    ui.separator();
+                    ui.label(
+                        RichText::new(&self.summary)
+                            .size(11.0)
+                            .color(palette.text_secondary),
+                    );
+                });
+            });
+        ui.add_space(2.0);
         match self.mode {
-            SchemaMode::SideBySide => self.show_side_by_side(ui),
-            SchemaMode::Unified => self.show_unified(ui),
+            SchemaMode::SideBySide => self.show_side_by_side(ui, &palette),
+            SchemaMode::Unified => self.show_unified(ui, &palette),
         }
     }
 
-    fn show_side_by_side(&self, ui: &mut Ui) {
+    fn show_side_by_side(&self, ui: &mut Ui, palette: &crate::ui::ThemePalette) {
         let dark = ui.visuals().dark_mode;
         let total_w = ui.available_width();
         let pane_w = ((total_w - 8.0) / 2.0).max(180.0);
@@ -159,6 +192,7 @@ impl SchemaViewState {
                             &self.left_lines,
                             self.hl_left.as_ref(),
                             dark,
+                            palette,
                         );
                         ui.add_space(8.0);
                         paint_pane(
@@ -169,13 +203,14 @@ impl SchemaViewState {
                             &self.right_lines,
                             self.hl_right.as_ref(),
                             dark,
+                            palette,
                         );
                     });
                 }
             });
     }
 
-    fn show_unified(&self, ui: &mut Ui) {
+    fn show_unified(&self, ui: &mut Ui, palette: &crate::ui::ThemePalette) {
         let dark = ui.visuals().dark_mode;
         let total_w = (ui.available_width() - 8.0).max(180.0);
         egui::ScrollArea::both()
@@ -205,12 +240,14 @@ impl SchemaViewState {
                         &self.unified_lines,
                         self.hl_unified.as_ref(),
                         dark,
+                        palette,
                     );
                 }
             });
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_pane(
     ui: &mut Ui,
     width: f32,
@@ -219,10 +256,11 @@ fn paint_pane(
     lines: &[String],
     highlighted: Option<&Highlighted>,
     dark: bool,
+    palette: &crate::ui::ThemePalette,
 ) {
-    let text_w = (width - GUTTER_W - 12.0).max(40.0);
+    let text_w = (width - GUTTER_W - 24.0).max(40.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, ROW_H), egui::Sense::hover());
-    let background = kind.background(dark);
+    let background = kind.background(palette);
     if background != Color32::TRANSPARENT {
         ui.painter().rect_filled(rect, 0.0, background);
     }
@@ -241,7 +279,18 @@ fn paint_pane(
             RichText::new(number)
                 .monospace()
                 .size(10.5)
-                .color(ui.visuals().weak_text_color()),
+                .color(palette.text_muted),
+        ),
+    );
+    let (sign, sign_color) = kind.sign(palette);
+    child.add_sized(
+        [12.0, ROW_H],
+        egui::Label::new(
+            RichText::new(sign)
+                .monospace()
+                .size(11.0)
+                .strong()
+                .color(sign_color),
         ),
     );
     let Some(index) = line_index else {
@@ -253,7 +302,7 @@ fn paint_pane(
         text,
         text_w,
         dark,
-        ui.visuals().text_color(),
+        palette.text_primary,
     );
     child
         .add(egui::Label::new(job).truncate())
@@ -302,7 +351,8 @@ fn code_job(
 
 fn align_lines(left: &[&str], right: &[&str]) -> Vec<AlignedRow> {
     let mut rows = Vec::new();
-    for op in capture_diff_slices(Algorithm::Myers, left, right) {
+    let deadline = Instant::now() + Duration::from_millis(300);
+    for op in capture_diff_slices_deadline(Algorithm::Myers, left, right, Some(deadline)) {
         match op {
             DiffOp::Equal {
                 old_index,

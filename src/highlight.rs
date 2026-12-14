@@ -1,6 +1,8 @@
 //! Resaltado de sintaxis según el tipo de archivo (motor `syntect`).
 
+use crate::ui::ThemeMode;
 use eframe::egui::Color32;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use syntect::{
     easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings,
@@ -25,6 +27,29 @@ pub struct Highlighted {
 /// Por encima de estos límites no se resalta (sería demasiado lento).
 const MAX_BYTES: usize = 1_500_000;
 const MAX_LINES: usize = 40_000;
+
+/// Tema de `syntect` asociado a cada modo de tema de la interfaz.
+pub fn syntect_theme(mode: ThemeMode) -> &'static str {
+    match mode {
+        ThemeMode::Dark => "base16-ocean.dark",
+        ThemeMode::Light => "InspiredGitHub",
+    }
+}
+
+/// Época de la caché de `LayoutJob`: sube cuando cambian `ThemeMode` o
+/// `DensityMode`, lo que invalida los layouts de texto cacheados.
+static LAYOUT_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Invalida las cachés de layout tras un cambio de tema o densidad.
+pub fn invalidate_layout_cache() {
+    LAYOUT_EPOCH.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Época actual de la caché de layout: las vistas deben descartar sus cachés
+/// si difiere de la época con la que se construyeron.
+pub fn layout_cache_epoch() -> u64 {
+    LAYOUT_EPOCH.load(Ordering::Relaxed)
+}
 
 fn sets() -> &'static (SyntaxSet, ThemeSet) {
     static SETS: OnceLock<(SyntaxSet, ThemeSet)> = OnceLock::new();
@@ -65,8 +90,8 @@ pub fn highlight(text: &str, file_name: &str) -> Option<Highlighted> {
     if syntax.name == "Plain Text" {
         return None;
     }
-    let dark = ts.themes.get("base16-ocean.dark")?;
-    let light = ts.themes.get("InspiredGitHub")?;
+    let dark = ts.themes.get(syntect_theme(ThemeMode::Dark))?;
+    let light = ts.themes.get(syntect_theme(ThemeMode::Light))?;
     let mut hd = HighlightLines::new(syntax, dark);
     let mut hl = HighlightLines::new(syntax, light);
 

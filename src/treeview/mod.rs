@@ -3,7 +3,6 @@
 //! En cuanto se elige una carpeta (a la izquierda o a la derecha) se muestra su contenido
 //! en el panel, sin esperar a pulsar «Comparar».
 
-use crate::icons::{paint_icon, Icon};
 use crate::remote;
 use crate::scan::{Entry, Meta, Status};
 use crate::{

@@ -11,6 +11,79 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
+/// Botón de filtro tipo *pill* para la barra de herramientas contextual.
+/// Activo: relleno de acento al 18 %, borde y texto de acento. Inactivo:
+/// superficie de chrome, borde sutil y texto secundario.
+pub(crate) fn ui_filter_pill(
+    ui: &mut Ui,
+    palette: &crate::ui::ThemePalette,
+    label: &str,
+    count: Option<usize>,
+    active: bool,
+) -> egui::Response {
+    let text = match count {
+        Some(n) => format!("{label} · {n}"),
+        None => label.to_string(),
+    };
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text, font, Color32::PLACEHOLDER);
+    let pad = vec2(10.0, 3.0);
+    let size = galley.size() + pad * 2.0;
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = resp.hovered() && ui.is_enabled();
+        let (fill, border, fg) = if active {
+            (
+                palette.accent.linear_multiply(0.18),
+                palette.accent,
+                palette.accent,
+            )
+        } else if hovered {
+            (
+                palette.bg_elevated,
+                palette.border_strong,
+                palette.text_primary,
+            )
+        } else {
+            (
+                palette.bg_chrome,
+                palette.border_subtle,
+                palette.text_secondary,
+            )
+        };
+        let p = ui.painter();
+        p.rect(
+            rect,
+            Rounding::same(rect.height() / 2.0),
+            fill,
+            Stroke::new(1.0_f32, border),
+        );
+        p.galley(rect.center() - galley.size() / 2.0, galley, fg);
+    }
+    resp
+}
+
+/// Botón de acción primaria: relleno sólido de acento, texto contrastado y
+/// esquinas de 4 px.
+pub(crate) fn ui_primary_button(
+    ui: &mut Ui,
+    palette: &crate::ui::ThemePalette,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
+    let btn = egui::Button::new(RichText::new(label).strong().color(palette.accent_text))
+        .fill(palette.accent)
+        .rounding(4.0)
+        .stroke(Stroke::NONE);
+    ui.add_enabled(enabled, btn)
+}
+
+/// Modal unificado compartido (definido en `crate::ui` para que también lo
+/// usen las vistas del motor de bases de datos).
+pub(crate) use crate::ui::{ide_modal_footer, show_ide_modal};
+
 /// Panel de un lado. Devuelve eventos para listar, navegar, etc.
 pub(crate) fn source_panel(
     ui: &mut Ui,

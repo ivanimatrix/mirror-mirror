@@ -27,6 +27,118 @@ impl App {
             return;
         }
 
+        let palette = crate::ui::ThemePalette::from_mode(self.theme_mode);
+        let density = crate::ui::DensityMetrics::from_mode(self.density_mode);
+        let state_id = egui::Id::new("ide_folders_view_state");
+        let mut vstate: FoldersViewState =
+            ui.ctx().data(|d| d.get_temp(state_id).unwrap_or_default());
+
+        // ── Barra de rutas dual: botón de intercambio centrado respecto al
+        // ancho de la ventana, con cada campo a su lado ──
+        let mut swap = false;
+        let gap = ui.spacing().item_spacing.x;
+        let side_w = ((ui.available_width() - 18.0 - gap * 2.0) / 2.0).max(200.0);
+        let path_w = (side_w - 170.0).clamp(120.0, 380.0);
+        let bar_h = 28.0;
+        ui.horizontal(|ui| {
+            ui.allocate_ui_with_layout(
+                vec2(side_w, bar_h),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    self.path_bar_side(ui, true, &palette, path_w);
+                },
+            );
+            if crate::icons::icon_small_button(
+                ui,
+                crate::icons::Icon::Swap,
+                "Intercambiar izquierda y derecha",
+                true,
+            )
+            .clicked()
+            {
+                swap = true;
+            }
+            ui.allocate_ui_with_layout(
+                vec2(side_w, bar_h),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    self.path_bar_side(ui, false, &palette, path_w);
+                },
+            );
+        });
+        if swap {
+            self.swap_sides();
+        }
+
+        // ── Barra de herramientas: debajo de los campos de ruta cargados ──
+        self.ide_toolbar(ui);
+        ui.add_space(2.0);
+
+        // ── Pills de filtro, búsqueda y plan de sincronización ──
+        let (mut n_all, mut n_diff, mut n_left, mut n_right, mut n_conflict) =
+            (0usize, 0usize, 0usize, 0usize, 0usize);
+        for e in &self.entries {
+            if e.is_dir {
+                continue;
+            }
+            n_all += 1;
+            if e.has_diff || e.status != Status::Same {
+                n_diff += 1;
+            }
+            match e.status {
+                Status::LeftOnly => n_left += 1,
+                Status::RightOnly => n_right += 1,
+                Status::Different => n_conflict += 1,
+                _ => {}
+            }
+        }
+        let mut sync_plan = false;
+        ui.horizontal(|ui| {
+            for (f, label, count) in [
+                (RowFilter::All, "Todas", n_all),
+                (RowFilter::Different, "Diferentes", n_diff),
+                (RowFilter::LeftOnly, "Solo izq.", n_left),
+                (RowFilter::RightOnly, "Solo der.", n_right),
+                (RowFilter::Conflict, "Conflicto", n_conflict),
+            ] {
+                if ui_filter_pill(ui, &palette, label, Some(count), vstate.filter == f).clicked() {
+                    vstate.filter = f;
+                }
+            }
+            ui.label(
+                RichText::new("Buscar")
+                    .size(density.font_small)
+                    .color(palette.text_muted),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut vstate.query)
+                    .desired_width(160.0)
+                    .hint_text("Filtrar por nombre o ruta…"),
+            );
+            if !vstate.query.is_empty()
+                && ui.small_button("×").on_hover_text("Quitar búsqueda").clicked()
+            {
+                vstate.query.clear();
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui_primary_button(
+                    ui,
+                    &palette,
+                    "Plan de sincronización…",
+                    !self.busy() && self.spec_l.is_some() && self.spec_r.is_some(),
+                )
+                .on_hover_text("Simula (dry-run) y aplica cambios entre los dos lados (Ctrl+Mayús+S)")
+                .clicked()
+                {
+                    sync_plan = true;
+                }
+            });
+        });
+        if sync_plan {
+            self.open_sync();
+        }
+        ui.add_space(2.0);
+
         let remote_l = self
             .spec_l
             .as_ref()
@@ -190,6 +302,9 @@ impl App {
             }
             if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
                 want_search = true;
+            }
+            if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::B)) {
+                self.work_tree_open = !self.work_tree_open;
             }
         }
         let mut want_delete: Option<Option<bool>> = None;
@@ -384,13 +499,431 @@ impl App {
         }
         ui.add_space(2.0);
 
-        let want_delete = self.folders_rows(ui, busy, can_l, can_r, dark, sel_all, want_delete);
+        // Panel lateral: árbol de trabajo unificado. El control para ocultarlo
+        // vive en su cabecera; al plegarse queda una franja estrecha con el icono.
+        if self.work_tree_open {
+            egui::SidePanel::left("ide_work_tree")
+                .default_width(250.0)
+                .resizable(true)
+                .frame(
+                    egui::Frame::none()
+                        .fill(palette.bg_chrome)
+                        .stroke(Stroke::new(1.0_f32, palette.border_subtle))
+                        .inner_margin(Margin::symmetric(6.0, 6.0)),
+                )
+                .show_inside(ui, |ui| {
+                    self.work_tree(ui, &palette, density);
+                });
+        } else {
+            egui::SidePanel::left("ide_work_tree_rail")
+                .exact_width(30.0)
+                .resizable(false)
+                .frame(
+                    egui::Frame::none()
+                        .fill(palette.bg_chrome)
+                        .stroke(Stroke::new(1.0_f32, palette.border_subtle))
+                        .inner_margin(Margin::symmetric(5.0, 6.0)),
+                )
+                .show_inside(ui, |ui| {
+                    if crate::icons::icon_small_button(
+                        ui,
+                        crate::icons::Icon::PanelClosed,
+                        "Mostrar árbol de trabajo (Ctrl+B)",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.work_tree_open = true;
+                    }
+                });
+        }
+
+        let want_delete = self.folders_rows(
+            ui,
+            busy,
+            can_l,
+            can_r,
+            dark,
+            sel_all,
+            want_delete,
+            vstate.filter,
+            &vstate.query,
+        );
+        ui.ctx().data_mut(|d| d.insert_temp(state_id, vstate));
         if let Some(side) = want_delete {
             if let Some(p) =
                 DeletePrompt::from_selection(&self.entries, &self.selected, can_l, can_r, side)
             {
                 self.delete_prompt = Some(p);
             }
+        }
+    }
+
+    /// Un lado de la barra de rutas dual: historial `[←]` `[→]` `[↻]`, ruta
+    /// monoespaciada sobre `bg_chrome` y botón «Examinar…» (local o remoto).
+    fn path_bar_side(
+        &mut self,
+        ui: &mut Ui,
+        left: bool,
+        palette: &crate::ui::ThemePalette,
+        path_w: f32,
+    ) {
+        let hist_id = egui::Id::new(("ide_path_hist", left));
+        let idx_id = egui::Id::new(("ide_path_hist_idx", left));
+        let mut hist: Vec<String> = ui.ctx().data(|d| d.get_temp(hist_id).unwrap_or_default());
+        let mut idx: usize = ui
+            .ctx()
+            .data(|d| d.get_temp(idx_id).unwrap_or(usize::MAX));
+        let (mut back, mut fwd, mut refresh, mut browse, mut list) =
+            (false, false, false, false, false);
+        let mut commit: Option<String> = None;
+        let remote = {
+            let cfg = if left { &self.cfg_l } else { &self.cfg_r };
+            cfg.kind != SrcKind::Local
+        };
+        egui::Frame::none()
+            .fill(palette.bg_chrome)
+            .stroke(Stroke::new(1.0_f32, palette.border_subtle))
+            .rounding(4.0)
+            .inner_margin(Margin::symmetric(6.0, 3.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let can_back = hist.len() >= 2 && (idx == usize::MAX || idx > 0);
+                    let can_fwd = idx != usize::MAX && idx + 1 < hist.len();
+                    if crate::icons::icon_small_button(
+                        ui,
+                        crate::icons::Icon::ArrowL,
+                        "Ruta anterior",
+                        can_back,
+                    )
+                    .clicked()
+                    {
+                        back = true;
+                    }
+                    if crate::icons::icon_small_button(
+                        ui,
+                        crate::icons::Icon::ArrowR,
+                        "Ruta siguiente",
+                        can_fwd,
+                    )
+                    .clicked()
+                    {
+                        fwd = true;
+                    }
+                    if crate::icons::icon_small_button(
+                        ui,
+                        crate::icons::Icon::Sync,
+                        "Refrescar la comparación o el listado",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        refresh = true;
+                    }
+                    let cfg = if left { &mut self.cfg_l } else { &mut self.cfg_r };
+                    let path = if remote {
+                        &mut cfg.remote_path
+                    } else {
+                        &mut cfg.path
+                    };
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(path)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(path_w)
+                            .frame(false)
+                            .hint_text(if remote {
+                                "/ruta/remota"
+                            } else {
+                                "/ruta/local"
+                            }),
+                    );
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        commit = Some(path.clone());
+                        list = true;
+                    }
+                    if ui
+                        .button("Examinar…")
+                        .on_hover_text(if remote {
+                            "Explora las carpetas del servidor"
+                        } else {
+                            "Elige una carpeta local"
+                        })
+                        .clicked()
+                    {
+                        browse = true;
+                    }
+                });
+            });
+        if back || fwd {
+            idx = if back {
+                if idx == usize::MAX {
+                    hist.len() - 2
+                } else {
+                    idx - 1
+                }
+            } else {
+                idx + 1
+            };
+            if let Some(p) = hist.get(idx).cloned() {
+                let cfg = if left { &mut self.cfg_l } else { &mut self.cfg_r };
+                if remote {
+                    cfg.remote_path = p;
+                } else {
+                    cfg.path = p;
+                }
+            }
+        }
+        if let Some(p) = commit {
+            if idx != usize::MAX {
+                hist.truncate(idx + 1);
+            }
+            if hist.last().map(String::as_str) != Some(p.as_str()) {
+                hist.push(p);
+            }
+            idx = usize::MAX;
+        }
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(hist_id, hist);
+            d.insert_temp(idx_id, idx);
+        });
+        let ctx = ui.ctx().clone();
+        if refresh {
+            if self.spec_l.is_some() && self.spec_r.is_some() {
+                self.refresh(&ctx);
+            } else {
+                self.list_side(left, &ctx);
+            }
+        }
+        if browse {
+            if remote {
+                self.open_remote_browse(left, &ctx);
+            } else if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                let cfg = if left { &mut self.cfg_l } else { &mut self.cfg_r };
+                cfg.path = p.display().to_string();
+                cfg.kind = SrcKind::Local;
+                cfg.site_just_loaded = false;
+                cfg.site_name.clear();
+                self.list_side(left, &ctx);
+            }
+        }
+        if list {
+            self.list_side(left, &ctx);
+        }
+    }
+
+    /// Árbol de trabajo unificado del panel lateral: flecha de expansión,
+    /// icono, nombre (`text_primary` con cambios / `text_muted` idéntico) e
+    /// insignia de estado alineada a la derecha.
+    fn work_tree(
+        &mut self,
+        ui: &mut Ui,
+        palette: &crate::ui::ThemePalette,
+        density: crate::ui::DensityMetrics,
+    ) {
+        let mut hide = false;
+        ui.horizontal(|ui| {
+            if crate::icons::icon_small_button(
+                ui,
+                crate::icons::Icon::PanelOpen,
+                "Ocultar árbol de trabajo (Ctrl+B)",
+                true,
+            )
+            .clicked()
+            {
+                hide = true;
+            }
+            ui.label(
+                RichText::new("Árbol de trabajo")
+                    .strong()
+                    .size(density.font_small),
+            );
+        });
+        if hide {
+            self.work_tree_open = false;
+            return;
+        }
+        ui.add_space(4.0);
+        let visible: Vec<usize> = {
+            let mut v = Vec::new();
+            let mut hide_below: Option<usize> = None;
+            for (i, e) in self.entries.iter().enumerate() {
+                if let Some(d) = hide_below {
+                    if e.depth > d {
+                        continue;
+                    }
+                    hide_below = None;
+                }
+                v.push(i);
+                if e.is_dir && self.collapsed.contains(&e.rel) {
+                    hide_below = Some(e.depth);
+                }
+            }
+            v
+        };
+        let row_h = density.row_height;
+        let font = FontId::proportional(density.font_body);
+        let mut toggle: Option<PathBuf> = None;
+        let mut select: Option<(usize, bool)> = None;
+        let mut open: Option<usize> = None;
+        egui::ScrollArea::vertical()
+            .id_salt("ide_work_tree_rows")
+            .auto_shrink([false, false])
+            .show_rows(ui, row_h, visible.len(), |ui, range| {
+                for &i in &visible[range] {
+                    let e = &self.entries[i];
+                    let (rect, resp) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+                    let p = ui.painter();
+                    if self.selected.contains(&i) {
+                        p.rect_filled(rect, 0.0, palette.accent.linear_multiply(0.20));
+                    } else if resp.hovered() {
+                        p.rect_filled(rect, 0.0, palette.bg_elevated);
+                    }
+                    let x0 = rect.left() + 2.0 + e.depth as f32 * density.indent;
+                    let cy = rect.center().y;
+                    let changed = e.has_diff || e.status != Status::Same;
+                    let name_col = if changed {
+                        palette.text_primary
+                    } else {
+                        palette.text_muted
+                    };
+                    let open_dir = !self.collapsed.contains(&e.rel);
+                    if e.is_dir {
+                        let col = if changed {
+                            palette.text_secondary
+                        } else {
+                            palette.text_muted
+                        };
+                        let st = Stroke::new(1.4_f32, col);
+                        if open_dir {
+                            p.line_segment([pos2(x0, cy - 1.5), pos2(x0 + 3.5, cy + 2.0)], st);
+                            p.line_segment([pos2(x0 + 3.5, cy + 2.0), pos2(x0 + 7.0, cy - 1.5)], st);
+                        } else {
+                            p.line_segment([pos2(x0 + 1.5, cy - 3.5), pos2(x0 + 5.0, cy)], st);
+                            p.line_segment([pos2(x0 + 5.0, cy), pos2(x0 + 1.5, cy + 3.5)], st);
+                        }
+                    }
+                    let icon = if e.is_dir {
+                        if open_dir {
+                            Icon::FolderOpen
+                        } else {
+                            Icon::FolderClosed
+                        }
+                    } else {
+                        Icon::File
+                    };
+                    paint_icon(
+                        p,
+                        Rect::from_center_size(pos2(x0 + 16.0, cy), vec2(13.0, 13.0)),
+                        icon,
+                        name_col,
+                    );
+                    let name = e
+                        .rel
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let name_left = x0 + 28.0;
+                    let clip = Rect::from_min_max(
+                        pos2(name_left, rect.top()),
+                        pos2(rect.right() - 24.0, rect.bottom()),
+                    );
+                    p.with_clip_rect(clip).text(
+                        pos2(name_left, cy),
+                        Align2::LEFT_CENTER,
+                        name,
+                        font.clone(),
+                        name_col,
+                    );
+                    crate::status_letter_badge(
+                        p,
+                        Rect::from_center_size(pos2(rect.right() - 12.0, cy), vec2(18.0, 16.0)),
+                        e.status,
+                        e.has_diff,
+                        palette,
+                        false,
+                    );
+                    let on_arrow = ui
+                        .input(|inp| inp.pointer.interact_pos())
+                        .is_some_and(|pp| {
+                            Rect::from_min_max(
+                                pos2(x0 - 2.0, rect.top()),
+                                pos2(x0 + 12.0, rect.bottom()),
+                            )
+                            .contains(pp)
+                        });
+                    if resp.clicked() {
+                        if e.is_dir && on_arrow {
+                            toggle = Some(e.rel.clone());
+                        } else {
+                            select = Some((i, ui.input(|inp| inp.modifiers.command)));
+                        }
+                    }
+                    if resp.double_clicked() {
+                        if e.is_dir {
+                            toggle = Some(e.rel.clone());
+                        } else {
+                            open = Some(i);
+                        }
+                    }
+                    resp.on_hover_text(e.rel.display().to_string());
+                }
+            });
+        // Borde derecho del panel (1 px).
+        let rect = ui.max_rect();
+        ui.painter().vline(
+            rect.right() - 0.5,
+            rect.y_range(),
+            Stroke::new(1.0_f32, palette.border_subtle),
+        );
+        if let Some(rel) = toggle {
+            if !self.collapsed.remove(&rel) {
+                self.collapsed.insert(rel);
+            }
+        }
+        if let Some((i, multi)) = select {
+            if multi {
+                if !self.selected.remove(&i) {
+                    self.selected.insert(i);
+                }
+            } else {
+                self.selected.clear();
+                self.selected.insert(i);
+            }
+            self.last_clicked = Some(i);
+            self.scroll_to_entry = Some(i);
+        }
+        if let Some(i) = open {
+            let ctx = ui.ctx().clone();
+            self.open_entry_tab(i, &ctx);
+        }
+    }
+}
+
+/// Filtro de filas de la tabla comparativa (pills de la vista de carpetas).
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum RowFilter {
+    #[default]
+    All,
+    Different,
+    LeftOnly,
+    RightOnly,
+    Conflict,
+}
+
+/// Estado de la vista de carpetas que no es lógica de negocio (filtro y
+/// búsqueda); se guarda en los datos temporales de egui.
+#[derive(Clone)]
+struct FoldersViewState {
+    filter: RowFilter,
+    query: String,
+}
+
+impl Default for FoldersViewState {
+    fn default() -> Self {
+        Self {
+            filter: RowFilter::All,
+            query: String::new(),
         }
     }
 }

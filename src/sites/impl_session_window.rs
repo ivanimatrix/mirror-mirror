@@ -23,13 +23,15 @@ impl App {
         let mut save = false;
         let mut cancel = false;
 
-        egui::Window::new("Administrar sesiones")
-            .open(&mut open)
-            .collapsible(false)
-            .fixed_size([w, h])
-            .fade_in(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        let palette = crate::ui::palette_for(ctx);
+        crate::app::show_ide_modal(
+            ctx,
+            &palette,
+            "sessions-window",
+            "Administrar sesiones",
+            egui::vec2(w, h),
+            &mut open,
+            |ui| {
                 ui.set_min_size(vec2((w - 26.0).max(560.0), (h - 56.0).max(440.0)));
                 ui.style_mut().animation_time = 0.0;
 

@@ -73,13 +73,15 @@ impl App {
         let focus = p.focus;
         p.focus = false;
 
-        egui::Window::new("Buscar carpetas y archivos")
-            .open(&mut open)
-            .collapsible(false)
-            .fixed_size([w, h])
-            .fade_in(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        let palette = crate::ui::palette_for(ctx);
+        crate::app::show_ide_modal(
+            ctx,
+            &palette,
+            "search-window",
+            "Buscar carpetas y archivos",
+            egui::vec2(w, h),
+            &mut open,
+            |ui| {
                 // Ancho interno exacto: evita el ensanchamiento al buscar.
                 ui.set_width(w - 26.0);
                 ui.set_min_width(w - 26.0);

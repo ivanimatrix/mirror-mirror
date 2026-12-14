@@ -17,10 +17,6 @@ pub(super) struct Keys {
 #[derive(Default)]
 pub(super) struct SideOut {
     pub(crate) save: bool,
-    /// Pasar las líneas seleccionadas hacia este lado.
-    pub(crate) sel: bool,
-    /// Reemplazar este archivo por el del otro lado.
-    pub(crate) copy: bool,
     pub(crate) change: Option<FileChange>,
     pub(crate) meta: Option<MetaAct>,
 }
@@ -38,7 +34,6 @@ pub(super) fn side_panel(
     remote_profiles: &[Profile],
 ) {
     let title = if left { "Izquierda" } else { "Derecha" };
-    let other = if left { "la derecha" } else { "la izquierda" };
     let syntax = if left {
         d.syntax_l.clone()
     } else {
@@ -47,14 +42,20 @@ pub(super) fn side_panel(
     // El panel de columnas usa espaciado 0 para alinearse; aquí lo restauramos
     // para que el nombre, el lenguaje y el botón no queden pegados.
     ui.spacing_mut().item_spacing.x = 6.0;
-    if let Some(ch) = pane_header(ui, title, f, syntax.as_deref(), remote_profiles) {
+    let dirty = d.dirty(left);
+    let info = d.info(left);
+    let eol = d
+        .eol_now(left)
+        .or_else(|| info.map(|i| i.eol))
+        .map(|e| e.label())
+        .unwrap_or_else(|| "—".to_string());
+    if let Some(ch) =
+        pane_header(ui, title, f, syntax.as_deref(), remote_profiles, dirty, info, &eol)
+    {
         out.change = Some(ch);
     }
 
-    let dirty_any = d.dirty_l || d.dirty_r;
     let has_text = d.note.is_none();
-    let has_sel = d.editable_now() && d.selection_has_changes();
-    let toward = if left { Icon::ArrowL } else { Icon::ArrowR };
     ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(d.dirty(left) && !busy && can && d.editable_now(), egui::Button::new("Guardar cambios"))
@@ -80,19 +81,6 @@ pub(super) fn side_panel(
             let s = d.search_mut(left);
             s.goto_open = !s.goto_open;
             s.goto_focus = s.goto_open;
-        }
-        ui.separator();
-        if icon_button(ui, toward, "Pasar selección", has_sel && can)
-            .on_hover_text(format!("Pasa las líneas seleccionadas de {other} a este archivo"))
-            .clicked()
-        {
-            out.sel = true;
-        }
-        if icon_button(ui, toward, "Copiar archivo completo", !dirty_any && !busy && can && d.editable_now())
-            .on_hover_text(format!("Reemplaza este archivo por el de {other}"))
-            .clicked()
-        {
-            out.copy = true;
         }
     });
 
@@ -217,30 +205,80 @@ pub(super) fn goto_bar(ui: &mut Ui, d: &mut DiffView, left: bool) {
     }
 }
 
-/// Cabecera de un lado: nombre, ruta, lenguaje y menú «Cambiar archivo».
+/// Cabecera de panel dual (26 px): ruta + badges [Modified] y [Read/Write] a
+/// la izquierda; UTF-8 | LF | lenguaje a la derecha; menú «Cambiar archivo».
+#[allow(clippy::too_many_arguments)]
 pub(super) fn pane_header(
     ui: &mut Ui,
     label: &str,
     f: &FileRef,
     syntax: Option<&str>,
     sites: &[Profile],
+    dirty: bool,
+    info: Option<&crate::analysis::FileInfo>,
+    eol: &str,
 ) -> Option<FileChange> {
     let mut out = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(label).strong());
-        ui.add(egui::Label::new(RichText::new(f.name()).strong()).truncate())
-            .on_hover_text(f.key());
-        if !f.exists {
-            ui.label(
-                RichText::new("(no existe: se creará al guardar)")
-                    .color(warn_color(ui.visuals().dark_mode))
-                    .size(12.0),
-            );
-        }
-        if let Some(s) = syntax {
-            ui.label(RichText::new(s).weak().size(12.0));
-        }
-        ui.menu_button("Cambiar archivo", |ui| {
+    let palette = crate::ui::ThemePalette::from_mode(if ui.visuals().dark_mode {
+        crate::ui::ThemeMode::Dark
+    } else {
+        crate::ui::ThemeMode::Light
+    });
+    let header_rect = egui::Frame::none()
+        .fill(palette.bg_chrome)
+        .inner_margin(egui::Margin::symmetric(6.0, 3.0))
+        .show(ui, |ui| {
+            ui.set_min_height(20.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(label)
+                        .strong()
+                        .size(9.5)
+                        .color(palette.text_muted),
+                );
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(elide(&f.key(), 48))
+                            .monospace()
+                            .size(11.5)
+                            .color(palette.text_primary),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(f.key());
+                if dirty {
+                    egui::Frame::none()
+                        .fill(palette.diff_mod_bg)
+                        .rounding(3.0)
+                        .inner_margin(egui::Margin::symmetric(4.0, 1.0))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("Modified")
+                                    .size(9.5)
+                                    .color(palette.diff_mod_fg),
+                            );
+                        });
+                }
+                let rw = f.spec.writable();
+                egui::Frame::none()
+                    .fill(palette.bg_elevated)
+                    .rounding(3.0)
+                    .inner_margin(egui::Margin::symmetric(4.0, 1.0))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(if rw { "Read/Write" } else { "Read-Only" })
+                                .size(9.5)
+                                .color(palette.text_secondary),
+                        );
+                    });
+                if !f.exists {
+                    ui.label(
+                        RichText::new("(no existe)")
+                            .color(warn_color(ui.visuals().dark_mode))
+                            .size(10.5),
+                    );
+                }
+                ui.menu_button("Cambiar archivo", |ui| {
             if ui.button("Elegir archivo local…").clicked() {
                 if let Some(p) = rfd::FileDialog::new().pick_file() {
                     out = Some(FileChange::Local(p));
@@ -273,10 +311,33 @@ pub(super) fn pane_header(
                     }
                 });
             }
-        });
-    });
-    ui.add(egui::Label::new(RichText::new(elide(&f.key(), 70)).weak().size(11.0)).truncate())
-        .on_hover_text(f.key());
+                });
+                // Derecha de la cabecera: codificación | saltos | lenguaje.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(s) = syntax {
+                        ui.label(RichText::new(s).size(10.5).color(palette.text_secondary));
+                        ui.label(RichText::new("|").size(10.5).color(palette.border_strong));
+                    }
+                    ui.label(RichText::new(eol).size(10.5).color(palette.text_secondary));
+                    ui.label(RichText::new("|").size(10.5).color(palette.border_strong));
+                    let enc = match info {
+                        Some(i) if !i.utf8 => "No UTF-8",
+                        Some(i) if i.bom => "UTF-8 BOM",
+                        Some(_) => "UTF-8",
+                        None => "—",
+                    };
+                    ui.label(RichText::new(enc).size(10.5).color(palette.text_secondary));
+                });
+            });
+        })
+        .response
+        .rect;
+    // Borde inferior de la cabecera (1 px).
+    ui.painter().hline(
+        header_rect.x_range(),
+        header_rect.bottom() - 0.5,
+        egui::Stroke::new(1.0_f32, palette.border_subtle),
+    );
     out
 }
 

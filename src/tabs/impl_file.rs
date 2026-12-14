@@ -25,6 +25,7 @@ impl App {
         let (can_l, can_r) = (lref.spec.writable(), rref.spec.writable());
         let (lkey, rkey) = (lref.key(), rref.key());
         let diff_highlight = self.diff_highlight;
+        let diff_palette = crate::ui::ThemePalette::from_mode(self.theme_mode);
         let file_font = self.file_font();
         let hl_pending = self.tabs[ti].hl_rx.is_some();
         // Con un diálogo encima no se edita el archivo que queda detrás.
@@ -67,7 +68,16 @@ impl App {
         let mut new_hl: Option<bool> = None;
         let mut new_wrap: Option<bool> = None;
         let mut new_semantic: Option<bool> = None;
+        let mut new_structural: Option<bool> = None;
+        let mut new_csv_table: Option<bool> = None;
         let mut nav: Option<bool> = None; // Some(true) = siguiente
+        let mut merge_all: Option<bool> = None;
+        let mut merge_sel: Option<bool> = None;
+        let mut copy_whole_to: Option<bool> = None;
+        let mut recompare = false;
+        let mut toggle_ro = false;
+        let ro_id = egui::Id::new(("diff_read_only", tab_id));
+        let read_only = ui.ctx().data(|d| d.get_temp::<bool>(ro_id).unwrap_or(false));
         let mut meta_act: Option<MetaAct> = None;
         let mut act = DiffAction::default();
         let (mut out_l, mut out_r) = (SideOut::default(), SideOut::default());
@@ -102,8 +112,8 @@ impl App {
 
             // ───── Opciones de ambos archivos ─────
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(format!("+{}", d.added)).color(egui::Color32::from_rgb(70, 190, 120)));
-                ui.label(RichText::new(format!("-{}", d.removed)).color(egui::Color32::from_rgb(240, 90, 90)));
+                ui.label(RichText::new(format!("+{}", d.added)).color(diff_palette.diff_add_fg));
+                ui.label(RichText::new(format!("-{}", d.removed)).color(diff_palette.diff_del_fg));
                 if dirty {
                     ui.label(RichText::new("Cambios sin guardar").color(warn_color(ui.visuals().dark_mode)));
                 }
@@ -201,6 +211,22 @@ impl App {
                 {
                     new_semantic = Some(semantic);
                 }
+                let mut structural = d.structural;
+                if ui
+                    .add_enabled(d.note.is_none(), egui::Checkbox::new(&mut structural, "Por nodos"))
+                    .on_hover_text("Comparación estructural de JSON, YAML, TOML y XML: diferencias por nodo con su ruta ($.usuario.nombre), expandibles y contraíbles.\nVista de solo lectura; la comparación textual sigue disponible.")
+                    .changed()
+                {
+                    new_structural = Some(structural);
+                }
+                let mut csv_t = d.csv_table;
+                if ui
+                    .add_enabled(d.note.is_none(), egui::Checkbox::new(&mut csv_t, "Tabla CSV"))
+                    .on_hover_text("Comparación tabular de CSV/TSV: registros alineados por columnas clave, con filas agregadas/eliminadas y celdas modificadas.\nVista de solo lectura; también se puede comparar como texto.")
+                    .changed()
+                {
+                    new_csv_table = Some(csv_t);
+                }
                 ui.separator();
                 ui.label(RichText::new("Ver:").strong());
                 let mut all = d.show_all;
@@ -239,13 +265,156 @@ impl App {
                 {
                     nav = Some(true);
                 }
+                let changed = d
+                    .hunks
+                    .iter()
+                    .filter(|&&(s, e)| {
+                        d.rows[s..e]
+                            .iter()
+                            .any(|r| r.kind == crate::diffview::Kind::Changed)
+                    })
+                    .count();
                 let text = match (n, d.current_hunk()) {
                     (0, _) => "Sin diferencias".to_string(),
-                    (n, Some(h)) => format!("Diferencia {} de {n}", h + 1),
-                    (n, None) => format!("{n} diferencias"),
+                    (n, Some(h)) => format!(
+                        "Diferencia {} de {n} · {} Diffs: {}+, {}-, {changed}≠",
+                        h + 1,
+                        n,
+                        d.added,
+                        d.removed
+                    ),
+                    (n, None) => {
+                        format!("{n} Diffs: {}+, {}-, {changed}≠", d.added, d.removed)
+                    }
                 };
                 ui.label(RichText::new(text).weak());
+                ui.separator();
+                // Búsqueda en el archivo del lado con foco.
+                let side = d.focus_left;
+                let mut q = d.search(side).query.clone();
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut q)
+                        .desired_width(140.0)
+                        .hint_text("Buscar en el archivo…"),
+                );
+                if resp.changed() {
+                    let s = d.search_mut(side);
+                    s.query = q;
+                    s.open = true;
+                    d.run_search(side, false);
+                    d.search_jump(side);
+                }
+                if ui
+                    .small_button("‹")
+                    .on_hover_text("Coincidencia anterior (Mayús+F3)")
+                    .clicked()
+                {
+                    d.search_step(side, false);
+                }
+                if ui
+                    .small_button("›")
+                    .on_hover_text("Coincidencia siguiente (F3)")
+                    .clicked()
+                {
+                    d.search_step(side, true);
+                }
+                ui.separator();
+                // Modo de edición y recálculo (la fusión tiene su propia barra).
+                if ui
+                    .button(if read_only {
+                        "Edición: Solo lectura"
+                    } else {
+                        "Edición: Ambos"
+                    })
+                    .on_hover_text("Alterna entre editar ambos lados y vista de solo lectura")
+                    .clicked()
+                {
+                    toggle_ro = true;
+                }
+                if ui
+                    .button("Recomparar")
+                    .on_hover_text("Recalcula las diferencias con el contenido actual")
+                    .clicked()
+                {
+                    recompare = true;
+                }
             });
+
+            // ───── Barra de fusión ─────
+            // Todas las acciones que trasladan contenido entre los dos archivos
+            // viven juntas aquí, lejos de las opciones de vista y edición.
+            let can_merge = d.note.is_none() && d.editable_now() && !read_only && !busy;
+            let can_copy = d.editable_now() && !dirty && !busy;
+            egui::Frame::none()
+                .fill(ui.visuals().faint_bg_color)
+                .rounding(6.0)
+                .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Fusión").strong());
+                        ui.separator();
+                        // Izquierda → derecha.
+                        if icon_button(
+                            ui,
+                            Icon::ArrowR,
+                            "Fusionar todo",
+                            can_merge && can_r && !d.hunks.is_empty(),
+                        )
+                        .on_hover_text("Pasa todas las diferencias de izquierda a derecha")
+                        .clicked()
+                        {
+                            merge_all = Some(true);
+                        }
+                        if icon_button(
+                            ui,
+                            Icon::ArrowR,
+                            "Fusionar selección",
+                            can_merge && can_r && d.selection_has_changes(),
+                        )
+                        .on_hover_text("Pasa la selección de izquierda a derecha")
+                        .clicked()
+                        {
+                            merge_sel = Some(true);
+                        }
+                        if icon_button(
+                            ui,
+                            Icon::ArrowR,
+                            "Copiar archivo completo",
+                            can_copy && can_r,
+                        )
+                        .on_hover_text("Reemplaza el archivo derecho por el izquierdo completo")
+                        .clicked()
+                        {
+                            copy_whole_to = Some(true);
+                        }
+                        ui.separator();
+                        // Derecha → izquierda.
+                        if icon_button(
+                            ui,
+                            Icon::ArrowL,
+                            "Fusión selección",
+                            can_merge && can_l && d.selection_has_changes(),
+                        )
+                        .on_hover_text("Pasa la selección de derecha a izquierda")
+                        .clicked()
+                        {
+                            merge_sel = Some(false);
+                        }
+                        if icon_button(
+                            ui,
+                            Icon::ArrowL,
+                            "Copiar archivo completo",
+                            can_copy && can_l,
+                        )
+                        .on_hover_text("Reemplaza el archivo izquierdo por el derecho completo")
+                        .clicked()
+                        {
+                            copy_whole_to = Some(false);
+                        }
+                    });
+                });
+            ui.add_space(2.0);
             let diffs = d.meta_diffs();
             if d.note.is_none() && !diffs.is_empty() {
                 ui.label(
@@ -320,7 +489,7 @@ impl App {
                     } else {
                         ui.label(
                             RichText::new(
-                                "Haz clic en el texto para escribir directamente; el cursor y la selección funcionan como en un editor. Doble clic: palabra · Clic en el margen o Ctrl+clic: fila · Doble clic en el margen: bloque · Flechas ◀ ▶: pasar el bloque · En turquesa: lo que pasaste · Ctrl+F buscar · Ctrl+G ir a línea",
+                                "Haz clic en el texto para escribir directamente; el cursor y la selección funcionan como en un editor. Doble clic: palabra · Clic en el margen o Ctrl+clic: fila · Doble clic en el margen: bloque · Flechas izquierda/derecha: pasar el bloque · En turquesa: lo que pasaste · Ctrl+F buscar · Ctrl+G ir a línea",
                             )
                             .weak()
                             .size(12.0),
@@ -328,7 +497,7 @@ impl App {
                     }
                     // La misma vista alineada sirve para ver las diferencias y editar.
                     if !modal_open {
-                        let can_edit = d.editable_now();
+                        let can_edit = d.editable_now() && !read_only;
                         act = paint_diff_with_font(
                             ui,
                             d,
@@ -367,6 +536,16 @@ impl App {
                 if let Some(d) = t.diff.as_mut() {
                     d.set_semantic(semantic, &t.left.name(), &t.right.name());
                 }
+            }
+        }
+        if let Some(structural) = new_structural {
+            if let Some(d) = self.tabs[ti].diff.as_mut() {
+                d.set_structural(structural, &lref.name(), &rref.name());
+            }
+        }
+        if let Some(csv_t) = new_csv_table {
+            if let Some(d) = self.tabs[ti].diff.as_mut() {
+                d.set_csv_table(csv_t, &lref.name(), &rref.name());
             }
         }
         let go_next = nav == Some(true) || keys.next_diff;
@@ -433,14 +612,7 @@ impl App {
                     out_r.save = true;
                 }
             }
-            // Pasar líneas: el panel izquierdo las trae hacia la izquierda y el derecho hacia la derecha.
-            if out_l.sel {
-                d.apply_selection(false);
-                hl_stale = true;
-            } else if out_r.sel {
-                d.apply_selection(true);
-                hl_stale = true;
-            } else if let Some(to_right) = act.apply_sel {
+            if let Some(to_right) = act.apply_sel {
                 d.apply_selection(to_right);
                 hl_stale = true;
             }
@@ -448,6 +620,29 @@ impl App {
                 d.apply_hunk(h, to_right);
                 hl_stale = true;
             }
+            if let Some(to_right) = merge_all {
+                let set: std::collections::BTreeSet<usize> = d
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| r.kind != crate::diffview::Kind::Same)
+                    .map(|(i, _)| i)
+                    .collect();
+                d.apply_rows(&set, to_right);
+                hl_stale = true;
+            }
+            if let Some(to_right) = merge_sel {
+                d.apply_selection(to_right);
+                hl_stale = true;
+            }
+            if recompare {
+                d.refresh_diff();
+                hl_stale = true;
+            }
+        }
+        if toggle_ro {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(ro_id, !read_only));
         }
         // Resaltado de sintaxis en segundo plano para la vista alineada.
         if hl_stale {
@@ -482,10 +677,18 @@ impl App {
         if discard {
             self.reload_tab(tab_id, &ctx);
         }
-        if out_r.copy {
-            self.copy_whole(tab_id, true, &ctx); // izquierda → derecha
-        } else if out_l.copy {
-            self.copy_whole(tab_id, false, &ctx); // derecha → izquierda
+        if let Some(to_right) = copy_whole_to {
+            self.copy_whole(tab_id, to_right, &ctx);
+        }
+        // Mientras haya una comparación de fondo, repinta para aplicar el
+        // resultado en cuanto llegue (sin bloquear la interfaz).
+        if self.tabs[ti]
+            .diff
+            .as_ref()
+            .is_some_and(|d| d.diff_pending())
+        {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(60));
         }
         for (left, ch) in [(true, out_l.change.take()), (false, out_r.change.take())] {
             let Some(ch) = ch else {

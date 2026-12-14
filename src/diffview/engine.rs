@@ -1,10 +1,25 @@
+use super::align::align_changed;
+use super::moved::{clear_moved, detect_moved_blocks};
 use super::{
-    line_cells, Caret, DiffView, DiffViewMode, Item, Kind, Row, Search, Snap, HISTORY_MAX,
-    HISTORY_MAX_BYTES,
+    line_cells, Caret, DiffAlgorithm, DiffView, DiffViewMode, Item, Kind, Row, Search, Snap,
+    HISTORY_MAX, HISTORY_MAX_BYTES,
 };
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap};
-use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
+
+/// Por encima de estos tamaños la comparación se ejecuta en un hilo de fondo
+/// para no bloquear la interfaz (con cancelación de cálculos obsoletos).
+const ASYNC_LINES: usize = 30_000;
+const ASYNC_BYTES: usize = 4 * 1024 * 1024;
+
+/// Comparación en curso en un hilo de fondo.
+pub(super) struct PendingDiff {
+    rx: Receiver<(Vec<Row>, usize, usize)>,
+    gen: u64,
+    detect_moved: bool,
+}
 
 impl DiffView {
     pub fn with_note(note: String) -> Self {
@@ -64,10 +79,16 @@ impl DiffView {
             expanded_folds: std::collections::HashSet::new(),
             show_whitespace: false,
             detect_moved: true,
+            algorithm: DiffAlgorithm::default(),
+            intra_cache: std::cell::RefCell::new(HashMap::new()),
+            pending_diff: None,
+            diff_cancel: None,
+            diff_gen: 0,
             h_off: 0.0,
             max_cells_l: 0,
             max_cells_r: 0,
             wrap_cache: None,
+            col_wrap_cache: None,
             items: vec![],
             expanded: vec![],
             search_l: Search::default(),
@@ -85,6 +106,12 @@ impl DiffView {
             future: vec![],
             semantic: false,
             semantic_backup: None,
+            structural: false,
+            struct_diff: None,
+            csv_table: false,
+            csv_data: None,
+            csv_diff: None,
+            csv_keys: Vec::new(),
             #[cfg(test)]
             dbg_merge_buttons: vec![],
         }
@@ -213,62 +240,95 @@ impl DiffView {
     }
 
     /// Recalcula filas y bloques a partir del contenido actual de ambos lados.
+    /// Las comparaciones grandes se ejecutan en segundo plano (ver
+    /// `poll_pending_diff`); las pequeñas se resuelven al instante.
     pub fn recompute(&mut self) {
         self.sync_lines_all();
-        let (rows, added, removed) = {
-            let input = imara_diff::intern::InternedInput::new(
-                LineSource(&self.lines_l),
-                LineSource(&self.lines_r),
-            );
-            let mut rows: Vec<Row> = Vec::with_capacity(self.lines_l.len().max(self.lines_r.len()));
-            let (mut added, mut removed) = (0usize, 0usize);
-            let (mut last_l, mut last_r) = (0usize, 0usize);
+        let total_lines = self.lines_l.len() + self.lines_r.len();
+        let total_bytes: usize = self
+            .lines_l
+            .iter()
+            .chain(self.lines_r.iter())
+            .map(|s| s.len() + 1)
+            .sum();
+        if total_lines > ASYNC_LINES || total_bytes > ASYNC_BYTES {
+            self.recompute_async();
+            return;
+        }
+        let (rows, added, removed) = compute_rows(
+            &self.lines_l,
+            &self.lines_r,
+            self.algorithm,
+            self.detect_moved,
+            None,
+        );
+        self.apply_diff_result(rows, added, removed);
+    }
 
-            imara_diff::diff(
-                imara_diff::Algorithm::Histogram,
-                &input,
-                |before: std::ops::Range<u32>, after: std::ops::Range<u32>| {
-                    let (b0, b1) = (before.start as usize, before.end as usize);
-                    let (a0, a1) = (after.start as usize, after.end as usize);
-                    // Las filas entre el cambio anterior y este son iguales.
-                    let equal = (b0 - last_l).min(a0 - last_r);
-                    for k in 0..equal {
-                        rows.push(row(
-                            Some(last_l + k + 1),
-                            Some(last_r + k + 1),
-                            Kind::Same,
-                        ));
-                    }
-                    align_changed(
-                        &self.lines_l[b0..b1],
-                        &self.lines_r[a0..a1],
-                        b0 + 1,
-                        a0 + 1,
-                        &mut rows,
-                        &mut added,
-                        &mut removed,
-                    );
-                    last_l = b1;
-                    last_r = a1;
-                },
-            );
-
-            // Cola igual de ambos archivos.
-            let equal = (self.lines_l.len() - last_l).min(self.lines_r.len() - last_r);
-            for k in 0..equal {
-                rows.push(row(
-                    Some(last_l + k + 1),
-                    Some(last_r + k + 1),
-                    Kind::Same,
-                ));
+    /// Lanza la comparación en un hilo de fondo y cancela la que hubiera en
+    /// curso. El resultado se aplica en `poll_pending_diff` (cada fotograma).
+    fn recompute_async(&mut self) {
+        if let Some(c) = self.diff_cancel.take() {
+            c.store(true, Ordering::Relaxed);
+        }
+        self.diff_gen = self.diff_gen.wrapping_add(1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.diff_cancel = Some(Arc::clone(&cancel));
+        // Copia inevitable para el hilo: el modelo sigue visible y editable
+        // mientras se calcula. Solo se paga en archivos grandes.
+        let l = self.lines_l.clone();
+        let r = self.lines_r.clone();
+        let alg = self.algorithm;
+        let moved = self.detect_moved;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let res = compute_rows(&l, &r, alg, moved, Some(&cancel));
+            if !cancel.load(Ordering::Relaxed) {
+                let _ = tx.send(res);
             }
+        });
+        self.pending_diff = Some(PendingDiff {
+            rx,
+            gen: self.diff_gen,
+            detect_moved: moved,
+        });
+    }
 
-            if self.detect_moved {
-                detect_moved_blocks(&mut rows, &self.lines_l, &self.lines_r);
-            }
-            (rows, added, removed)
+    /// Aplica el resultado de la comparación en curso si ya terminó. Devuelve
+    /// `true` si actualizó el modelo. Los resultados obsoletos se descartan.
+    pub fn poll_pending_diff(&mut self) -> bool {
+        let Some(p) = &self.pending_diff else {
+            return false;
         };
+        match p.rx.try_recv() {
+            Ok((rows, added, removed)) => {
+                let gen = p.gen;
+                let moved = p.detect_moved;
+                self.pending_diff = None;
+                if gen != self.diff_gen {
+                    return false;
+                }
+                self.apply_diff_result(rows, added, removed);
+                if moved != self.detect_moved {
+                    self.refresh_moved();
+                }
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                self.pending_diff = None;
+                false
+            }
+        }
+    }
 
+    /// Hay una comparación de fondo en curso.
+    pub fn diff_pending(&self) -> bool {
+        self.pending_diff.is_some()
+    }
+
+    /// Aplica un resultado de comparación al modelo y reconstruye la vista.
+    pub(super) fn apply_diff_result(&mut self, rows: Vec<Row>, added: usize, removed: usize) {
         let mut hunks = Vec::new();
         let mut start: Option<usize> = None;
         for (i, r) in rows.iter().enumerate() {
@@ -301,6 +361,7 @@ impl DiffView {
             .max()
             .unwrap_or(0);
         self.wrap_cache = None;
+        self.col_wrap_cache = None;
         self.expanded.clear();
         self.rebuild_view();
         self.rebuild_spans();
@@ -313,8 +374,23 @@ impl DiffView {
         }
     }
 
+    /// Recalcula solo la detección de bloques movidos (sin volver a comparar).
+    /// Conserva la selección y pide mantener el scroll donde estaba el usuario.
+    pub fn refresh_moved(&mut self) {
+        let top = self.items.get(self.view_first).map(super::item_row);
+        clear_moved(&mut self.rows);
+        if self.detect_moved {
+            detect_moved_blocks(&mut self.rows, &self.lines_l, &self.lines_r);
+        }
+        self.rebuild_view();
+        if let Some(t) = top {
+            self.scroll_to = Some(t);
+        }
+    }
+
     pub fn invalidate_layout(&mut self) {
         self.wrap_cache = None;
+        self.col_wrap_cache = None;
     }
 
     /// Calcula qué filas se dibujan. En «Solo diferencias» se conservan las filas con
@@ -322,6 +398,7 @@ impl DiffView {
     /// `context` líneas alrededor; el resto se agrupa en tramos ocultos.
     pub fn rebuild_view(&mut self) {
         self.wrap_cache = None;
+        self.col_wrap_cache = None;
         let n = self.rows.len();
         if self.show_all {
             self.items = (0..n).map(Item::Row).collect();
@@ -441,7 +518,7 @@ impl DiffView {
     }
 
     pub fn undo(&mut self) {
-        if self.semantic {
+        if !self.editable_now() {
             return;
         }
         if let Some(prev) = self.history.pop() {
@@ -453,7 +530,7 @@ impl DiffView {
     }
 
     pub fn redo(&mut self) {
-        if self.semantic {
+        if !self.editable_now() {
             return;
         }
         if let Some(next) = self.future.pop() {
@@ -464,9 +541,6 @@ impl DiffView {
         }
     }
 }
-
-/// Umbral de similitud para alinear dos líneas como fila modificada.
-const MODIFIED_SIMILARITY: f32 = 0.55;
 
 /// Adapta una lista de líneas a `TokenSource` de `imara-diff` sin concatenar texto.
 struct LineSource<'a>(&'a [String]);
@@ -487,253 +561,115 @@ impl<'a> imara_diff::intern::TokenSource for LineSource<'a> {
     }
 }
 
-fn row(l: Option<usize>, r: Option<usize>, kind: Kind) -> Row {
+pub(super) fn row(l: Option<usize>, r: Option<usize>, kind: Kind) -> Row {
     Row {
         l,
         r,
         kind,
         moved_peer_line: None,
         is_moved: false,
+        moved_fuzzy: false,
     }
 }
 
-/// Similitud normalizada por caracteres (1 - distancia de Levenshtein / longitud máxima).
-fn line_similarity(a: &str, b: &str) -> f32 {
-    if a == b {
-        return 1.0;
-    }
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let (n, m) = (a.len(), b.len());
-    let max = n.max(m);
-    if max == 0 {
-        return 1.0;
-    }
-    // Si la diferencia de longitudes ya descarta el umbral, no hace falta calcular la distancia.
-    if n.abs_diff(m) as f32 / max as f32 > 1.0 - MODIFIED_SIMILARITY {
-        return 0.0;
-    }
-    if n.saturating_mul(m) > 1_000_000 {
-        // Líneas enormes: aproximación barata con prefijo y sufijo comunes.
-        let mut prefix = 0;
-        while prefix < n.min(m) && a[prefix] == b[prefix] {
-            prefix += 1;
-        }
-        let mut suffix = 0;
-        while suffix < n.min(m) - prefix && a[n - 1 - suffix] == b[m - 1 - suffix] {
-            suffix += 1;
-        }
-        return ((prefix + suffix) as f32 * 2.0) / (n + m) as f32;
-    }
-    let mut prev: Vec<usize> = (0..=m).collect();
-    let mut cur = vec![0usize; m + 1];
-    for i in 1..=n {
-        cur[0] = i;
-        for j in 1..=m {
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    1.0 - prev[m] as f32 / max as f32
-}
-
-/// Alinea un bloque reemplazado: empareja primero las líneas similares y reparte
-/// el resto por posición, dejando como `Removed`/`Added` solo las sobrantes.
-fn align_changed(
-    old: &[String],
-    new: &[String],
-    old_line0: usize,
-    new_line0: usize,
-    rows: &mut Vec<Row>,
-    added: &mut usize,
-    removed: &mut usize,
-) {
-    let old: Vec<&str> = old.iter().map(|s| s.as_str()).collect();
-    let new: Vec<&str> = new.iter().map(|s| s.as_str()).collect();
-
-    // Pares similares (>= umbral) en orden creciente.
-    let mut pairs: Vec<(usize, usize)> = Vec::new();
-    let (mut i, mut j) = (0usize, 0usize);
-    while i < old.len() && j < new.len() {
-        if line_similarity(old[i], new[j]) >= MODIFIED_SIMILARITY {
-            pairs.push((i, j));
-            i += 1;
-            j += 1;
-            continue;
-        }
-        let skip_old = (i + 1..old.len())
-            .find(|&k| line_similarity(old[k], new[j]) >= MODIFIED_SIMILARITY);
-        let skip_new = (j + 1..new.len())
-            .find(|&k| line_similarity(old[i], new[k]) >= MODIFIED_SIMILARITY);
-        match (skip_old, skip_new) {
-            (Some(ko), Some(kn)) => {
-                if ko - i <= kn - j {
-                    i = ko;
-                } else {
-                    j = kn;
+/// Cálculo completo de filas: estrategia de comparación configurable +
+/// alineamiento de bloques modificados + detección de movimientos opcional.
+/// Función libre para poder ejecutarla también en un hilo de fondo.
+pub(super) fn compute_rows(
+    lines_l: &[String],
+    lines_r: &[String],
+    algorithm: DiffAlgorithm,
+    detect_moved: bool,
+    cancel: Option<&AtomicBool>,
+) -> (Vec<Row>, usize, usize) {
+    let cancelled = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+    // Rangos reemplazados/eliminados/agregados, en orden creciente.
+    let mut changes: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> = Vec::new();
+    match algorithm {
+        DiffAlgorithm::Patience => {
+            for op in similar::capture_diff_slices(similar::Algorithm::Patience, lines_l, lines_r) {
+                match op {
+                    similar::DiffOp::Delete {
+                        old_index,
+                        old_len,
+                        new_index,
+                    } => changes.push((old_index..old_index + old_len, new_index..new_index)),
+                    similar::DiffOp::Insert {
+                        old_index,
+                        new_index,
+                        new_len,
+                    } => changes.push((old_index..old_index, new_index..new_index + new_len)),
+                    similar::DiffOp::Replace {
+                        old_index,
+                        old_len,
+                        new_index,
+                        new_len,
+                    } => changes.push((
+                        old_index..old_index + old_len,
+                        new_index..new_index + new_len,
+                    )),
+                    similar::DiffOp::Equal { .. } => {}
                 }
             }
-            (Some(ko), None) => i = ko,
-            (None, Some(kn)) => j = kn,
-            (None, None) => {
-                i += 1;
-                j += 1;
-            }
         }
-    }
-
-    let (mut oi, mut nj) = (0usize, 0usize);
-    for (pi, pj) in pairs {
-        emit_gap(
-            &old[oi..pi],
-            &new[nj..pj],
-            old_line0 + oi,
-            new_line0 + nj,
-            rows,
-            added,
-            removed,
-        );
-        rows.push(row(
-            Some(old_line0 + pi),
-            Some(new_line0 + pj),
-            Kind::Changed,
-        ));
-        *removed += 1;
-        *added += 1;
-        oi = pi + 1;
-        nj = pj + 1;
-    }
-    emit_gap(
-        &old[oi..],
-        &new[nj..],
-        old_line0 + oi,
-        new_line0 + nj,
-        rows,
-        added,
-        removed,
-    );
-}
-
-fn emit_gap(
-    old: &[&str],
-    new: &[&str],
-    old_line0: usize,
-    new_line0: usize,
-    rows: &mut Vec<Row>,
-    added: &mut usize,
-    removed: &mut usize,
-) {
-    let common = old.len().min(new.len());
-    for k in 0..common {
-        rows.push(row(
-            Some(old_line0 + k),
-            Some(new_line0 + k),
-            Kind::Changed,
-        ));
-        *removed += 1;
-        *added += 1;
-    }
-    for k in common..old.len() {
-        rows.push(row(Some(old_line0 + k), None, Kind::Removed));
-        *removed += 1;
-    }
-    for k in common..new.len() {
-        rows.push(row(None, Some(new_line0 + k), Kind::Added));
-        *added += 1;
-    }
-}
-
-struct MovedBlock {
-    start: usize,
-    end: usize,
-    start_line: usize,
-    hash: u64,
-    lines: Vec<String>,
-}
-
-impl MovedBlock {
-    fn same_as(&self, other: &Self) -> bool {
-        self.hash == other.hash
-            && self.end - self.start == other.end - other.start
-            && self.lines == other.lines
-    }
-}
-
-/// Detecta bloques contiguos de al menos 3 líneas no vacías que se han eliminado
-/// en un punto y vuelto a insertar en otro, y anota sus filas con `is_moved`.
-fn detect_moved_blocks(rows: &mut [Row], lines_l: &[String], lines_r: &[String]) {
-    let mut deleted: Vec<MovedBlock> = Vec::new();
-    let mut inserted: Vec<MovedBlock> = Vec::new();
-    let mut i = 0usize;
-    while i < rows.len() {
-        let kind = rows[i].kind;
-        if kind != Kind::Removed && kind != Kind::Added {
-            i += 1;
-            continue;
-        }
-        let start = i;
-        while i < rows.len() && rows[i].kind == kind {
-            i += 1;
-        }
-        let end = i;
-        let mut hasher = DefaultHasher::new();
-        let mut normalized = Vec::with_capacity(end - start);
-        let mut non_empty = 0usize;
-        for r in &rows[start..end] {
-            let text = if kind == Kind::Removed {
-                r.l.and_then(|l| lines_l.get(l.saturating_sub(1)))
+        DiffAlgorithm::Histogram | DiffAlgorithm::Myers => {
+            let alg = if matches!(algorithm, DiffAlgorithm::Myers) {
+                imara_diff::Algorithm::Myers
             } else {
-                r.r.and_then(|l| lines_r.get(l.saturating_sub(1)))
+                imara_diff::Algorithm::Histogram
             };
-            let text = text.map(|s| s.trim()).unwrap_or("");
-            if !text.is_empty() {
-                non_empty += 1;
-            }
-            text.hash(&mut hasher);
-            normalized.push(text.to_string());
-        }
-        if non_empty < 3 {
-            continue;
-        }
-        let start_line = if kind == Kind::Removed {
-            rows[start].l.unwrap_or(1)
-        } else {
-            rows[start].r.unwrap_or(1)
-        };
-        let block = MovedBlock {
-            start,
-            end,
-            start_line,
-            hash: hasher.finish(),
-            lines: normalized,
-        };
-        if kind == Kind::Removed {
-            deleted.push(block);
-        } else {
-            inserted.push(block);
+            let input =
+                imara_diff::intern::InternedInput::new(LineSource(lines_l), LineSource(lines_r));
+            imara_diff::diff(alg, &input, |before: std::ops::Range<u32>, after: std::ops::Range<u32>| {
+                changes.push((
+                    before.start as usize..before.end as usize,
+                    after.start as usize..after.end as usize,
+                ));
+            });
         }
     }
 
-    for d in &deleted {
-        // El bloque debe ser único tanto entre los eliminados como entre los insertados.
-        if deleted.iter().filter(|b| b.same_as(d)).count() != 1 {
-            continue;
+    let mut rows: Vec<Row> = Vec::with_capacity(lines_l.len().max(lines_r.len()));
+    let (mut added, mut removed) = (0usize, 0usize);
+    let (mut last_l, mut last_r) = (0usize, 0usize);
+    for (b, a) in changes {
+        if cancelled() {
+            return (rows, added, removed);
         }
-        let mut matches = inserted.iter().filter(|b| b.same_as(d));
-        let Some(target) = matches.next() else {
-            continue;
-        };
-        if matches.next().is_some() {
-            continue;
+        // Las filas entre el cambio anterior y este son iguales.
+        let equal = (b.start - last_l).min(a.start - last_r);
+        for k in 0..equal {
+            rows.push(row(Some(last_l + k + 1), Some(last_r + k + 1), Kind::Same));
         }
-        for idx in d.start..d.end {
-            rows[idx].is_moved = true;
-            rows[idx].moved_peer_line = Some(target.start_line);
-        }
-        for idx in target.start..target.end {
-            rows[idx].is_moved = true;
-            rows[idx].moved_peer_line = Some(d.start_line);
+        align_changed(
+            &lines_l[b.start..b.end],
+            &lines_r[a.start..a.end],
+            b.start + 1,
+            a.start + 1,
+            &mut rows,
+            &mut added,
+            &mut removed,
+        );
+        last_l = b.end;
+        last_r = a.end;
+    }
+    // Cola igual de ambos archivos.
+    let equal = (lines_l.len() - last_l).min(lines_r.len() - last_r);
+    for k in 0..equal {
+        rows.push(row(Some(last_l + k + 1), Some(last_r + k + 1), Kind::Same));
+    }
+
+    if detect_moved && !cancelled() {
+        detect_moved_blocks(&mut rows, lines_l, lines_r);
+    }
+    (rows, added, removed)
+}
+
+impl Drop for DiffView {
+    fn drop(&mut self) {
+        // Cancela la comparación de fondo si la vista desaparece.
+        if let Some(c) = self.diff_cancel.take() {
+            c.store(true, Ordering::Relaxed);
         }
     }
 }

@@ -95,7 +95,7 @@ impl App {
         self.save_preferences();
     }
 
-    pub(super) fn invalidate_file_layouts(&mut self) {
+    pub(crate) fn invalidate_file_layouts(&mut self) {
         for tab in &mut self.tabs {
             if let Some(diff) = tab.diff.as_mut() {
                 diff.invalidate_layout();
@@ -103,11 +103,13 @@ impl App {
         }
     }
 
-    pub(super) fn save_preferences(&mut self) {
+    pub(crate) fn save_preferences(&mut self) {
         #[cfg(not(test))]
         {
             let preferences = Preferences {
                 dark: self.dark,
+                theme_mode: self.theme_mode,
+                density_mode: self.density_mode,
                 tree_font_path: self.tree_font_path.clone(),
                 tree_font_name: self.tree_font_name.clone(),
                 tree_font_index: self.tree_font_index,

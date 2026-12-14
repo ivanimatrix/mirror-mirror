@@ -11,7 +11,7 @@ fn collapse_whitespace(value: &str) -> String {
 
 // ───────────────────────────── XML / HTML ─────────────────────────────
 
-enum MarkupToken {
+pub(crate) enum MarkupToken {
     Start {
         name: String,
         attributes: Vec<(String, String)>,
@@ -109,7 +109,7 @@ pub fn normalize_html(text: &str) -> Result<String, String> {
     Ok(out)
 }
 
-fn markup_tokens(text: &str, html: bool) -> Result<Vec<MarkupToken>, String> {
+pub(crate) fn markup_tokens(text: &str, html: bool) -> Result<Vec<MarkupToken>, String> {
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
     let mut index = 0usize;

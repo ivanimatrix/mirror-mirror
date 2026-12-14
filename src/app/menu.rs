@@ -12,39 +12,9 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 impl App {
+    /// Formulario de orígenes de la comparación de carpetas. La barra de
+    /// pestañas y la toolbar contextual son paneles independientes del chrome.
     pub(crate) fn top_bar(&mut self, ui: &mut Ui) {
-        #[cfg(test)]
-        {
-            self.dbg.compare_button = None;
-        }
-        let (mut start, mut refresh, mut cancel) = (false, false, false);
-        let mut pick_files = false;
-        let mut sync = false;
-        ui.horizontal(|ui| {
-            ui.heading(RichText::new("Mirror Mirror").strong());
-            ui.label(
-                RichText::new(
-                    "comparador de carpetas, archivos, servidores remotos y bases de datos",
-                )
-                .weak(),
-            );
-            ui.separator();
-            ui.menu_button("Herramientas", |ui| {
-                if ui.button("Comparar binarios (hexadecimal)…").clicked() {
-                    self.tools.hex_open = true;
-                    ui.close_menu();
-                }
-                if ui.button("Comparar imágenes…").clicked() {
-                    self.tools.image_open = true;
-                    ui.close_menu();
-                }
-            });
-        });
-        ui.add_space(2.0);
-
-        // Pestañas: la comparación de carpetas es la pestaña base.
-        self.tab_bar(ui);
-
         // La vista de base de datos sustituye a los paneles de carpetas.
         if self.db_compare_open {
             return;
@@ -55,7 +25,8 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let accent = ui.ctx().style().visuals.selection.bg_fill;
-                ui.label(RichText::new("💾").size(14.0).color(accent));
+                let (icon_rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                crate::icons::paint_icon(ui.painter(), icon_rect, Icon::Save, accent);
                 ui.label(RichText::new(&self.session_name).strong().size(12.0));
             });
         }
@@ -118,15 +89,30 @@ impl App {
             }
         }
 
+    }
+
+    /// Barra de herramientas contextual del IDE: acciones primarias y filtros
+    /// tipo *pill* de la vista de carpetas.
+    pub(crate) fn ide_toolbar(&mut self, ui: &mut Ui) {
+        #[cfg(test)]
+        {
+            self.dbg.compare_button = None;
+        }
+        if self.db_compare_open {
+            return;
+        }
+        let palette = crate::ui::ThemePalette::from_mode(self.theme_mode);
+        let (mut start, mut refresh, mut cancel) = (false, false, false);
+        let mut pick_files = false;
+        let mut sync = false;
+        let row_top = ui.cursor().top();
         ui.horizontal(|ui| {
             let busy = self.busy();
             // Un único «Comparar», activo solo cuando ambos lados tienen una
             // carpeta/origen válido.
             let both_loaded = self.cfg_l.to_spec().is_ok() && self.cfg_r.to_spec().is_ok();
             let can_compare = !busy && both_loaded;
-            let btn = egui::Button::new(RichText::new("Comparar").strong().color(Color32::WHITE))
-                .fill(accent(self.dark));
-            let response = ui.add_enabled(can_compare, btn);
+            let response = ui_primary_button(ui, &palette, "Comparar", can_compare);
             #[cfg(test)]
             {
                 self.dbg.compare_button = Some(response.rect);
@@ -155,8 +141,8 @@ impl App {
                 }
             }
             if busy {
-                let stop = egui::Button::new(RichText::new("Cancelar").color(Color32::WHITE))
-                    .fill(Color32::from_rgb(200, 70, 70));
+                let stop = egui::Button::new(RichText::new("Cancelar").color(palette.accent_text))
+                    .fill(palette.diff_del_fg);
                 if ui.add(stop).clicked() {
                     cancel = true;
                 }
@@ -173,15 +159,34 @@ impl App {
                 pick_files = true;
             }
             if has_comparison {
-                ui.checkbox(&mut self.only_diff, "Solo diferencias");
-                ui.add_enabled(
+                let diff_count = self
+                    .entries
+                    .iter()
+                    .filter(|e| e.has_diff || e.status != Status::Same)
+                    .count();
+                if ui_filter_pill(
+                    ui,
+                    &palette,
+                    "Solo diferencias",
+                    Some(diff_count),
                     self.only_diff,
-                    egui::Checkbox::new(&mut self.content_only, "Solo contenido"),
                 )
-                .on_hover_text(
-                    "Con «Solo diferencias», oculta además los archivos que solo cambian en\n\
-                     saltos de línea o en metadatos: deja únicamente diferencias de contenido.",
-                );
+                .on_hover_text("Muestra únicamente las filas con diferencias")
+                .clicked()
+                {
+                    self.only_diff = !self.only_diff;
+                }
+                ui.add_enabled_ui(self.only_diff, |ui| {
+                    if ui_filter_pill(ui, &palette, "Solo contenido", None, self.content_only)
+                        .on_hover_text(
+                            "Con «Solo diferencias», oculta además los archivos que solo cambian en\n\
+                             saltos de línea o en metadatos: deja únicamente diferencias de contenido.",
+                        )
+                        .clicked()
+                    {
+                        self.content_only = !self.content_only;
+                    }
+                });
                 if !self.only_diff {
                     self.content_only = false;
                 }
@@ -190,16 +195,24 @@ impl App {
             // lados están cargados (para poder ajustarlas antes de comparar) o
             // cuando ya hay una comparación generada.
             if both_loaded || has_comparison {
-                ui.checkbox(&mut self.meta_check, "Detectar diferencias de metadatos").on_hover_text(
-                    "Marca con otro color y otro icono los archivos que tienen el mismo contenido pero distinta\nfecha o permisos, y los que solo difieren en saltos de línea. Aplica a la siguiente comparación.",
+                ui.checkbox(&mut self.meta_check, "Metadatos").on_hover_text(
+                    "Detectar diferencias de metadatos: marca con otro color y otro icono los archivos que tienen el mismo contenido pero distinta\nfecha o permisos, y los que solo difieren en saltos de línea. Aplica a la siguiente comparación.",
                 );
-                ui.checkbox(&mut self.deep, "Verificar contenido remoto")
+                ui.checkbox(&mut self.deep, "Contenido remoto")
                     .on_hover_text(
-                        "Con servidores remotos se compara por tamaño. Activa esto para descargar \
+                        "Verificar contenido remoto: con servidores remotos se compara por tamaño. Activa esto para descargar \
                          los archivos de igual tamaño y comparar su contenido (más lento).",
                     );
             }
         });
+        // Borde inferior de la fila (1 px): se ancla al contenido de la barra,
+        // no al panel completo (también se usa embebida en la vista).
+        let row_bottom = (ui.cursor().top() - ui.spacing().item_spacing.y).max(row_top + 1.0);
+        ui.painter().hline(
+            ui.max_rect().x_range(),
+            row_bottom,
+            Stroke::new(1.0_f32, palette.border_subtle),
+        );
 
         if pick_files {
             let ctx = ui.ctx().clone();

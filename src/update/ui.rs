@@ -187,14 +187,15 @@ impl UpdateUi {
         let error = self.error.clone();
         let restart_path = self.restart.clone();
 
-        egui::Window::new("Actualizaciones")
-            .open(&mut open)
-            .collapsible(false)
-            .fixed_size([570.0, 440.0])
-            .vscroll(true)
-            .fade_in(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        let palette = crate::ui::palette_for(ctx);
+        crate::app::show_ide_modal(
+            ctx,
+            &palette,
+            "update-window",
+            "Actualizaciones",
+            egui::vec2(570.0, 440.0),
+            &mut open,
+            |ui| {
                 let dark = ui.visuals().dark_mode;
                 let accent = if dark {
                     Color32::from_rgb(110, 168, 232)

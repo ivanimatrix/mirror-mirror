@@ -71,66 +71,20 @@ pub(crate) fn install_fonts_with(
     (tree_loaded, file_loaded)
 }
 
-pub(crate) fn apply_style(ctx: &egui::Context, dark: bool) {
-    ctx.set_visuals(if dark {
-        Visuals::dark()
-    } else {
-        Visuals::light()
-    });
-    ctx.style_mut(|s| {
-        // Las ventanas se abren con tamaño fijo: sin animaciones de aparición,
-        // cierre, cambio de tamaño ni transiciones internas.
-        s.animation_time = 0.0;
-        s.spacing.item_spacing = vec2(8.0, 4.0);
-        s.spacing.button_padding = vec2(10.0, 4.0);
-        // Estilo plano de la propuesta minimalista: sin esquinas redondeadas.
-        let r = Rounding::same(0.0);
-        s.visuals.window_rounding = r;
-        s.visuals.menu_rounding = r;
-        s.visuals.widgets.noninteractive.rounding = r;
-        s.visuals.widgets.inactive.rounding = r;
-        s.visuals.widgets.hovered.rounding = r;
-        s.visuals.widgets.active.rounding = r;
-        s.visuals.widgets.open.rounding = r;
-        s.visuals.selection.bg_fill = accent(dark);
-        s.visuals.panel_fill = if dark {
-            Color32::from_rgb(24, 26, 31)
-        } else {
-            Color32::from_rgb(247, 248, 250)
-        };
-        s.visuals.extreme_bg_color = if dark {
-            Color32::from_rgb(18, 20, 24)
-        } else {
-            Color32::from_rgb(255, 255, 255)
-        };
-        // Cabeceras y superficies planas, un punto por encima del fondo.
-        s.visuals.widgets.noninteractive.bg_fill = if dark {
-            Color32::from_rgb(32, 35, 41)
-        } else {
-            Color32::from_rgb(236, 238, 242)
-        };
-        s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(
-            1.0_f32,
-            if dark {
-                Color32::from_rgb(45, 49, 57)
-            } else {
-                Color32::from_rgb(214, 218, 224)
-            },
-        );
-        s.visuals.widgets.inactive.bg_fill = if dark {
-            Color32::from_rgb(38, 42, 49)
-        } else {
-            Color32::from_rgb(228, 231, 236)
-        };
-        s.visuals.widgets.hovered.bg_fill = if dark {
-            Color32::from_rgb(48, 53, 62)
-        } else {
-            Color32::from_rgb(218, 222, 228)
-        };
-        s.visuals.widgets.active.bg_fill = if dark {
-            Color32::from_rgb(56, 62, 72)
-        } else {
-            Color32::from_rgb(206, 211, 219)
-        };
-    });
+/// Aplica el sistema de diseño (`ui::theme`): paleta semántica del tema y
+/// métricas de densidad sobre el estilo global de egui.
+pub(crate) fn apply_theme(
+    ctx: &egui::Context,
+    theme: crate::ui::ThemeMode,
+    density: crate::ui::DensityMode,
+) {
+    crate::ui::ThemePalette::from_mode(theme).apply(
+        ctx,
+        theme,
+        crate::ui::DensityMetrics::from_mode(density),
+    );
+    // Las ventanas se abren con tamaño fijo: sin animaciones de aparición,
+    // cierre, cambio de tamaño ni transiciones internas.
+    ctx.style_mut(|s| s.animation_time = 0.0);
 }
+

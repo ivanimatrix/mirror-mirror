@@ -162,7 +162,7 @@ fn sort_json(value: &mut Value) {
 
 /// Convierte un valor YAML en el árbol JSON común para ordenarlo y serializarlo.
 /// Las claves que no son cadenas se convierten a su representación textual.
-fn yaml_to_json(value: serde_yaml::Value) -> Result<Value, String> {
+pub(crate) fn yaml_to_json(value: serde_yaml::Value) -> Result<Value, String> {
     Ok(match value {
         serde_yaml::Value::Null => Value::Null,
         serde_yaml::Value::Bool(b) => Value::Bool(b),
@@ -209,7 +209,7 @@ fn yaml_key_to_string(key: serde_yaml::Value) -> String {
 }
 
 /// Convierte un valor TOML en el árbol JSON común.
-fn toml_to_json(value: toml::Value) -> Value {
+pub(crate) fn toml_to_json(value: toml::Value) -> Value {
     match value {
         toml::Value::String(s) => Value::String(s),
         toml::Value::Integer(i) => Value::Number(i.into()),
@@ -294,7 +294,7 @@ pub fn normalize_csv_pair(
 }
 
 /// Detecta el delimitador más probable en la primera línea con contenido.
-fn detect_delimiter(text: &str, fallback: u8) -> u8 {
+pub(crate) fn detect_delimiter(text: &str, fallback: u8) -> u8 {
     let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
     let mut best = (fallback, 0usize);
     for candidate in *b",;\t|" {
@@ -325,7 +325,7 @@ fn count_unquoted(line: &str, delimiter: char) -> usize {
 }
 
 /// Parser CSV mínimo con soporte de campos entrecomillados y comillas escapadas.
-fn parse_delimited(text: &str, delimiter: char) -> Vec<Vec<String>> {
+pub(crate) fn parse_delimited(text: &str, delimiter: char) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
     let mut row: Vec<String> = Vec::new();
     let mut field = String::new();

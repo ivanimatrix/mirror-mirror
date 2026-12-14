@@ -20,6 +20,8 @@ impl App {
     pub(crate) fn with_preferences(preferences: preferences::Preferences) -> Self {
         let preferences::Preferences {
             dark,
+            theme_mode,
+            density_mode,
             tree_font_path,
             tree_font_name,
             tree_font_index,
@@ -140,6 +142,7 @@ impl App {
             tree_filter: String::new(),
             tree_from_listing: false,
             tree_only_diff: false,
+            work_tree_open: true,
             tree_tx,
             tree_rx,
             entry_tx,
@@ -148,6 +151,8 @@ impl App {
             host_key_approval: None,
             msg: "Listo".into(),
             dark,
+            theme_mode,
+            density_mode,
             autostart,
             show_shortcuts: false,
             show_about: false,

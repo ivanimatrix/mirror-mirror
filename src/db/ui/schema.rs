@@ -327,6 +327,11 @@ impl DbUiState {
             return;
         }
         let height = (ui.available_height() - 8.0).max(160.0);
+        let palette = crate::ui::ThemePalette::from_mode(if ui.visuals().dark_mode {
+            crate::ui::ThemeMode::Dark
+        } else {
+            crate::ui::ThemeMode::Light
+        });
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
                 egui::vec2(270.0, height),
@@ -361,29 +366,47 @@ impl DbUiState {
                     }
                 });
                 if let Some(name) = self.selected_table.as_deref() {
-                    ui.label(RichText::new(format!("DDL de {name}")).strong());
+                    ui.label(
+                        RichText::new(format!("Schema DDL Diff · {name}"))
+                            .strong()
+                            .size(12.0)
+                            .color(palette.text_primary),
+                    );
                     ui.add_space(2.0);
                 }
                 let left_label = self.side_definition_label(Side::Left);
                 let right_label = self.side_definition_label(Side::Right);
-                let accent = ui.visuals().selection.bg_fill;
                 egui::Frame::none()
-                    .fill(ui.visuals().faint_bg_color)
-                    .stroke(egui::Stroke::new(1.0_f32, accent))
+                    .fill(palette.bg_chrome)
+                    .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
                     .inner_margin(egui::Margin::symmetric(8.0, 6.0))
                     .show(ui, |ui| {
                         ui.columns(2, |columns| {
                             columns[0].vertical(|ui| {
                                 ui.label(
-                                    RichText::new("IZQUIERDA").strong().size(10.5).color(accent),
+                                    RichText::new("IZQUIERDA")
+                                        .strong()
+                                        .size(10.0)
+                                        .color(palette.text_muted),
                                 );
-                                ui.label(RichText::new(&left_label).size(12.0));
+                                ui.label(
+                                    RichText::new(&left_label)
+                                        .size(11.5)
+                                        .color(palette.text_secondary),
+                                );
                             });
                             columns[1].vertical(|ui| {
                                 ui.label(
-                                    RichText::new("DERECHA").strong().size(10.5).color(accent),
+                                    RichText::new("DERECHA")
+                                        .strong()
+                                        .size(10.0)
+                                        .color(palette.text_muted),
                                 );
-                                ui.label(RichText::new(&right_label).size(12.0));
+                                ui.label(
+                                    RichText::new(&right_label)
+                                        .size(11.5)
+                                        .color(palette.text_secondary),
+                                );
                             });
                         });
                     });
@@ -397,17 +420,44 @@ impl DbUiState {
     }
 
     pub(super) fn tables_panel(&mut self, ui: &mut Ui) {
+        let palette = crate::ui::ThemePalette::from_mode(if ui.visuals().dark_mode {
+            crate::ui::ThemeMode::Dark
+        } else {
+            crate::ui::ThemeMode::Light
+        });
         ui.add(
             egui::TextEdit::singleline(&mut self.table_search)
                 .desired_width(230.0)
-                .hint_text("Buscar tabla…"),
+                .hint_text("Buscar objeto…"),
         );
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Generar DDL completo").clicked() {
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new("Generar DDL completo")
+                            .size(10.5)
+                            .color(palette.text_secondary),
+                    )
+                    .fill(palette.bg_elevated)
+                    .rounding(3.0)
+                    .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle)),
+                )
+                .clicked()
+            {
                 self.generate_script(ui.ctx(), false);
             }
             if ui
-                .add_enabled(!self.running, egui::Button::new("Recargar"))
+                .add_enabled(
+                    !self.running,
+                    egui::Button::new(
+                        RichText::new("Recargar")
+                            .size(10.5)
+                            .color(palette.text_secondary),
+                    )
+                    .fill(palette.bg_elevated)
+                    .rounding(3.0)
+                    .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle)),
+                )
                 .on_hover_text(
                     "Vuelve a introspeccionar ambos esquemas con la configuración actual.",
                 )
@@ -422,74 +472,143 @@ impl DbUiState {
         #[cfg(test)]
         let mut row_rects = Vec::new();
         {
+            enum Node<'a> {
+                /// Cabecera de categoría con su número de objetos.
+                Header(&'static str, usize),
+                Row(&'a TableRow),
+            }
             let visible_rows = self
                 .left
                 .tables
                 .iter()
                 .filter(|row| needle.is_empty() || row.name.to_lowercase().contains(&needle))
                 .collect::<Vec<_>>();
+            let mut nodes = Vec::new();
+            for (title, kind) in [
+                ("TABLES", TableKind::Table),
+                ("VIEWS", TableKind::View),
+            ] {
+                let group = visible_rows
+                    .iter()
+                    .filter(|row| row.kind == kind)
+                    .collect::<Vec<_>>();
+                if group.is_empty() {
+                    continue;
+                }
+                nodes.push(Node::Header(title, group.len()));
+                for row in group {
+                    nodes.push(Node::Row(row));
+                }
+            }
             egui::ScrollArea::vertical()
                 .id_salt("db-table-list")
                 .auto_shrink([false, false])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .max_height((ui.available_height() - 8.0).max(80.0))
-                .show_rows(ui, 22.0, visible_rows.len(), |ui, range| {
+                .show_rows(ui, 22.0, nodes.len(), |ui, range| {
                     for index in range {
-                        let Some(row) = visible_rows.get(index) else {
+                        let Some(node) = nodes.get(index) else {
                             continue;
                         };
-                        let selected_row = selected.as_deref() == Some(row.name.as_str());
-                        let width = (ui.available_width() - 2.0).max(80.0);
-                        let (rect, response) =
-                            ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
-                        #[cfg(test)]
-                        row_rects.push((row.name.clone(), rect));
-                        if ui.is_rect_visible(rect) {
-                            let visuals = ui.style().interact_selectable(&response, selected_row);
-                            if selected_row || response.hovered() || response.has_focus() {
-                                ui.painter().rect(
-                                    rect,
-                                    visuals.rounding,
-                                    visuals.weak_bg_fill,
-                                    visuals.bg_stroke,
+                        match node {
+                            Node::Header(title, count) => {
+                                let width = (ui.available_width() - 2.0).max(80.0);
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(width, 22.0),
+                                    egui::Sense::hover(),
                                 );
+                                if ui.is_rect_visible(rect) {
+                                    ui.painter().rect_filled(rect, 0.0, palette.bg_chrome);
+                                    ui.painter().text(
+                                        rect.left_center() + egui::vec2(8.0, 0.0),
+                                        egui::Align2::LEFT_CENTER,
+                                        format!("{title}  ({count})"),
+                                        egui::FontId::proportional(9.5),
+                                        palette.text_muted,
+                                    );
+                                }
                             }
-                            let color = status_color(ui, row.status);
-                            let icon_rect = egui::Rect::from_center_size(
-                                rect.left_center() + egui::vec2(13.0, 0.0),
-                                egui::vec2(13.0, 13.0),
-                            );
-                            paint_icon(ui.painter(), icon_rect, row.status.icon(), color);
-                            ui.painter().with_clip_rect(rect).text(
-                                rect.left_center() + egui::vec2(25.0, 0.0),
-                                egui::Align2::LEFT_CENTER,
-                                &row.name,
-                                egui::FontId::proportional(12.0),
-                                color,
-                            );
-                        }
-                        let response = response
-                            .on_hover_text(format!(
-                                "{} | {} | {} columnas | {}",
-                                row.name,
-                                row.kind_label(),
-                                row.columns,
-                                row.status.label()
-                            ))
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        let pointer_pressed =
-                            response.hovered() && ui.input(|input| input.pointer.primary_pressed());
-                        let keyboard_activated = response.has_focus()
-                            && ui.input(|input| {
-                                input.key_pressed(egui::Key::Enter)
-                                    || input.key_pressed(egui::Key::Space)
-                            });
-                        if response.clicked()
-                            || response.double_clicked()
-                            || pointer_pressed
-                            || keyboard_activated
-                        {
-                            selected = Some(row.name.clone());
+                            Node::Row(row) => {
+                                let selected_row = selected.as_deref() == Some(row.name.as_str());
+                                let width = (ui.available_width() - 2.0).max(80.0);
+                                let (rect, response) = ui.allocate_exact_size(
+                                    egui::vec2(width, 22.0),
+                                    egui::Sense::click(),
+                                );
+                                #[cfg(test)]
+                                row_rects.push((row.name.clone(), rect));
+                                if ui.is_rect_visible(rect) {
+                                    if selected_row {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            3.0,
+                                            palette.accent.linear_multiply(0.18),
+                                        );
+                                    } else if response.hovered() || response.has_focus() {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            3.0,
+                                            palette.bg_elevated,
+                                        );
+                                    }
+                                    let color = table_status_color(&palette, row.status);
+                                    let icon_rect = egui::Rect::from_center_size(
+                                        rect.left_center() + egui::vec2(13.0, 0.0),
+                                        egui::vec2(13.0, 13.0),
+                                    );
+                                    paint_icon(
+                                        ui.painter(),
+                                        icon_rect,
+                                        row.status.icon(),
+                                        color,
+                                    );
+                                    let name_rect = egui::Rect::from_min_max(
+                                        rect.left_center() + egui::vec2(25.0, -9.0),
+                                        rect.right_center() - egui::vec2(34.0, 9.0),
+                                    );
+                                    ui.painter().with_clip_rect(name_rect).text(
+                                        name_rect.left_center(),
+                                        egui::Align2::LEFT_CENTER,
+                                        &row.name,
+                                        egui::FontId::proportional(12.0),
+                                        if selected_row {
+                                            palette.text_primary
+                                        } else {
+                                            palette.text_secondary
+                                        },
+                                    );
+                                    ui.painter().text(
+                                        rect.right_center() - egui::vec2(7.0, 0.0),
+                                        egui::Align2::RIGHT_CENTER,
+                                        table_status_badge(row.status),
+                                        egui::FontId::monospace(9.5),
+                                        color,
+                                    );
+                                }
+                                let response = response
+                                    .on_hover_text(format!(
+                                        "{} | {} | {} columnas | {}",
+                                        row.name,
+                                        row.kind_label(),
+                                        row.columns,
+                                        table_status_full(row.status)
+                                    ))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                let pointer_pressed = response.hovered()
+                                    && ui.input(|input| input.pointer.primary_pressed());
+                                let keyboard_activated = response.has_focus()
+                                    && ui.input(|input| {
+                                        input.key_pressed(egui::Key::Enter)
+                                            || input.key_pressed(egui::Key::Space)
+                                    });
+                                if response.clicked()
+                                    || response.double_clicked()
+                                    || pointer_pressed
+                                    || keyboard_activated
+                                {
+                                    selected = Some(row.name.clone());
+                                }
+                            }
                         }
                     }
                 });
@@ -577,31 +696,33 @@ impl DbUiState {
     }
 }
 
-fn status_color(ui: &Ui, status: TableStatus) -> egui::Color32 {
-    let dark = ui.visuals().dark_mode;
+fn table_status_color(
+    palette: &crate::ui::ThemePalette,
+    status: TableStatus,
+) -> egui::Color32 {
     match status {
-        TableStatus::Same => ui.visuals().text_color(),
-        TableStatus::OnlyLeft => {
-            if dark {
-                egui::Color32::from_rgb(255, 130, 130)
-            } else {
-                egui::Color32::from_rgb(190, 40, 40)
-            }
-        }
-        TableStatus::OnlyRight => {
-            if dark {
-                egui::Color32::from_rgb(110, 210, 150)
-            } else {
-                egui::Color32::from_rgb(20, 130, 70)
-            }
-        }
-        TableStatus::Modified => {
-            if dark {
-                egui::Color32::from_rgb(235, 190, 90)
-            } else {
-                egui::Color32::from_rgb(150, 105, 10)
-            }
-        }
+        TableStatus::Same => palette.text_muted,
+        TableStatus::OnlyLeft => palette.diff_del_fg,
+        TableStatus::OnlyRight => palette.diff_add_fg,
+        TableStatus::Modified => palette.diff_mod_fg,
+    }
+}
+
+fn table_status_badge(status: TableStatus) -> &'static str {
+    match status {
+        TableStatus::Same => "=",
+        TableStatus::OnlyLeft => "+L",
+        TableStatus::OnlyRight => "+R",
+        TableStatus::Modified => "M",
+    }
+}
+
+fn table_status_full(status: TableStatus) -> &'static str {
+    match status {
+        TableStatus::Same => "Identical",
+        TableStatus::OnlyLeft => "Added Left",
+        TableStatus::OnlyRight => "Added Right",
+        TableStatus::Modified => "Modified - Schema & Data",
     }
 }
 

@@ -23,12 +23,9 @@ impl App {
         let can_l = spec_l.writable();
         let can_r = spec_r.writable();
         let dark = ctx.style().visuals.dark_mode;
-        let card_bg = if dark {
-            Color32::from_rgb(32, 35, 41)
-        } else {
-            Color32::from_rgb(236, 238, 242)
-        };
-        let border = ctx.style().visuals.widgets.noninteractive.bg_stroke.color;
+        let palette = crate::ui::palette_for(ctx);
+        let card_bg = palette.bg_chrome;
+        let border = palette.border_subtle;
 
         // Descripciones de origen y destino según el modo.
         let left_desc = spec_l.describe();
@@ -62,13 +59,14 @@ impl App {
         // Mitad del ancho de la ventana principal y 15 % menos de alto.
         let w = (screen.x * 0.50).clamp(600.0, 760.0);
         let h = (screen.y * 0.80).clamp(500.0, screen.y * 0.86);
-        egui::Window::new("Sincronización")
-            .open(&mut open)
-            .collapsible(false)
-            .fixed_size([w, h])
-            .fade_in(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        crate::app::show_ide_modal(
+            ctx,
+            &palette,
+            "sync-window",
+            "Sincronización",
+            vec2(w, h),
+            &mut open,
+            |ui| {
                 // El contenido fija el tamaño: evita que la ventana se encoja o
                 // crezca cuadro a cuadro (la "animación" al abrir).
                 ui.set_min_size(vec2((w - 26.0).max(540.0), (h - 56.0).max(440.0)));
@@ -327,7 +325,7 @@ impl App {
                                     Frame::none()
                                         .fill(card_bg)
                                         .stroke(Stroke::new(1.0_f32, border))
-                                        .rounding(0.0)
+                                        .rounding(4.0)
                                         .inner_margin(Margin::symmetric(8.0, 6.0))
                                         .show(ui, |ui| {
                                             ui.set_min_size(vec2(stat_w - 16.0, 38.0));

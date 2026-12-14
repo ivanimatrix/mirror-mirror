@@ -362,7 +362,8 @@ impl App {
         let mut link_right: Option<PathBuf> = None;
         let mut link_left: Option<PathBuf> = None;
         let tree_font = self.tree_font();
-        let tree_row_h = (27.0 + (tree_font.size - 13.0) * 1.9).max(24.0);
+        let tree_row_h = crate::ui::DensityMetrics::from_mode(self.density_mode).row_height
+            + (tree_font.size - 13.0).max(0.0) * 1.9;
         ui.columns(2, |c| {
             tree_side(
                 &mut c[0],

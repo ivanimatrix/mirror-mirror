@@ -36,6 +36,11 @@ pub(crate) fn tree_side(
     #[cfg(test)] dbg_rows: &mut Vec<egui::Rect>,
 ) {
     let dark = ui.visuals().dark_mode;
+    let palette = crate::ui::ThemePalette::from_mode(if dark {
+        crate::ui::ThemeMode::Dark
+    } else {
+        crate::ui::ThemeMode::Light
+    });
     // Búsqueda por ruta de la entrada comparada, sin recorrer `entries` por fila.
     let by_rel: HashMap<&Path, &Entry> = entries.iter().map(|e| (e.rel.as_path(), e)).collect();
     let query = filter.trim().to_lowercase();
@@ -103,11 +108,8 @@ pub(crate) fn tree_side(
         _ => status_text(Status::Different, dark),
     };
     Frame::none()
-        .fill(ui.visuals().widgets.noninteractive.bg_fill)
-        .stroke(Stroke::new(
-            1.0_f32,
-            ui.visuals().widgets.noninteractive.bg_stroke.color,
-        ))
+        .fill(palette.bg_chrome)
+        .stroke(Stroke::new(1.0_f32, palette.border_subtle))
         .rounding(4.0)
         .inner_margin(Margin::symmetric(10.0, 7.0))
         .show(ui, |ui| {
@@ -249,18 +251,8 @@ pub(crate) fn tree_side(
                         .unwrap_or_default();
                     let has_diff = diffs.contains(&r.rel);
                     let st = statuses.get(&r.rel).copied();
-                    // Sin tinte de fila: el color del estado va en el nombre y en el glifo.
                     if resp.hovered() {
-                        p.rect_filled(
-                            rect,
-                            0.0,
-                            egui::Color32::from_rgba_unmultiplied(
-                                128,
-                                128,
-                                128,
-                                if dark { 22 } else { 30 },
-                            ),
-                        );
+                        p.rect_filled(rect, 0.0, palette.bg_elevated);
                     }
                     if selected.contains(&r.rel) {
                         let sel = ui.visuals().selection;
@@ -277,13 +269,19 @@ pub(crate) fn tree_side(
                         mode: None,
                     };
                     let open = t.expanded.contains(&r.rel) || ancestors.contains(&r.rel);
-                    let name_col = match st {
-                        Some(s) if s != Status::Same => status_text(s, dark),
-                        _ if has_diff => status_text(Status::Different, dark),
-                        _ => fg,
+                    // Nombre en text_primary si tiene cambios; text_muted si es idéntico.
+                    let name_col = if has_diff || st.is_some_and(|s| s != Status::Same) {
+                        palette.text_primary
+                    } else {
+                        palette.text_muted
                     };
-                    let meta_left = paint_side(
-                        &p, rect, &name, r.depth, r.is_dir, open, &meta, false, has_diff, fg, dim,
+                    // Se reserva el hueco de la insignia de estado a la derecha.
+                    let body = egui::Rect::from_min_max(
+                        rect.min,
+                        egui::pos2(rect.right() - 24.0, rect.bottom()),
+                    );
+                    paint_side(
+                        &p, body, &name, r.depth, r.is_dir, open, &meta, false, has_diff, fg, dim,
                         font, name_col, true,
                     );
                     // Galón de despliegue para las carpetas (el icono de carpeta
@@ -319,24 +317,21 @@ pub(crate) fn tree_side(
                             );
                         }
                     }
-                    // Las carpetas sin diferencias no llevan glifo: el mockup deja
-                    // el hueco limpio y reserva los estados para lo que cambia.
-                    if let Some(st) = st.filter(|s| !r.is_dir || *s != Status::Same || has_diff) {
-                        let glyph = match st {
-                            Status::Same if has_diff => Icon::Neq,
-                            Status::Same => Icon::Eq,
-                            Status::Different => Icon::Neq,
-                            Status::MetaOnly => Icon::Approx,
-                            Status::EolOnly => Icon::Return,
-                            Status::LeftOnly => Icon::TriL,
-                            Status::RightOnly => Icon::TriR,
-                        };
-                        let col = name_col;
-                        let icon_rect = egui::Rect::from_center_size(
-                            egui::pos2(meta_left - 16.0, rect.center().y),
-                            vec2(12.0, 12.0),
+                    // Insignia de estado alineada a la derecha (18x16 px):
+                    // [M] modificado, [+] solo der., [-] solo izq., [≠] carpeta
+                    // con diferencias dentro.
+                    if let Some(s) = st {
+                        crate::status_letter_badge(
+                            &p,
+                            egui::Rect::from_center_size(
+                                egui::pos2(rect.right() - 13.0, rect.center().y),
+                                vec2(18.0, 16.0),
+                            ),
+                            s,
+                            has_diff,
+                            &palette,
+                            false,
                         );
-                        paint_icon(&p, icon_rect, glyph, col);
                     }
 
                     // ¿El clic fue sobre el galón o el icono de la carpeta?

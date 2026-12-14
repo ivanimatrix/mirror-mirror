@@ -68,9 +68,13 @@ impl App {
         let mut open = self.tools.hex_open;
         egui::Window::new("Comparar binarios (hexadecimal)")
             .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
             .fixed_size([980.0, 640.0])
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .fade_in(false)
             .show(ctx, |ui| {
+                ui.style_mut().animation_time = 0.0;
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Izquierda");
                     ui.add(
@@ -177,6 +181,12 @@ impl App {
                 if let Some(row) = self.tools.hex.scroll_row.take() {
                     scroll = scroll.vertical_scroll_offset(row as f32 * 18.0);
                 }
+                let palette = crate::ui::ThemePalette::from_mode(if ui.visuals().dark_mode {
+                    crate::ui::ThemeMode::Dark
+                } else {
+                    crate::ui::ThemeMode::Light
+                });
+                let font = egui::FontId::monospace(11.0);
                 scroll.show_rows(ui, 18.0, row_count, |ui, range| {
                     for index in range {
                         let row = match diff.row(index) {
@@ -186,25 +196,71 @@ impl App {
                                 break;
                             }
                         };
-                        let color = if row.same {
-                            ui.visuals().weak_text_color()
-                        } else {
-                            Color32::from_rgb(220, 90, 80)
+                        // Offsets en text_muted; bytes distintos resaltados con
+                        // diff_mod_bg / diff_mod_fg (hex y ASCII).
+                        let mut job = egui::text::LayoutJob::default();
+                        let fmt = |color: Color32, background: Color32| egui::TextFormat {
+                            font_id: font.clone(),
+                            color,
+                            background,
+                            ..Default::default()
                         };
-                        let line = format!(
-                            "{:08x}  {:<47} {:<16} | {:<47} {:<16}",
-                            row.offset,
-                            row.left_hex,
-                            row.left_ascii,
-                            row.right_hex,
-                            row.right_ascii
+                        job.append(
+                            &format!("{:08x}  ", row.offset),
+                            0.0,
+                            fmt(palette.text_muted, Color32::TRANSPARENT),
                         );
-                        if ui
-                            .add(egui::Label::new(
-                                RichText::new(line).monospace().size(11.0).color(color),
-                            ))
-                            .clicked()
-                        {
+                        for (hex, ascii) in [
+                            (&row.left_hex, &row.left_ascii),
+                            (&row.right_hex, &row.right_ascii),
+                        ] {
+                            for (k, tok) in hex.split_whitespace().enumerate() {
+                                let differs = row.diff_bytes.get(k).copied().unwrap_or(false);
+                                job.append(
+                                    &format!("{tok} "),
+                                    0.0,
+                                    fmt(
+                                        if differs { palette.diff_mod_fg } else { palette.text_primary },
+                                        if differs { palette.diff_mod_bg } else { Color32::TRANSPARENT },
+                                    ),
+                                );
+                            }
+                            let pad = 47usize.saturating_sub(hex.len() + 1);
+                            job.append(
+                                &" ".repeat(pad),
+                                0.0,
+                                fmt(palette.text_primary, Color32::TRANSPARENT),
+                            );
+                            for (k, ch) in ascii.chars().enumerate() {
+                                let differs = row.diff_bytes.get(k).copied().unwrap_or(false);
+                                job.append(
+                                    &ch.to_string(),
+                                    0.0,
+                                    fmt(
+                                        if differs { palette.diff_mod_fg } else { palette.text_secondary },
+                                        if differs { palette.diff_mod_bg } else { Color32::TRANSPARENT },
+                                    ),
+                                );
+                            }
+                            let pad = 16usize.saturating_sub(ascii.chars().count());
+                            job.append(
+                                &" ".repeat(pad),
+                                0.0,
+                                fmt(palette.text_primary, Color32::TRANSPARENT),
+                            );
+                            job.append(
+                                " | ",
+                                0.0,
+                                fmt(palette.text_muted, Color32::TRANSPARENT),
+                            );
+                        }
+                        let galley = ui.fonts(|f| f.layout_job(job));
+                        let (rect, resp) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), 18.0),
+                            egui::Sense::click(),
+                        );
+                        ui.painter().galley(rect.min, galley, palette.text_primary);
+                        if resp.clicked() {
                             go_to = Some(index);
                         }
                     }
@@ -223,9 +279,13 @@ impl App {
         let mut open = self.tools.image_open;
         egui::Window::new("Comparar imágenes")
             .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
             .fixed_size([980.0, 680.0])
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .fade_in(false)
             .show(ctx, |ui| {
+                ui.style_mut().animation_time = 0.0;
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Izquierda");
                     ui.add(
@@ -297,30 +357,28 @@ impl App {
                     ui.label(RichText::new("Selecciona dos imágenes y pulsa «Comparar».").weak());
                     return;
                 };
-                ui.label(
-                    RichText::new(format!(
-                        "Izquierda {}x{} ({}) · Derecha {}x{} ({}) · {} píxeles diferentes ({:.2} %)",
-                        diff.left_meta.width,
-                        diff.left_meta.height,
-                        diff.left_meta.color,
-                        diff.right_meta.width,
-                        diff.right_meta.height,
-                        diff.right_meta.color,
-                        diff.different_pixels,
-                        diff.difference_ratio() * 100.0
-                    ))
-                    .weak()
-                    .size(10.5),
-                );
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Zoom");
-                    ui.add(egui::Slider::new(&mut self.tools.image.zoom, 0.1..=8.0).logarithmic(true));
-                    ui.checkbox(&mut self.tools.image.overlay, "Superponer");
-                    if self.tools.image.overlay {
+                    let mode = if self.tools.image.show_diff {
+                        2
+                    } else if self.tools.image.overlay {
+                        1
+                    } else {
+                        0
+                    };
+                    let mut new_mode = mode;
+                    ui.selectable_value(&mut new_mode, 0, "Side-by-Side");
+                    ui.selectable_value(&mut new_mode, 1, "Onion Skin");
+                    ui.selectable_value(&mut new_mode, 2, "Pixel Diff");
+                    if new_mode != mode {
+                        self.tools.image.overlay = new_mode == 1;
+                        self.tools.image.show_diff = new_mode == 2;
+                    }
+                    if new_mode == 1 {
                         ui.label("Opacidad");
                         ui.add(egui::Slider::new(&mut self.tools.image.opacity, 0.0..=1.0));
                     }
-                    ui.checkbox(&mut self.tools.image.show_diff, "Mapa de diferencias");
+                    ui.label("Zoom");
+                    ui.add(egui::Slider::new(&mut self.tools.image.zoom, 0.1..=8.0).logarithmic(true));
                 });
                 let Some(textures) = self.tools.image.textures.as_ref() else {
                     return;
@@ -342,43 +400,103 @@ impl App {
                     })
                     .unwrap_or((diff.width as f32, diff.height as f32));
                 let size = vec2(base_w * zoom, base_h * zoom);
+                let palette = crate::ui::ThemePalette::from_mode(if ui.visuals().dark_mode {
+                    crate::ui::ThemeMode::Dark
+                } else {
+                    crate::ui::ThemeMode::Light
+                });
+                // Tablero de ajedrez sutil para las transparencias.
+                let checker = |p: &egui::Painter, rect: egui::Rect| {
+                    p.rect_filled(rect, 0.0, palette.bg_chrome);
+                    let sq = 8.0;
+                    let mut y = rect.top();
+                    let mut ri = 0;
+                    while y < rect.bottom() {
+                        let mut x = rect.left();
+                        let mut ci = 0;
+                        while x < rect.right() {
+                            if (ri + ci) % 2 == 0 {
+                                p.rect_filled(
+                                    egui::Rect::from_min_max(
+                                        egui::pos2(x, y),
+                                        egui::pos2(
+                                            (x + sq).min(rect.right()),
+                                            (y + sq).min(rect.bottom()),
+                                        ),
+                                    ),
+                                    0.0,
+                                    palette.bg_elevated,
+                                );
+                            }
+                            x += sq;
+                            ci += 1;
+                        }
+                        y += sq;
+                        ri += 1;
+                    }
+                };
+                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                 ScrollArea::both()
                     .id_salt("image-compare")
                     .auto_shrink([false, false])
                     .max_height(500.0)
                     .show(ui, |ui| {
                         if self.tools.image.show_diff {
-                            ui.image((textures.diff.id(), size));
+                            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                            checker(ui.painter(), rect);
+                            ui.painter()
+                                .image(textures.diff.id(), rect, uv, Color32::WHITE);
                         } else if self.tools.image.overlay {
                             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                            ui.painter().image(
-                                textures.left.id(),
-                                rect,
-                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
+                            checker(ui.painter(), rect);
+                            ui.painter()
+                                .image(textures.left.id(), rect, uv, Color32::WHITE);
                             let tint = Color32::from_white_alpha(
                                 (self.tools.image.opacity.clamp(0.0, 1.0) * 255.0) as u8,
                             );
-                            ui.painter().image(
-                                textures.right.id(),
-                                rect,
-                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                                tint,
-                            );
+                            ui.painter().image(textures.right.id(), rect, uv, tint);
                         } else {
                             ui.horizontal_top(|ui| {
                                 ui.vertical(|ui| {
                                     ui.label(RichText::new("Izquierda").strong().size(10.5));
-                                    ui.image((textures.left.id(), size));
+                                    let (rect, _) =
+                                        ui.allocate_exact_size(size, egui::Sense::hover());
+                                    checker(ui.painter(), rect);
+                                    ui.painter()
+                                        .image(textures.left.id(), rect, uv, Color32::WHITE);
                                 });
                                 ui.add_space(8.0);
                                 ui.vertical(|ui| {
                                     ui.label(RichText::new("Derecha").strong().size(10.5));
-                                    ui.image((textures.right.id(), size));
+                                    let (rect, _) =
+                                        ui.allocate_exact_size(size, egui::Sense::hover());
+                                    checker(ui.painter(), rect);
+                                    ui.painter()
+                                        .image(textures.right.id(), rect, uv, Color32::WHITE);
                                 });
                             });
                         }
+                    });
+                // Panel inferior de metadatos.
+                egui::Frame::none()
+                    .fill(palette.bg_chrome)
+                    .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Izquierda {}x{} ({}) · Derecha {}x{} ({}) · {} píxeles diferentes ({:.2} %)",
+                                diff.left_meta.width,
+                                diff.left_meta.height,
+                                diff.left_meta.color,
+                                diff.right_meta.width,
+                                diff.right_meta.height,
+                                diff.right_meta.color,
+                                diff.different_pixels,
+                                diff.difference_ratio() * 100.0
+                            ))
+                            .size(10.5)
+                            .color(palette.text_secondary),
+                        );
                     });
             });
         self.tools.image_open = open;

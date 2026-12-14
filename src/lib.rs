@@ -18,5 +18,6 @@ pub mod scan;
 pub mod ssh;
 pub mod structured_diff;
 pub mod structured_extra;
+pub mod ui;
 pub mod vault;
 pub mod workspace;

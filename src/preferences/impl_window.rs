@@ -1,4 +1,14 @@
 use super::*;
+
+/// Nombre visible de cada modo de densidad.
+fn density_label(mode: DensityMode) -> &'static str {
+    match mode {
+        DensityMode::Compact => "Compacta",
+        DensityMode::Balanced => "Equilibrada",
+        DensityMode::Comfortable => "Cómoda",
+    }
+}
+
 impl App {
     /// Ventana de preferencias: secciones a la izquierda y opciones a la derecha.
     pub fn preferences_window(&mut self, ctx: &egui::Context) {
@@ -12,14 +22,15 @@ impl App {
 
         let mut open = true;
         let mut close = false;
-        egui::Window::new("Preferencias")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .fixed_size([720.0, 500.0])
-            .fade_in(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        let palette = crate::ui::palette_for(ctx);
+        crate::app::show_ide_modal(
+            ctx,
+            &palette,
+            "preferences-window",
+            "Preferencias",
+            vec2(720.0, 500.0),
+            &mut open,
+            |ui| {
                 let body_height = (ui.available_height() - 38.0).max(220.0);
                 ui.horizontal_top(|ui| {
                     // Panel izquierdo: listado de secciones.
@@ -142,7 +153,50 @@ impl App {
                 });
                 if selected != self.dark {
                     self.dark = selected;
-                    crate::apply_style(ctx, selected);
+                    self.theme_mode = if selected {
+                        ThemeMode::Dark
+                    } else {
+                        ThemeMode::Light
+                    };
+                    crate::apply_theme(ctx, self.theme_mode, self.density_mode);
+                    crate::highlight::invalidate_layout_cache();
+                    self.invalidate_file_layouts();
+                    self.save_preferences();
+                }
+
+                ui.add_space(12.0);
+                ui.label(RichText::new("Densidad").strong().size(12.5));
+                ui.label(
+                    RichText::new("Altura de filas, tamaño de texto y espaciado de la interfaz.")
+                        .size(11.5),
+                );
+                ui.add_space(8.0);
+                let mut density = self.density_mode;
+                egui::ComboBox::from_id_salt("preferences-density")
+                    .selected_text(density_label(density))
+                    .width(200.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut density,
+                            DensityMode::Compact,
+                            density_label(DensityMode::Compact),
+                        );
+                        ui.selectable_value(
+                            &mut density,
+                            DensityMode::Balanced,
+                            density_label(DensityMode::Balanced),
+                        );
+                        ui.selectable_value(
+                            &mut density,
+                            DensityMode::Comfortable,
+                            density_label(DensityMode::Comfortable),
+                        );
+                    });
+                if density != self.density_mode {
+                    self.density_mode = density;
+                    crate::apply_theme(ctx, self.theme_mode, density);
+                    crate::highlight::invalidate_layout_cache();
+                    self.invalidate_file_layouts();
                     self.save_preferences();
                 }
             });

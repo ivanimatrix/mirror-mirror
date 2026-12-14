@@ -277,6 +277,7 @@ fn ui_carpetas_y_base_de_datos_se_reemplazan() {
     for _ in 0..3 {
         let _ = ctx.run(base(), |ctx| {
             egui::TopBottomPanel::top("top_cycle_test").show(ctx, |ui| app.top_bar(ui));
+            egui::TopBottomPanel::top("toolbar_cycle_test").show(ctx, |ui| app.ide_toolbar(ui));
         });
     }
     assert!(
@@ -287,6 +288,7 @@ fn ui_carpetas_y_base_de_datos_se_reemplazan() {
     app.db_compare_open = true;
     let _ = ctx.run(base(), |ctx| {
         egui::TopBottomPanel::top("top_cycle_test").show(ctx, |ui| app.top_bar(ui));
+        egui::TopBottomPanel::top("toolbar_cycle_test").show(ctx, |ui| app.ide_toolbar(ui));
     });
     assert!(
         app.dbg.compare_button.is_none(),
@@ -297,6 +299,7 @@ fn ui_carpetas_y_base_de_datos_se_reemplazan() {
     app.active = 0;
     let _ = ctx.run(base(), |ctx| {
         egui::TopBottomPanel::top("top_cycle_test").show(ctx, |ui| app.top_bar(ui));
+        egui::TopBottomPanel::top("toolbar_cycle_test").show(ctx, |ui| app.ide_toolbar(ui));
     });
     assert!(
         app.dbg.compare_button.is_some(),
@@ -373,6 +376,16 @@ fn preview_diff_solo_cambios() {
     assert!(lines
         .iter()
         .all(|l| l.text != "uno" && l.text != "tres" && l.text != "cuatro"));
+}
+
+#[test]
+fn preview_diff_ignora_los_saltos_de_linea() {
+    // Mismo contenido con CRLF a la izquierda y LF a la derecha: no hay cambios.
+    let lines = super::diff_preview("uno\r\ndos\r\n", "uno\ndos\n");
+    assert!(
+        lines.is_empty(),
+        "las diferencias de salto de línea no deben aparecer como cambios"
+    );
 }
 
 #[test]

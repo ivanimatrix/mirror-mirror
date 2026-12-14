@@ -11,6 +11,8 @@ impl App {
         dark: bool,
         sel_all: bool,
         mut want_delete: Option<Option<bool>>,
+        filter: RowFilter,
+        query: &str,
     ) -> Option<Option<bool>> {
         // El conjunto de «Solo contenido» se cachea mientras no cambien las filas.
         let content_visible: Option<&HashSet<PathBuf>> = if self.only_diff && self.content_only {
@@ -29,6 +31,48 @@ impl App {
             let gi_r = self.tree_r.gitignore.as_ref();
             let hide_gi_l = self.tree_l.hide_gitignored;
             let hide_gi_r = self.tree_r.hide_gitignored;
+            // Pills de filtro y búsqueda: una carpeta se mantiene si algún
+            // descendiente pasa el filtro.
+            let q = query.trim().to_lowercase();
+            let filtering = filter != RowFilter::All || !q.is_empty();
+            let keep: Vec<bool> = if filtering {
+                let mut keep: Vec<bool> = self
+                    .entries
+                    .iter()
+                    .map(|e| {
+                        if e.is_dir {
+                            return false;
+                        }
+                        let filter_ok = match filter {
+                            RowFilter::All => true,
+                            RowFilter::Different => e.has_diff || e.status != Status::Same,
+                            RowFilter::LeftOnly => e.status == Status::LeftOnly,
+                            RowFilter::RightOnly => e.status == Status::RightOnly,
+                            RowFilter::Conflict => e.status == Status::Different,
+                        };
+                        let query_ok =
+                            q.is_empty() || e.rel.to_string_lossy().to_lowercase().contains(&q);
+                        filter_ok && query_ok
+                    })
+                    .collect();
+                let max_depth = self.entries.iter().map(|e| e.depth).max().unwrap_or(0);
+                let mut desc = vec![false; max_depth + 2];
+                for i in (0..self.entries.len()).rev() {
+                    let e = &self.entries[i];
+                    if e.is_dir {
+                        keep[i] = desc[e.depth + 1];
+                        desc[e.depth] |= keep[i];
+                        for d in (e.depth + 1)..desc.len() {
+                            desc[d] = false;
+                        }
+                    } else if keep[i] {
+                        desc[e.depth] = true;
+                    }
+                }
+                keep
+            } else {
+                Vec::new()
+            };
             let mut v = Vec::new();
             let mut hide_below: Option<usize> = None;
             for (i, e) in self.entries.iter().enumerate() {
@@ -37,6 +81,9 @@ impl App {
                         continue;
                     }
                     hide_below = None;
+                }
+                if filtering && !keep[i] {
+                    continue;
                 }
                 if crate::treeview::hidden_by_gitignore(e, gi_l, hide_gi_l, gi_r, hide_gi_r) {
                     continue;
@@ -83,11 +130,12 @@ impl App {
         );
         let mut open_sync = false;
         let mut toggle: Option<PathBuf> = None;
-        let fg = ui.visuals().text_color();
-        let dim = ui.visuals().weak_text_color();
-        let acc = accent(dark);
+        let palette = crate::ui::ThemePalette::from_mode(self.theme_mode);
+        let density = crate::ui::DensityMetrics::from_mode(self.density_mode);
+        let dim = palette.text_muted;
         let font = self.tree_font();
-        let row_h = (27.0 + (font.size - 13.0) * 1.9).max(24.0);
+        let meta_font = FontId::proportional(density.font_small);
+        let row_h = density.row_height + (font.size - 13.0).max(0.0) * 1.9;
 
         let scroll_offset = self.scroll_to_entry.as_ref().and_then(|idx| {
             visible
@@ -119,50 +167,60 @@ impl App {
                     #[cfg(test)]
                     self.dbg.rows.push(full_rect);
                     let p = ui.painter().clone();
-                    // Sin tinte de fila: el estado se lee en el nombre y en el glifo central.
                     // Carpeta que contiene diferencias (aunque ella misma exista en ambos lados).
                     let folder_diff = e.is_dir && e.has_diff && e.status == Status::Same;
-                    if ui.rect_contains_pointer(full_rect) {
-                        p.rect_filled(
-                            full_rect,
-                            0.0,
-                            Color32::from_rgba_unmultiplied(
-                                128,
-                                128,
-                                128,
-                                if dark { 22 } else { 30 },
-                            ),
-                        );
-                    }
+                    let hovered = ui.rect_contains_pointer(full_rect);
                     if self.selected.contains(&i) {
-                        p.rect_filled(
-                            full_rect,
-                            0.0,
-                            Color32::from_rgba_unmultiplied(
-                                96,
-                                140,
-                                214,
-                                if dark { 52 } else { 56 },
-                            ),
-                        );
+                        p.rect_filled(full_rect, 0.0, palette.accent.linear_multiply(0.20));
                         p.rect_filled(
                             Rect::from_min_size(full_rect.min, vec2(2.0, row_h)),
                             0.0,
-                            acc,
+                            palette.accent,
                         );
+                    } else if hovered {
+                        p.rect_filled(full_rect, 0.0, palette.bg_elevated);
                     }
 
-                    let mid = 40.0;
-                    let half = (full_rect.width() - mid) / 2.0;
+                    // Columnas: ruta izq | tamaño | fecha | insignia | canal de
+                    // acción (48 px) | tamaño der | fecha der | ruta der.
+                    let action_w = 48.0;
+                    let badge_w = 26.0;
+                    let size_w = 64.0;
+                    let date_w = 112.0;
+                    let mid_w = badge_w + action_w;
+                    let half = ((full_rect.width() - mid_w) / 2.0).max(160.0);
+                    let path_w = (half - size_w - date_w).max(80.0);
+                    let x0 = full_rect.left();
+                    let y0 = full_rect.top();
+                    let cy = full_rect.center().y;
                     let lr = Rect::from_min_size(full_rect.min, vec2(half, row_h));
                     let rr = Rect::from_min_size(
-                        pos2(full_rect.min.x + half + mid, full_rect.min.y),
+                        pos2(x0 + half + mid_w, y0),
                         vec2(half, row_h),
                     );
+                    let lpath = Rect::from_min_size(pos2(x0, y0), vec2(path_w, row_h));
+                    let lsize = Rect::from_min_size(pos2(x0 + path_w, y0), vec2(size_w, row_h));
+                    let ldate =
+                        Rect::from_min_size(pos2(x0 + path_w + size_w, y0), vec2(date_w, row_h));
+                    let badge_rect = Rect::from_center_size(
+                        pos2(x0 + half + badge_w / 2.0, cy),
+                        vec2(18.0, 16.0),
+                    );
+                    let act_rect =
+                        Rect::from_min_size(pos2(x0 + half + badge_w, y0), vec2(action_w, row_h));
+                    let rpath =
+                        Rect::from_min_size(pos2(rr.left(), y0), vec2(path_w, row_h));
+                    let rsize =
+                        Rect::from_min_size(pos2(rr.left() + path_w, y0), vec2(size_w, row_h));
+                    let rdate = Rect::from_min_size(
+                        pos2(rr.left() + path_w + size_w, y0),
+                        vec2(date_w, row_h),
+                    );
+
                     let text_col = if folder_diff {
                         status_text(Status::Different, dark)
                     } else if e.status == Status::Same {
-                        dim
+                        palette.text_muted
                     } else {
                         status_text(e.status, dark)
                     };
@@ -171,33 +229,13 @@ impl App {
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
-
                     let open_dir = !self.collapsed.contains(&e.rel);
-                    for (side, meta, git) in [
-                        (lr, e.left.as_ref(), self.git_l.as_ref()),
-                        (rr, e.right.as_ref(), self.git_r.as_ref()),
-                    ] {
-                        let Some(m) = meta else { continue };
-                        let dirty = git.is_some_and(|g| g.dirty.contains(&e.rel));
-                        paint_side(
-                            &p,
-                            side,
-                            &name,
-                            e.depth,
-                            e.is_dir,
-                            open_dir,
-                            m,
-                            dirty,
-                            e.is_dir && e.has_diff,
-                            fg,
-                            dim,
-                            &font,
-                            text_col,
-                            false,
-                        );
+                    let indent = density.indent;
+
+                    // Ruta izquierda: flecha de expansión, icono y nombre.
+                    if e.left.is_some() {
+                        let gx = lpath.left() + 4.0 + e.depth as f32 * indent;
                         if e.is_dir {
-                            let x = side.left() + 7.0 + e.depth as f32 * 16.0;
-                            let y = side.center().y;
                             let st = Stroke::new(
                                 1.4_f32,
                                 if e.has_diff {
@@ -207,27 +245,205 @@ impl App {
                                 },
                             );
                             if open_dir {
-                                p.line_segment([pos2(x - 3.5, y - 1.5), pos2(x, y + 2.0)], st);
-                                p.line_segment([pos2(x, y + 2.0), pos2(x + 3.5, y - 1.5)], st);
+                                p.line_segment(
+                                    [pos2(gx, cy - 1.5), pos2(gx + 3.5, cy + 2.0)],
+                                    st,
+                                );
+                                p.line_segment(
+                                    [pos2(gx + 3.5, cy + 2.0), pos2(gx + 7.0, cy - 1.5)],
+                                    st,
+                                );
                             } else {
-                                p.line_segment([pos2(x - 1.5, y - 3.5), pos2(x + 2.0, y)], st);
-                                p.line_segment([pos2(x + 2.0, y), pos2(x - 1.5, y + 3.5)], st);
+                                p.line_segment(
+                                    [pos2(gx + 1.5, cy - 3.5), pos2(gx + 5.0, cy)],
+                                    st,
+                                );
+                                p.line_segment(
+                                    [pos2(gx + 5.0, cy), pos2(gx + 1.5, cy + 3.5)],
+                                    st,
+                                );
+                            }
+                        }
+                        if self.git_l.as_ref().is_some_and(|g| g.dirty.contains(&e.rel)) {
+                            p.circle_filled(pos2(lpath.left() + 2.0, cy), 2.5, warn_color(dark));
+                        }
+                        let icon = if e.is_dir {
+                            if open_dir {
+                                Icon::FolderOpen
+                            } else {
+                                Icon::FolderClosed
+                            }
+                        } else {
+                            Icon::File
+                        };
+                        paint_icon(
+                            &p.with_clip_rect(lpath),
+                            Rect::from_center_size(pos2(gx + 16.0, cy), vec2(13.0, 13.0)),
+                            icon,
+                            text_col,
+                        );
+                        let name_left = gx + 28.0;
+                        let clip = Rect::from_min_max(
+                            pos2(name_left, y0),
+                            pos2(lpath.right() - 2.0, full_rect.bottom()),
+                        );
+                        p.with_clip_rect(clip).text(
+                            pos2(name_left, cy),
+                            Align2::LEFT_CENTER,
+                            name.clone(),
+                            font.clone(),
+                            text_col,
+                        );
+                    }
+
+                    // Ruta derecha: misma estructura que la izquierda
+                    // (flecha de expansión, icono y nombre).
+                    if e.right.is_some() {
+                        let rgx = rpath.left() + 4.0 + e.depth as f32 * indent;
+                        if e.is_dir {
+                            let st = Stroke::new(
+                                1.4_f32,
+                                if e.has_diff {
+                                    status_text(Status::Different, dark)
+                                } else {
+                                    dim
+                                },
+                            );
+                            if open_dir {
+                                p.line_segment(
+                                    [pos2(rgx, cy - 1.5), pos2(rgx + 3.5, cy + 2.0)],
+                                    st,
+                                );
+                                p.line_segment(
+                                    [pos2(rgx + 3.5, cy + 2.0), pos2(rgx + 7.0, cy - 1.5)],
+                                    st,
+                                );
+                            } else {
+                                p.line_segment(
+                                    [pos2(rgx + 1.5, cy - 3.5), pos2(rgx + 5.0, cy)],
+                                    st,
+                                );
+                                p.line_segment(
+                                    [pos2(rgx + 5.0, cy), pos2(rgx + 1.5, cy + 3.5)],
+                                    st,
+                                );
+                            }
+                        }
+                        let ricon = if e.is_dir {
+                            if open_dir {
+                                Icon::FolderOpen
+                            } else {
+                                Icon::FolderClosed
+                            }
+                        } else {
+                            Icon::File
+                        };
+                        paint_icon(
+                            &p.with_clip_rect(rpath),
+                            Rect::from_center_size(pos2(rgx + 16.0, cy), vec2(13.0, 13.0)),
+                            ricon,
+                            text_col,
+                        );
+                        let name_right = rgx + 28.0;
+                        let rclip = Rect::from_min_max(
+                            pos2(name_right, y0),
+                            pos2(rpath.right() - 2.0, full_rect.bottom()),
+                        );
+                        p.with_clip_rect(rclip).text(
+                            pos2(name_right, cy),
+                            Align2::LEFT_CENTER,
+                            name.clone(),
+                            font.clone(),
+                            text_col,
+                        );
+                    }
+
+                    // Tamaños (alineados a la derecha) y fechas, en text_muted.
+                    for (meta, sr, dr) in [
+                        (e.left.as_ref(), lsize, ldate),
+                        (e.right.as_ref(), rsize, rdate),
+                    ] {
+                        let (size_text, date_text) = match meta {
+                            Some(m) => {
+                                let dt = fmt_time(m.modified);
+                                (
+                                    if e.is_dir {
+                                        "—".to_string()
+                                    } else {
+                                        human(m.size)
+                                    },
+                                    if dt.is_empty() { "—".to_string() } else { dt },
+                                )
+                            }
+                            None => ("—".to_string(), "—".to_string()),
+                        };
+                        let sg = p.layout_no_wrap(size_text, meta_font.clone(), dim);
+                        p.galley(
+                            pos2(sr.right() - 6.0 - sg.size().x, cy - sg.size().y / 2.0),
+                            sg,
+                            dim,
+                        );
+                        let dg = p.layout_no_wrap(date_text, meta_font.clone(), dim);
+                        p.galley(pos2(dr.left() + 4.0, cy - dg.size().y / 2.0), dg, dim);
+                    }
+
+                    // Insignia de estado central (M, +, -, =).
+                    crate::status_letter_badge(&p, badge_rect, e.status, e.has_diff, &palette, true);
+
+                    // Canal de acción rápida (48 px): → copiar a la derecha,
+                    // ← copiar a la izquierda, ⇄ abrir el diff del archivo.
+                    if hovered || self.selected.contains(&i) {
+                        let both = e.left.is_some() && e.right.is_some();
+                        let acts: [(bool, MenuAct); 3] = [
+                            (e.left.is_some() && can_r, MenuAct::ToRight),
+                            (e.right.is_some() && can_l, MenuAct::ToLeft),
+                            (!e.is_dir && both, MenuAct::Diff),
+                        ];
+                        for (k, (enabled, act)) in acts.into_iter().enumerate() {
+                            let br = Rect::from_min_size(
+                                pos2(act_rect.left() + 1.0 + k as f32 * 16.0, cy - 7.0),
+                                vec2(14.0, 14.0),
+                            );
+                            let resp = ui.interact(
+                                br,
+                                ui.id().with(("fila_accion", i, k)),
+                                Sense::click(),
+                            );
+                            let tip = match k {
+                                0 => "Copiar este elemento a la derecha",
+                                1 => "Copiar este elemento a la izquierda",
+                                _ => "Abrir la comparación de este archivo",
+                            };
+                            let resp = resp.on_hover_text(tip);
+                            let col = if enabled {
+                                palette.text_secondary
+                            } else {
+                                palette.text_muted
+                            };
+                            if resp.hovered() && enabled {
+                                p.rect_filled(br, 3.0, palette.bg_chrome);
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if k == 2 {
+                                paint_icon(&p, br.shrink(3.0), Icon::Sync, col);
+                            } else {
+                                paint_icon(
+                                    &p,
+                                    br.shrink(2.0),
+                                    if k == 0 { Icon::ArrowR } else { Icon::ArrowL },
+                                    col,
+                                );
+                            }
+                            if enabled && resp.clicked() {
+                                menu_act = Some((i, act));
                             }
                         }
                     }
-                    let glyph = status_glyph(e.status, folder_diff);
-                    // El glifo central usa exactamente el mismo color que el nombre.
-                    paint_icon(
-                        &p,
-                        Rect::from_center_size(full_rect.center(), vec2(12.0, 12.0)),
-                        glyph,
-                        text_col,
-                    );
 
                     // ¿El clic fue sobre el triángulo de una carpeta?
                     let on_tri = |side: Rect| -> bool {
                         let c = pos2(
-                            side.left() + 13.0 + e.depth as f32 * 16.0,
+                            side.left() + 10.0 + e.depth as f32 * indent,
                             full_rect.center().y,
                         );
                         ui.input(|inp| inp.pointer.interact_pos())
@@ -249,7 +465,7 @@ impl App {
                     );
 
                     if resp_l.clicked() {
-                        if e.is_dir && on_tri(lr) {
+                        if e.left.is_some() && e.is_dir && on_tri(lr) {
                             toggle = Some(e.rel.clone());
                         } else {
                             click = Some((
@@ -260,7 +476,7 @@ impl App {
                         }
                     }
                     if resp_r.clicked() {
-                        if e.is_dir && on_tri(rr) {
+                        if e.right.is_some() && e.is_dir && on_tri(rr) {
                             toggle = Some(e.rel.clone());
                         } else {
                             click = Some((

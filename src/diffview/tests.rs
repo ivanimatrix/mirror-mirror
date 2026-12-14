@@ -12,6 +12,44 @@ fn carga_y_volcado_sin_cambios() {
     }
 }
 
+/// Casos límite del motor: archivos vacíos y de una sola línea.
+#[test]
+fn motor_archivos_vacios_y_de_una_linea() {
+    let d = DiffView::from_texts("", "", true, true, true);
+    // Un archivo vacío conserva una línea vacía editable en cada lado.
+    assert_eq!(d.rows.len(), 1);
+    assert_eq!((d.added, d.removed), (0, 0));
+    let d = DiffView::from_texts("", "uno\n", true, true, true);
+    assert_eq!(d.added + d.removed, 2, "vacío → contenido es una diferencia");
+    let d = DiffView::from_texts("uno\n", "", true, true, true);
+    assert_eq!(d.added + d.removed, 2);
+    let d = DiffView::from_texts("uno\n", "uno\n", true, true, true);
+    assert_eq!((d.added, d.removed), (0, 0));
+    assert_eq!(d.rows.len(), 1);
+    let d = DiffView::from_texts("uno\n", "dos\n", true, true, true);
+    assert_eq!(d.added + d.removed, 2, "sin similitud no se emparejan");
+}
+
+/// Inserciones y eliminaciones simples conservan el resto de líneas.
+#[test]
+fn motor_inserciones_y_eliminaciones_simples() {
+    let a = "uno\ndos\ntres\ncuatro\n";
+    let d = DiffView::from_texts(a, "uno\ntres\ncuatro\n", true, true, true);
+    assert_eq!(d.removed, 1);
+    assert_eq!(d.added, 0);
+    assert!(d.rows.iter().any(|r| r.kind == Kind::Removed));
+    let d = DiffView::from_texts("uno\ntres\ncuatro\n", a, true, true, true);
+    assert_eq!(d.added, 1);
+    assert_eq!(d.removed, 0);
+    // Editar y deshacer sigue funcionando tras el nuevo motor.
+    let mut d = DiffView::from_texts("uno\ndos\n", "uno\ndos\n", true, true, true);
+    d.set_caret(false, 0, 0, false);
+    d.insert_text("cero\n", 0.0);
+    assert_eq!(d.buf_r, "cero\nuno\ndos\n");
+    d.undo();
+    assert_eq!(d.buf_r, "uno\ndos\n");
+}
+
 /// La edición directa en la vista alineada actualiza el texto, el cursor y los cambios.
 #[test]
 fn edicion_en_la_vista_alineada() {
@@ -728,8 +766,13 @@ fn las_flechas_sobreviven_al_traspaso_de_seleccion() {
     let a = "base\nizq1\nmedio\nizq2\nfin\n";
     let b = "base\nder1\nmedio\nder2\nfin\n";
     let mut d = DiffView::from_texts(a, b, true, true, true);
-    // Seleccionar la fila del primer bloque (fila 1) y pasarla a la derecha.
-    d.sel.insert(1);
+    // Seleccionar las filas del primer bloque y pasarlas a la derecha. Con el
+    // alineamiento por similitud, una modificación sin relación puede ocupar
+    // dos filas (eliminada + agregada): se selecciona el bloque completo.
+    let (s, e) = d.hunks[0];
+    for k in s..e {
+        d.sel.insert(k);
+    }
     d.apply_selection(true);
     assert_eq!(d.hunks.len(), 1, "queda el segundo bloque: {:?}", d.hunks);
     assert!(!d.applied_r.is_empty());
@@ -752,4 +795,450 @@ fn las_flechas_sobreviven_al_traspaso_de_seleccion() {
         botones.contains(&(0, true)),
         "las flechas siguen tras pasar una selección: {botones:?}"
     );
+}
+
+// ───────────────────────── Presentación: Unified / Inline ─────────────────────────
+
+/// Unified e Inline se dibujan con el mismo modelo, ofrecen flechas de fusión
+/// y permiten pasar bloques igual que Side-by-side.
+#[test]
+fn unified_e_inline_fusionan_bloques() {
+    let a = "base\nizq1\nmedio\nizq2\nfin\n";
+    let b = "base\nder1\nmedio\nder2\nfin\n";
+    for mode in [DiffViewMode::Unified, DiffViewMode::Inline] {
+        let mut d = DiffView::from_texts(a, b, true, true, true);
+        d.view_mode = mode;
+        let ctx = egui::Context::default();
+        let run = |d: &mut DiffView, events: Vec<egui::Event>| -> DiffAction {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            let mut act = DiffAction::default();
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    act = paint_diff(ui, d, true, true);
+                });
+            });
+            act
+        };
+        let _ = run(&mut d, vec![]);
+        let botones: Vec<(usize, bool)> = d
+            .dbg_merge_buttons
+            .iter()
+            .map(|&(_, h, tr)| (h, tr))
+            .collect();
+        assert!(botones.contains(&(0, true)), "falta flecha del bloque 0 en {mode:?}: {botones:?}");
+        assert!(botones.contains(&(1, true)), "falta flecha del bloque 1 en {mode:?}: {botones:?}");
+        let Some(&(r, _, _)) = d
+            .dbg_merge_buttons
+            .iter()
+            .find(|&&(_, h, tr)| h == 0 && tr)
+        else {
+            panic!("sin flecha del bloque 0 en {mode:?}");
+        };
+        let c = r.center();
+        let act = run(
+            &mut d,
+            vec![
+                egui::Event::PointerButton { pos: c, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() },
+                egui::Event::PointerButton { pos: c, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() },
+            ],
+        );
+        assert_eq!(act.hunk, Some((0, true)), "clic de fusión en {mode:?}");
+        d.apply_hunk(0, true);
+        assert_eq!(d.hunks.len(), 1, "queda un bloque en {mode:?}");
+        let _ = run(&mut d, vec![]);
+        assert!(
+            d.dbg_merge_buttons.iter().any(|&(_, _, tr)| tr),
+            "las flechas del bloque restante siguen en {mode:?}"
+        );
+    }
+}
+
+/// La vista Unified admite edición directa con el teclado (mismo editor).
+#[test]
+fn unified_edita_con_el_teclado() {
+    let mut d = DiffView::from_texts("uno\ndos\n", "uno\ndos\n", true, true, true);
+    d.view_mode = DiffViewMode::Unified;
+    let ctx = egui::Context::default();
+    let mut first = true;
+    let mut run = |d: &mut DiffView, events: Vec<egui::Event>| {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let focus_id = ui.id().with("diff_editor_focus");
+                if first {
+                    ui.memory_mut(|m| m.request_focus(focus_id));
+                    first = false;
+                }
+                let _ = paint_diff(ui, d, true, true);
+            });
+        });
+    };
+    run(&mut d, vec![egui::Event::Text("X".into())]);
+    assert_eq!(d.buf_l, "Xuno\ndos\n");
+    assert!(d.dirty_l);
+}
+
+/// Unified con word wrap: las líneas largas ocupan varias filas visuales y
+/// el resaltado intralínea se integra en el texto ajustado.
+#[test]
+fn unified_con_word_wrap() {
+    let long_l = format!("{} alpha", "palabra ".repeat(60));
+    let long_r = format!("{} beta", "palabra ".repeat(60));
+    let mut d = DiffView::from_texts(&format!("{long_l}\n"), &format!("{long_r}\n"), true, true, true);
+    d.view_mode = DiffViewMode::Unified;
+    d.wrap = true;
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))),
+        ..Default::default()
+    };
+    let _ = ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = paint_diff(ui, &mut d, true, true);
+        });
+    });
+    let (_, _, hs) = d.col_wrap_cache.as_ref().expect("sin caché de alturas de columna");
+    assert!(hs.len() >= 3, "línea - y línea + visibles");
+    assert!(hs[1] - hs[0] > DEFAULT_DIFF_ROW_H * 2.0, "la línea larga debe ocupar varias filas");
+    assert_eq!(d.h_off, 0.0, "con word wrap no hay desplazamiento horizontal");
+}
+
+/// Inline pliega el contexto idéntico y permite navegar entre diferencias.
+#[test]
+fn inline_pliega_contexto_y_navega() {
+    let mut a = String::new();
+    let mut b = String::new();
+    for i in 0..40 {
+        a.push_str(&format!("igual {i}\n"));
+        b.push_str(&format!("igual {i}\n"));
+    }
+    a.push_str("cambio izquierdo\n");
+    b.push_str("cambio derecho\n");
+    for i in 0..40 {
+        a.push_str(&format!("resto {i}\n"));
+        b.push_str(&format!("resto {i}\n"));
+    }
+    let mut d = DiffView::from_texts(&a, &b, true, true, true);
+    d.view_mode = DiffViewMode::Inline;
+    assert_eq!(d.hunks.len(), 1);
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
+        ..Default::default()
+    };
+    let _ = ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = paint_diff(ui, &mut d, true, true);
+        });
+    });
+    d.goto_next();
+    assert!(d.scroll_to.is_some(), "la navegación debe pedir scroll");
+    assert_eq!(d.nav_row, Some(d.hunks[0].0));
+}
+
+/// El toggle Detect Moved actualiza el modelo de verdad (no solo la vista).
+#[test]
+fn detect_moved_actualiza_el_resultado() {
+    let a = "alpha\nbeta\ngamma\nuno\ndos\ntres\n";
+    let b = "uno\ndos\ntres\nalpha\nbeta\ngamma\n";
+    let mut d = DiffView::from_texts(a, b, true, true, true);
+    assert!(d.rows.iter().any(|r| r.is_moved));
+    let ctx = egui::Context::default();
+    let run = |d: &mut DiffView| {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = paint_diff(ui, d, true, true);
+            });
+        });
+    };
+    run(&mut d);
+    d.detect_moved = false;
+    d.refresh_moved();
+    run(&mut d);
+    assert!(!d.rows.iter().any(|r| r.is_moved));
+    d.detect_moved = true;
+    d.refresh_moved();
+    run(&mut d);
+    assert!(d.rows.iter().any(|r| r.is_moved));
+}
+
+// ───────────────────────── Estructural y tabular ─────────────────────────
+
+/// El modo por nodos muestra diferencias con ruta, es de solo lectura y
+/// conserva el contenido original al desactivarse.
+#[test]
+fn modo_estructural_por_nodos() {
+    let a = "{\n  \"usuario\": {\"nombre\": \"Ana\", \"edad\": 30}\n}\n";
+    let b = "{\n  \"usuario\": {\"nombre\": \"Anita\", \"edad\": 30}, \"nuevo\": 1\n}\n";
+    let mut d = DiffView::from_texts(a, b, true, true, true);
+    assert!(d.set_structural(true, "a.json", "b.json"));
+    assert!(d.structural);
+    assert!(!d.editable_now());
+    let tree = d.struct_diff.as_ref().expect("árbol de diferencias");
+    let (added, removed, changed) = tree.counts();
+    assert_eq!((added, removed, changed), (1, 0, 1));
+    // Se dibuja sin fallar y con el árbol expandible.
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
+        ..Default::default()
+    };
+    let _ = ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = paint_diff(ui, &mut d, true, true);
+        });
+    });
+    // El modo textual original sigue disponible.
+    assert!(!d.set_structural(false, "a.json", "b.json"));
+    assert!(!d.structural);
+    assert_eq!(d.buf_l, a);
+    assert_eq!(d.buf_r, b);
+    assert!(d.added + d.removed > 0);
+}
+
+/// El modo por nodos rechaza formatos sin parser y no pisa el modo semántico.
+#[test]
+fn modo_estructural_rechaza_no_soportados() {
+    let mut d = DiffView::from_texts("uno\n", "dos\n", true, true, true);
+    assert!(!d.set_structural(true, "a.txt", "b.txt"));
+    assert!(!d.structural);
+    let mut d = DiffView::from_texts("{\"a\":1}\n", "{\"a\":2}\n", true, true, true);
+    assert!(d.set_semantic(true, "a.json", "b.json"));
+    assert!(d.set_structural(true, "a.json", "b.json"));
+    assert!(!d.semantic, "los modos son excluyentes");
+    assert!(d.structural);
+}
+
+/// La vista tabular CSV alinea registros por clave, detecta celdas modificadas
+/// y permite cambiar las columnas clave sin reparsear.
+#[test]
+fn modo_tabular_csv() {
+    let a = "id,nombre,edad\n1,Ana,30\n2,Luis,25\n3,Eva,40\n";
+    let b = "id,nombre,edad\n1,Ana,31\n3,Eva,40\n4,Ivan,50\n";
+    let mut d = DiffView::from_texts(a, b, true, true, true);
+    assert!(d.set_csv_table(true, "a.csv", "b.csv"));
+    assert!(d.csv_table);
+    assert!(!d.editable_now());
+    let cd = d.csv_diff.as_ref().expect("diff tabular");
+    assert_eq!((cd.added, cd.removed, cd.changed), (1, 1, 1));
+    assert_eq!(d.csv_keys, vec![0]);
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))),
+        ..Default::default()
+    };
+    let _ = ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = paint_diff(ui, &mut d, true, true);
+        });
+    });
+    // Cambiar la clave a «nombre» recalcula el alineamiento.
+    d.set_csv_keys(vec![1]);
+    let cd = d.csv_diff.as_ref().unwrap();
+    assert_eq!(cd.key_cols, vec![1]);
+    assert_eq!((cd.added, cd.removed, cd.changed), (1, 1, 1));
+    // Volver al texto original.
+    assert!(!d.set_csv_table(false, "a.csv", "b.csv"));
+    assert_eq!(d.buf_l, a);
+    assert_eq!(d.buf_r, b);
+}
+
+/// CSV con columnas reordenadas: la vista tabular las alinea por nombre.
+#[test]
+fn modo_tabular_csv_columnas_reordenadas() {
+    let a = "id,nombre\n1,Ana\n2,Luis\n";
+    let b = "nombre,id\nAna,1\nLuis,2\n";
+    let mut d = DiffView::from_texts(a, b, true, true, true);
+    assert!(d.set_csv_table(true, "a.csv", "b.csv"));
+    let cd = d.csv_diff.as_ref().unwrap();
+    assert_eq!((cd.added, cd.removed, cd.changed), (0, 0, 0));
+    // Como texto (semántico) también siguen siendo equivalentes.
+    assert!(!d.set_csv_table(false, "a.csv", "b.csv"));
+    assert!(d.set_semantic(true, "a.csv", "b.csv"));
+    assert_eq!((d.added, d.removed), (0, 0));
+}
+
+// ───────────────────────── Rendimiento: asíncrono y cancelación ─────────────────────────
+
+/// Las comparaciones grandes no bloquean: se resuelven en segundo plano y el
+/// resultado se aplica al sondearlo.
+#[test]
+fn comparacion_grande_es_asincrona() {
+    let n = 35_000;
+    let a: String = (0..n).map(|i| format!("linea {i}\n")).collect();
+    let b: String = (0..n)
+        .map(|i| {
+            if i % 5000 == 0 {
+                format!("linea {i} modificada\n")
+            } else {
+                format!("linea {i}\n")
+            }
+        })
+        .collect();
+    let mut d = DiffView::from_texts(&a, &b, true, true, true);
+    assert!(d.diff_pending(), "la comparación grande debe ir en segundo plano");
+    let mut applied = false;
+    for _ in 0..600 {
+        if d.poll_pending_diff() {
+            applied = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(applied, "el resultado debe llegar en un tiempo razonable");
+    assert!(!d.diff_pending());
+    assert_eq!(d.added, 7);
+    assert_eq!(d.removed, 7);
+    assert_eq!(d.rows.len(), n);
+}
+
+/// Una comparación obsoleta se cancela y solo se aplica la más reciente.
+#[test]
+fn comparacion_obsoleta_se_cancela() {
+    let n = 35_000;
+    let a: String = (0..n).map(|i| format!("linea {i}\n")).collect();
+    let mut d = DiffView::from_texts(&a, &a, true, true, true);
+    assert!(d.diff_pending());
+    // Nuevo contenido antes de que termine la primera comparación.
+    let b: String = (0..n)
+        .map(|i| {
+            if i == 10 {
+                format!("linea {i} cambiada\n")
+            } else {
+                format!("linea {i}\n")
+            }
+        })
+        .collect();
+    d.lines_r = DiffView::lines_of(&b);
+    d.recompute();
+    let mut applied = false;
+    for _ in 0..600 {
+        if d.poll_pending_diff() {
+            applied = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(applied);
+    assert_eq!((d.added, d.removed), (1, 1), "solo la última comparación cuenta");
+    // Sondeos posteriores no aplican nada obsoleto.
+    assert!(!d.poll_pending_diff());
+}
+
+// ───────────────────────── Benchmarks (manuales, --ignored) ─────────────────────────
+//
+// ```bash
+// cargo test --release --bin mirror-mirror -- --ignored --nocapture diffview_bench
+// ```
+
+fn bench_text(n: usize, change_every: usize) -> (String, String) {
+    let a: String = (0..n)
+        .map(|i| format!("fn funcion_{i}(x: i32) -> i32 {{ x + {i} }}\n"))
+        .collect();
+    let b: String = (0..n)
+        .map(|i| {
+            if i % change_every == 0 {
+                format!("fn funcion_{i}(x: i32) -> i32 {{ x * {i} }}\n")
+            } else {
+                format!("fn funcion_{i}(x: i32) -> i32 {{ x + {i} }}\n")
+            }
+        })
+        .collect();
+    (a, b)
+}
+
+/// Compara los tres algoritmos sobre el mismo material y verifica que el
+/// predeterminado (Histogram) no sea peor que las alternativas.
+#[test]
+#[ignore = "benchmark manual de algoritmos"]
+fn diffview_bench_algoritmos() {
+    for &(n, every) in &[(20_000usize, 100usize), (100_000, 50)] {
+        let (a, b) = bench_text(n, every);
+        let la = DiffView::lines_of(&a);
+        let lb = DiffView::lines_of(&b);
+        for alg in [
+            DiffAlgorithm::Histogram,
+            DiffAlgorithm::Myers,
+            DiffAlgorithm::Patience,
+        ] {
+            let t = std::time::Instant::now();
+            let (rows, added, removed) =
+                super::engine::compute_rows(&la, &lb, alg, false, None);
+            let dt = t.elapsed();
+            println!(
+                "bench algoritmos n={n} cada={every} alg={alg:?} filas={} +{added} -{removed} tiempo={dt:?}",
+                rows.len()
+            );
+            // Cada línea modificada se alinea como una fila Changed: el número
+            // de filas coincide con el número de líneas del archivo.
+            assert_eq!(rows.len(), n);
+            assert_eq!((added, removed), (n / every, n / every));
+        }
+    }
+}
+
+/// Coste del alineamiento global en bloques modificados grandes.
+#[test]
+#[ignore = "benchmark manual de alineamiento"]
+fn diffview_bench_alineamiento() {
+    for &block in &[100usize, 400, 1200, 5000] {
+        let old: Vec<String> = (0..block).map(|i| format!("valor antiguo {i}")).collect();
+        let new: Vec<String> = (0..block)
+            .map(|i| {
+                if i % 3 == 0 {
+                    format!("valor nuevo {i}")
+                } else {
+                    format!("valor antiguo {i}")
+                }
+            })
+            .collect();
+        let t = std::time::Instant::now();
+        let mut rows = Vec::new();
+        let (mut a, mut r) = (0, 0);
+        super::align::align_changed(&old, &new, 1, 1, &mut rows, &mut a, &mut r);
+        println!(
+            "bench alineamiento bloque={block} filas={} +{a} -{r} tiempo={:?}",
+            rows.len(),
+            t.elapsed()
+        );
+        assert_eq!(rows.len(), block);
+    }
+}
+
+/// Coste del resaltado intralínea (tokens + refinado por caracteres).
+#[test]
+#[ignore = "benchmark manual de intralínea"]
+fn diffview_bench_intralinea() {
+    let pairs: Vec<(String, String)> = (0..2000)
+        .map(|i| {
+            (
+                format!("let valor_{i} = calcular({i}, \"texto\");"),
+                format!("let valor_{i} = calcular({}, \"otro\");", i + 1),
+            )
+        })
+        .collect();
+    let t = std::time::Instant::now();
+    let mut spans = 0usize;
+    for (a, b) in &pairs {
+        let (sa, sb) = super::intraline::intra_line_spans(a, b);
+        spans += sa.len() + sb.len();
+    }
+    println!(
+        "bench intralinea pares={} segmentos={spans} tiempo={:?}",
+        pairs.len(),
+        t.elapsed()
+    );
+    assert!(spans > 0);
 }

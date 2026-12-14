@@ -10,7 +10,7 @@ impl DiffView {
     /// tiene línea ahí, la del destino desaparece); las demás filas no cambian.
     /// Las líneas pasadas quedan marcadas para poder ver el resultado.
     pub fn apply_rows(&mut self, chosen: &BTreeSet<usize>, to_right: bool) {
-        if self.semantic {
+        if !self.editable_now() {
             return;
         }
         let old_applied = if to_right {

@@ -66,17 +66,20 @@ impl App {
         let mut open = true;
         let mut closed = false;
         let mut tab = self.help_tab.min(1);
-        egui::Window::new("Información General")
-            .open(&mut open)
-            .collapsible(false)
-            .fixed_size([w, h])
-            .fade_in(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        let palette = crate::ui::palette_for(ctx);
+        crate::app::show_ide_modal(
+            ctx,
+            &palette,
+            "help-window",
+            "Información General",
+            egui::vec2(w, h),
+            &mut open,
+            |ui| {
                 if draw_help(ui, &mut tab) {
                     closed = true;
                 }
-            });
+            },
+        );
         self.help_tab = tab;
         // Escape cierra la ayuda y devuelve el foco a la tabla.
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));

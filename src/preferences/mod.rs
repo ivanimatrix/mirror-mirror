@@ -1,8 +1,9 @@
 //! Preferencias de la aplicación: tema, fuente del árbol y su persistencia.
 
+pub use crate::ui::{DensityMode, ThemeMode};
 use crate::App;
 use eframe::egui::{
-    self, vec2, Align, Align2, Color32, Frame, Layout, Margin, RichText, Slider, Stroke, Ui,
+    self, vec2, Align, Color32, Frame, Layout, Margin, RichText, Slider, Stroke, Ui,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -16,6 +17,12 @@ pub struct Preferences {
     /// Tema oscuro (true) o claro (false).
     #[serde(default = "default_dark")]
     pub dark: bool,
+    /// Tema semántico del sistema de diseño (`ui::theme`).
+    #[serde(default = "default_theme_mode")]
+    pub theme_mode: ThemeMode,
+    /// Densidad de la interfaz (alturas de fila, fuentes y espaciados).
+    #[serde(default = "default_density_mode")]
+    pub density_mode: DensityMode,
     /// Ruta del archivo de la fuente elegida para el árbol de carpetas.
     #[serde(default)]
     pub tree_font_path: Option<String>,
@@ -46,6 +53,14 @@ fn default_dark() -> bool {
     true
 }
 
+fn default_theme_mode() -> ThemeMode {
+    ThemeMode::Dark
+}
+
+fn default_density_mode() -> DensityMode {
+    DensityMode::Balanced
+}
+
 fn default_tree_font_size() -> f32 {
     13.0
 }
@@ -58,6 +73,8 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             dark: default_dark(),
+            theme_mode: default_theme_mode(),
+            density_mode: default_density_mode(),
             tree_font_path: None,
             tree_font_name: None,
             tree_font_index: 0,
@@ -87,10 +104,22 @@ fn preferences_file() -> Option<PathBuf> {
 impl Preferences {
     /// Carga las preferencias guardadas o devuelve las de por defecto.
     pub fn load() -> Self {
-        preferences_file()
-            .and_then(|path| fs::read_to_string(path).ok())
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+        let Some(text) = preferences_file().and_then(|path| fs::read_to_string(path).ok()) else {
+            return Self::default();
+        };
+        let mut preferences: Self = serde_json::from_str(&text).unwrap_or_default();
+        // Compatibilidad: las preferencias antiguas solo guardaban `dark`.
+        let legacy = serde_json::from_str::<serde_json::Value>(&text)
+            .map(|value| value.get("theme_mode").is_none())
+            .unwrap_or(false);
+        if legacy {
+            preferences.theme_mode = if preferences.dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            };
+        }
+        preferences
     }
 
     /// Guarda las preferencias en la carpeta de configuración.

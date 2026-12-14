@@ -84,13 +84,17 @@ impl App {
         };
         let (mut close, mut load) = (false, false);
         let mut nav: Option<String> = None;
+        let mut open = true;
+        let palette = crate::ui::palette_for(ctx);
 
-        egui::Window::new(title)
-            .collapsible(false)
-            .fixed_size([640.0, 540.0])
-            .fade_in(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        crate::app::show_ide_modal(
+            ctx,
+            &palette,
+            "remote-browse-window",
+            title,
+            egui::vec2(640.0, 540.0),
+            &mut open,
+            |ui| {
                 ui.set_min_size(vec2(600.0, 500.0));
 
                 let up_now = parent_remote(&b.path);
@@ -271,13 +275,17 @@ impl App {
         let type_str = if p.is_dir { "Carpeta" } else { "Archivo" };
 
         let mut close = false;
-        egui::Window::new(format!("Propiedades — {} ({})", type_str, side_str))
-            .collapsible(false)
-            .fixed_size([460.0, 300.0])
-            .vscroll(true)
-            .fade_in(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        let mut open = true;
+        let palette = crate::ui::palette_for(ctx);
+        let title = format!("Propiedades — {} ({})", type_str, side_str);
+        crate::app::show_ide_modal(
+            ctx,
+            &palette,
+            "remote-properties-window",
+            &title,
+            egui::vec2(460.0, 300.0),
+            &mut open,
+            |ui| {
                 ui.set_min_width(420.0);
                 ui.style_mut().spacing.item_spacing = vec2(8.0, 6.0);
 

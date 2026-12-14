@@ -20,7 +20,7 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use eframe::egui::{self, RichText, Ui};
+use eframe::egui::{self, Color32, RichText, Ui};
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
@@ -336,60 +336,276 @@ impl DbUiState {
     }
 
     fn window_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.heading(
-                RichText::new("Comparación de bases de datos")
-                    .strong()
-                    .size(16.0),
-            );
-            ui.separator();
-            ui.label(
-                RichText::new(
-                    "Conexiones de lectura - los cambios se aplican solo con confirmación",
-                )
-                .weak()
-                .size(10.5),
-            );
-            if self.running {
-                ui.spinner();
-                if ui.button("Cancelar").clicked() {
-                    self.cancel_all();
-                }
-            }
-        });
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tab, DbTab::Connections, "Conexiones");
-            let schema_label = if self
-                .left
-                .tables
-                .iter()
-                .any(|row| row.status != TableStatus::Same)
-            {
-                "Esquema *"
-            } else {
-                "Esquema"
-            };
-            ui.selectable_value(&mut self.tab, DbTab::Schema, schema_label);
-            let data_label = if self.grid.total() > 0 {
-                format!("Datos ({})", self.grid.total())
-            } else {
-                "Datos".to_string()
-            };
-            ui.selectable_value(&mut self.tab, DbTab::Data, data_label);
-        });
-        ui.separator();
+        let palette = db_palette(ui);
+        let profiles = self.profiles.clone();
+        let mut pending_side: Option<(Side, ConnectionForm, Option<usize>)> = None;
+        let mut swap = false;
+        let mut test_both = false;
+        let mut refresh = false;
+        let mut generate = false;
+        let mut apply_changes = false;
+
+        // ── Toolbar de sesión DB (6.1) ───────────────────────────────
+        egui::Frame::none()
+            .fill(palette.bg_chrome)
+            .inner_margin(egui::Margin::symmetric(8.0, 5.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for side in [Side::Left, Side::Right] {
+                        let state = self.side_ref(side);
+                        let text = if state.form.name.trim().is_empty() {
+                            state.form.summary()
+                        } else {
+                            state.form.name.clone()
+                        };
+                        egui::ComboBox::from_id_salt(format!("db-session-{side:?}"))
+                            .selected_text(RichText::new(text).size(11.5))
+                            .width(185.0)
+                            .show_ui(ui, |ui| {
+                                for (index, profile) in profiles.iter().enumerate() {
+                                    let label =
+                                        format!("{} ({})", profile.name, profile.engine.name());
+                                    if ui
+                                        .selectable_label(
+                                            state.profile_index == Some(index),
+                                            label,
+                                        )
+                                        .clicked()
+                                    {
+                                        pending_side = Some((
+                                            side,
+                                            ConnectionForm::from_profile(profile),
+                                            Some(index),
+                                        ));
+                                    }
+                                }
+                            });
+                        if side == Side::Left {
+                            if ui
+                                .button("⇄")
+                                .on_hover_text("Intercambia los lados izquierdo y derecho")
+                                .clicked()
+                            {
+                                swap = true;
+                            }
+                        }
+                    }
+                    ui.separator();
+                    let ready = self.left.form.is_ready() && self.right.form.is_ready();
+                    if ui
+                        .add_enabled(
+                            ready && !self.running,
+                            egui::Button::new("Test Connections"),
+                        )
+                        .on_hover_text("Prueba ambas conexiones en paralelo")
+                        .clicked()
+                    {
+                        test_both = true;
+                    }
+                    if ui
+                        .add_enabled(!self.running, egui::Button::new("Refresh Diff"))
+                        .on_hover_text("Vuelve a introspeccionar y comparar ambos esquemas")
+                        .clicked()
+                    {
+                        refresh = true;
+                    }
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let can_apply = !self.running
+                                && self.selected_table.is_some()
+                                && self.left.meta.is_some()
+                                && self.right.meta.is_some();
+                            if db_primary_button(
+                                ui,
+                                &palette,
+                                "Apply Changes…",
+                                can_apply,
+                            )
+                            .clicked()
+                            {
+                                apply_changes = true;
+                            }
+                            if ui
+                                .add_enabled(
+                                    !self.running && self.left.meta.is_some(),
+                                    egui::Button::new("Generate Sync Script ⚡"),
+                                )
+                                .on_hover_text("Genera DDL + DML en una transacción")
+                                .clicked()
+                            {
+                                generate = true;
+                            }
+                        },
+                    );
+                });
+            });
+
+        // ── Modo de comparación segmentado ───────────────────────────
+        egui::Frame::none()
+            .fill(palette.bg_base)
+            .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let schema_count = self
+                        .left
+                        .tables
+                        .iter()
+                        .filter(|row| row.status != TableStatus::Same)
+                        .count();
+                    let data_count = self.grid.total();
+                    if db_mode_button(
+                        ui,
+                        &palette,
+                        "Conexiones",
+                        self.tab == DbTab::Connections,
+                    )
+                    .clicked()
+                    {
+                        self.tab = DbTab::Connections;
+                    }
+                    if db_mode_button(
+                        ui,
+                        &palette,
+                        &format!("Schema Diff ({schema_count})"),
+                        self.tab == DbTab::Schema,
+                    )
+                    .clicked()
+                    {
+                        self.tab = DbTab::Schema;
+                    }
+                    if db_mode_button(
+                        ui,
+                        &palette,
+                        &format!("Data Diff ({data_count})"),
+                        self.tab == DbTab::Data,
+                    )
+                    .clicked()
+                    {
+                        self.tab = DbTab::Data;
+                    }
+                    if self.running {
+                        ui.add_space(6.0);
+                        ui.spinner();
+                        if ui.button("Cancelar").clicked() {
+                            self.cancel_all();
+                        }
+                    }
+                });
+            });
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
-        ui.label(RichText::new(&self.status).weak().size(10.5));
+        ui.label(
+            RichText::new(&self.status)
+                .size(10.5)
+                .color(palette.text_muted),
+        );
         ui.add_space(2.0);
         match self.tab {
             DbTab::Connections => self.connections_tab(ui),
             DbTab::Schema => self.schema_tab(ui),
             DbTab::Data => self.data_tab(ui),
         }
+
+        // ── Acciones diferidas del toolbar ───────────────────────────
+        if let Some((side, form, index)) = pending_side {
+            self.cancel_all();
+            self.schema = None;
+            self.selected_table = None;
+            self.grid.clear(None);
+            let state = self.side_mut(side);
+            state.reset_connection();
+            state.form = form;
+            state.profile_index = index;
+            state.schema =
+                schema::default_schema(state.form.engine, &state.schemas, &state.form.database);
+            self.status = "Perfil cambiado. Pulsa «Refresh Diff» para comparar.".to_string();
+        }
+        if swap {
+            self.cancel_all();
+            std::mem::swap(&mut self.left, &mut self.right);
+            self.schema = None;
+            self.grid.clear(None);
+            self.selected_table = None;
+            self.status = "Lados intercambiados. Pulsa «Refresh Diff».".to_string();
+        }
+        if test_both {
+            let ctx = ui.ctx().clone();
+            for side in [Side::Left, Side::Right] {
+                let form = self.side_ref(side).form.clone();
+                if let Ok(profile) = form.to_profile() {
+                    self.start_test(side, profile, &ctx);
+                }
+            }
+        }
+        if refresh {
+            self.start_introspection(ui.ctx());
+        }
+        if generate {
+            self.generate_script(ui.ctx(), true);
+        }
+        if apply_changes {
+            self.prepare_apply(self.direction);
+        }
     }
+}
+
+fn db_palette(ui: &Ui) -> crate::ui::ThemePalette {
+    crate::ui::ThemePalette::from_mode(if ui.visuals().dark_mode {
+        crate::ui::ThemeMode::Dark
+    } else {
+        crate::ui::ThemeMode::Light
+    })
+}
+
+fn db_mode_button(
+    ui: &mut Ui,
+    palette: &crate::ui::ThemePalette,
+    label: &str,
+    active: bool,
+) -> egui::Response {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, Color32::PLACEHOLDER);
+    let pad = egui::vec2(9.0, 4.0);
+    let (rect, resp) = ui.allocate_exact_size(galley.size() + pad * 2.0, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let (fill, border, fg) = if active {
+            (palette.accent.linear_multiply(0.16), palette.accent, palette.accent)
+        } else if resp.hovered() {
+            (palette.bg_elevated, palette.border_strong, palette.text_primary)
+        } else {
+            (palette.bg_chrome, palette.border_subtle, palette.text_secondary)
+        };
+        ui.painter().rect(
+            rect,
+            egui::Rounding::same(3.0),
+            fill,
+            egui::Stroke::new(1.0_f32, border),
+        );
+        ui.painter()
+            .galley(rect.center() - galley.size() / 2.0, galley, fg);
+    }
+    resp
+}
+
+fn db_primary_button(
+    ui: &mut Ui,
+    palette: &crate::ui::ThemePalette,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
+    let button = egui::Button::new(
+        RichText::new(label)
+            .strong()
+            .color(palette.accent_text),
+    )
+    .fill(palette.accent)
+    .rounding(4.0)
+    .stroke(egui::Stroke::NONE);
+    ui.add_enabled(enabled, button)
 }
 
 fn blob_mode_key(mode: BlobMode) -> &'static str {

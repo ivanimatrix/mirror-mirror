@@ -24,96 +24,40 @@ impl eframe::App for App {
             self.refresh(ctx);
         }
         egui::TopBottomPanel::top("menu").show(ctx, |ui| self.menu_bar(ui));
+        let palette = crate::ui::ThemePalette::from_mode(self.theme_mode);
+        let density = crate::ui::DensityMetrics::from_mode(self.density_mode);
+        // Barra de pestañas del IDE.
+        egui::TopBottomPanel::top("ide_tab_bar")
+            .exact_height(density.tab_bar_height)
+            .frame(
+                egui::Frame::none()
+                    .fill(palette.bg_chrome)
+                    .inner_margin(Margin::symmetric(6.0, 0.0)),
+            )
+            .show(ctx, |ui| self.tab_bar(ui));
         egui::TopBottomPanel::top("top").show(ctx, |ui| self.top_bar(ui));
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            let text = if self.copying {
-                let verb = match self.op_kind {
-                    OpKind::Save => "Guardando",
-                    OpKind::Undo => "Restaurando",
-                    OpKind::Copy => "Copiando",
-                    OpKind::Manage => "Modificando",
-                };
-                format!(
-                    "{verb} {}/{}…",
-                    self.progress.load(Ordering::Relaxed),
-                    self.total
+        // Barra de herramientas contextual: en el modo árbol (sin comparación
+        // cargada) va bajo los campos de ruta; en la tabla se dibuja dentro de
+        // la vista, debajo de las rutas cargadas.
+        if !self.db_compare_open && self.active == 0 && (self.entries.is_empty() || self.tree_mode) {
+            egui::TopBottomPanel::top("ide_toolbar")
+                .exact_height(density.toolbar_height)
+                .frame(
+                    egui::Frame::none()
+                        .fill(palette.bg_base)
+                        .inner_margin(Margin::symmetric(6.0, 0.0)),
                 )
-            } else {
-                self.msg.clone()
-            };
-            let prompt = self.host_key_prompt.clone();
-            let approval = self.host_key_approval.clone();
-            let mut update_key = false;
-            let mut approve_key = false;
-            let mut discard = false;
-            ui.horizontal(|ui| {
-                if let Some(info) = &approval {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Cancelar").clicked() {
-                            discard = true;
-                        }
-                        if ui
-                            .button(format!("Confiar en «{}» y conectar", info.host))
-                            .clicked()
-                        {
-                            approve_key = true;
-                        }
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add(
-                                egui::Label::new(RichText::new(text).weak().size(12.0)).truncate(),
-                            );
-                        });
-                    });
-                } else if let Some((host, _port)) = &prompt {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Descartar").clicked() {
-                            discard = true;
-                        }
-                        if ui
-                            .button(format!("Actualizar clave de «{host}» y reintentar"))
-                            .clicked()
-                        {
-                            update_key = true;
-                        }
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add(
-                                egui::Label::new(RichText::new(text).weak().size(12.0)).truncate(),
-                            );
-                        });
-                    });
-                } else {
-                    ui.add(egui::Label::new(RichText::new(text).weak().size(12.0)).truncate());
-                }
-            });
-            if discard {
-                self.host_key_prompt = None;
-                self.host_key_approval = None;
-                self.pending = None;
-            }
-            if approve_key {
-                if let Some(info) = approval {
-                    crate::ssh::approve(&info);
-                    self.host_key_approval = None;
-                    self.msg = "Clave del host aprobada. Reintentando…".into();
-                    self.retry_pending(ctx);
-                }
-            }
-            if update_key {
-                if let Some((host, port)) = prompt {
-                    match remote::forget_host_key(&host, port) {
-                        Ok(()) => {
-                            self.host_key_prompt = None;
-                            self.msg = "Clave del host actualizada. Reintentando…".into();
-                            self.retry_pending(ctx);
-                        }
-                        Err(error) => {
-                            self.host_key_prompt = None;
-                            self.msg = format!("No se pudo actualizar la clave del host: {error}");
-                        }
-                    }
-                }
-            }
-        });
+                .show(ctx, |ui| self.ide_toolbar(ui));
+        }
+        // Barra de estado inferior del IDE.
+        egui::TopBottomPanel::bottom("ide_status_bar")
+            .exact_height(density.status_bar_height)
+            .frame(
+                egui::Frame::none()
+                    .fill(palette.bg_chrome)
+                    .inner_margin(Margin::symmetric(6.0, 0.0)),
+            )
+            .show(ctx, |ui| self.status_bar(ui));
         egui::CentralPanel::default().show(ctx, |ui| {
             if self.db_compare_open {
                 self.db_compare_view(ui);

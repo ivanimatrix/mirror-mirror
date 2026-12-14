@@ -19,6 +19,8 @@ const SPAN_CACHE_MAX: usize = 100_000;
 pub enum DiffViewMode {
     SideBySide,
     Unified,
+    /// Una sola columna compacta: solo diferencias, con contexto plegable.
+    Inline,
 }
 
 impl Default for DiffViewMode {
@@ -27,7 +29,35 @@ impl Default for DiffViewMode {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+/// Estrategia de comparación de líneas. La selección del algoritmo está
+/// desacoplada del alineamiento de bloques modificados y de la presentación.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum DiffAlgorithm {
+    /// Predeterminado: rápido y con diffs legibles (imara-diff).
+    Histogram,
+    /// Alternativa general de diff mínimo (imara-diff).
+    Myers,
+    /// Anclajes en líneas únicas: útil en refactorizaciones y bloques reordenados.
+    Patience,
+}
+
+impl Default for DiffAlgorithm {
+    fn default() -> Self {
+        Self::Histogram
+    }
+}
+
+impl DiffAlgorithm {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Histogram => "Histogram",
+            Self::Myers => "Myers",
+            Self::Patience => "Patience",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Same,
     Changed,
@@ -44,6 +74,9 @@ pub struct Row {
     pub moved_peer_line: Option<usize>,
     /// La fila forma parte de un bloque que se ha movido de sitio.
     pub is_moved: bool,
+    /// El movimiento se detectó por similitud (no exacto): es ambiguo y no
+    /// debe tratarse como seguro.
+    pub moved_fuzzy: bool,
 }
 
 /// Elemento visible de la lista: una fila, o un tramo de filas iguales ocultas.
@@ -320,6 +353,18 @@ pub struct DiffView {
     pub show_whitespace: bool,
     /// Detectar bloques de líneas movidos de sitio.
     pub detect_moved: bool,
+    /// Algoritmo de comparación de líneas (no afecta al alineamiento interno).
+    pub algorithm: DiffAlgorithm,
+    /// Caché de segmentos intralínea por par de contenidos (bajo demanda).
+    intra_cache: std::cell::RefCell<
+        HashMap<(u64, u64), (Arc<Vec<intraline::DiffSpan>>, Arc<Vec<intraline::DiffSpan>>)>,
+    >,
+    /// Comparación de fondo en curso (archivos grandes).
+    pending_diff: Option<engine::PendingDiff>,
+    /// Señal de cancelación de la comparación de fondo actual.
+    diff_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Generación de comparación: descarta resultados obsoletos.
+    diff_gen: u64,
     /// Desplazamiento horizontal compartido por ambos paneles (en píxeles).
     pub h_off: f32,
     /// Mayor número de celdas por línea de cada lado (para el ancho del desplazamiento horizontal).
@@ -328,6 +373,8 @@ pub struct DiffView {
     /// Sumas acumuladas de alturas para el ajuste de líneas:
     /// (versión, ancho, prefijos). `prefijos[i]` = altura de las primeras `i` filas.
     wrap_cache: Option<(u64, u32, Arc<Vec<f32>>)>,
+    /// Caché de alturas equivalente para la vista de columna única (Unified/Inline).
+    col_wrap_cache: Option<(u64, u32, Arc<Vec<f32>>)>,
     /// Lo que se dibuja: filas y tramos ocultos.
     pub items: Vec<Item>,
     expanded: Vec<(usize, usize)>,
@@ -356,6 +403,18 @@ pub struct DiffView {
     pub semantic: bool,
     /// Contenido original que se restaura al desactivar el modo semántico.
     semantic_backup: Option<SemanticBackup>,
+    /// Comparación estructural por nodos (JSON/YAML/TOML/XML), de solo lectura.
+    pub structural: bool,
+    /// Árbol de diferencias estructurales calculado para el modo por nodos.
+    pub struct_diff: Option<Arc<crate::structured_tree::NodeDiff>>,
+    /// Comparación tabular de CSV/TSV, de solo lectura.
+    pub csv_table: bool,
+    /// Tablas CSV parseadas (para recalcular con otra clave sin reparsear).
+    csv_data: Option<(crate::csv_table::CsvTable, crate::csv_table::CsvTable)>,
+    /// Resultado de la comparación tabular con la clave actual.
+    pub csv_diff: Option<Arc<crate::csv_table::CsvDiff>>,
+    /// Columnas clave elegidas para alinear los registros CSV.
+    pub csv_keys: Vec<usize>,
     /// Botones de fusión por bloque dibujados en el último fotograma (pruebas).
     #[cfg(test)]
     pub dbg_merge_buttons: Vec<(eframe::egui::Rect, usize, bool)>,
@@ -364,6 +423,26 @@ pub struct DiffView {
 struct SemanticBackup {
     lines_l: Vec<String>,
     lines_r: Vec<String>,
+}
+
+impl DiffView {
+    /// Bloques movidos detectados, contando solo los de origen (el bloque
+    /// eliminado en la izquierda que reaparece en la derecha).
+    pub fn moved_block_count(&self) -> usize {
+        let mut count = 0usize;
+        let mut prev = false;
+        for row in &self.rows {
+            let source = row.is_moved
+                && row.moved_peer_line.is_some()
+                && row.l.is_some()
+                && row.r.is_none();
+            if source && !prev {
+                count += 1;
+            }
+            prev = source;
+        }
+        count
+    }
 }
 
 // ───────────────────────────── Dibujo e interacción ─────────────────────────────
@@ -392,13 +471,17 @@ enum Ev {
     Expand(usize, usize),
 }
 
+mod align;
 mod apply;
 mod edit;
 mod engine;
 mod file;
+mod intraline;
+mod moved;
 mod paint;
 mod paint_events;
 mod paint_helpers;
+mod paint_struct;
 mod search;
 #[cfg(test)]
 mod tests;

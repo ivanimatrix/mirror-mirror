@@ -7,6 +7,7 @@
 //! aplicación (`similar`).
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use similar::TextDiff;
 use tokio_util::sync::CancellationToken;
@@ -92,7 +93,10 @@ impl SchemaDiffResult {
     /// Diff unificado de los DDL canónicos, listo para mostrarse con el mismo
     /// visor que usa la comparación de archivos.
     pub fn unified_diff(&self) -> String {
-        TextDiff::from_lines(&self.left_ddl, &self.right_ddl)
+        // Deadline para que un esquema enorme no congele la interfaz.
+        TextDiff::configure()
+            .deadline(Instant::now() + Duration::from_millis(300))
+            .diff_lines(&self.left_ddl, &self.right_ddl)
             .unified_diff()
             .context_radius(3)
             .header("izquierda", "derecha")

@@ -207,62 +207,68 @@ impl DataGridState {
             }
         };
 
+        let palette = grid_palette(ui);
         ui.horizontal_wrapped(|ui| {
             let mut filter = self.filter;
-            egui::ComboBox::from_id_salt("db-diff-filter")
-                .selected_text(format!("{} ({})", self.filter.label(), self.visible_len()))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut filter,
-                        DiffFilter::All,
-                        format!("Todas ({})", self.total()),
-                    );
-                    ui.selectable_value(
-                        &mut filter,
-                        DiffFilter::LeftOnly,
-                        format!("Solo izquierda ({})", self.stats.left_only),
-                    );
-                    ui.selectable_value(
-                        &mut filter,
-                        DiffFilter::RightOnly,
-                        format!("Solo derecha ({})", self.stats.right_only),
-                    );
-                    ui.selectable_value(
-                        &mut filter,
-                        DiffFilter::Modified,
-                        format!("Modificadas ({})", self.stats.modified),
-                    );
-                });
+            for (value, label, count) in [
+                (DiffFilter::All, "Todas", self.total()),
+                (
+                    DiffFilter::LeftOnly,
+                    "Solo izq.",
+                    usize::try_from(self.stats.left_only).unwrap_or(usize::MAX),
+                ),
+                (
+                    DiffFilter::RightOnly,
+                    "Solo der.",
+                    usize::try_from(self.stats.right_only).unwrap_or(usize::MAX),
+                ),
+                (
+                    DiffFilter::Modified,
+                    "Modificadas",
+                    usize::try_from(self.stats.modified).unwrap_or(usize::MAX),
+                ),
+            ] {
+                if grid_filter_pill(ui, &palette, label, count, filter == value).clicked() {
+                    filter = value;
+                }
+            }
             if filter != self.filter {
                 self.set_filter(filter);
             }
             ui.separator();
             let (left_only, right_only, modified) = self.counts();
             ui.label(
-                RichText::new(format!("Izq: {left_only}"))
-                    .size(11.0)
-                    .color(red(ui)),
+                RichText::new(format!("-{left_only}"))
+                    .size(10.5)
+                    .color(palette.diff_del_fg),
             );
             ui.label(
-                RichText::new(format!("Der: {right_only}"))
-                    .size(11.0)
-                    .color(green(ui)),
+                RichText::new(format!("+{right_only}"))
+                    .size(10.5)
+                    .color(palette.diff_add_fg),
             );
             ui.label(
-                RichText::new(format!("Mod: {modified}"))
-                    .size(11.0)
-                    .color(amber(ui)),
+                RichText::new(format!("M{modified}"))
+                    .size(10.5)
+                    .color(palette.diff_mod_fg),
             );
             ui.separator();
             if self.finished {
                 ui.label(
-                    RichText::new(format!("Idénticas: {}", self.stats.identical_rows))
-                        .size(11.0)
-                        .weak(),
+                    RichText::new(format!(
+                        "Iguales: {}",
+                        self.stats.identical_rows
+                    ))
+                    .size(10.5)
+                    .color(palette.text_muted),
                 );
             } else {
                 ui.spinner();
-                ui.label(RichText::new("Comparando…").size(11.0).weak());
+                ui.label(
+                    RichText::new("Comparando…")
+                        .size(10.5)
+                        .color(palette.text_muted),
+                );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
@@ -273,7 +279,7 @@ impl DataGridState {
                     action.export_report = true;
                 }
                 if ui
-                    .add_enabled(self.finished, egui::Button::new("Generar Script SQL"))
+                    .add_enabled(self.finished, egui::Button::new("Generar Script SQL ⚡"))
                     .on_hover_text("Genera DDL + DML en una transacción, sin ejecutarlo.")
                     .clicked()
                 {
@@ -416,17 +422,20 @@ impl DataGridState {
         table
             .header(22.0, |mut header| {
                 header.col(|ui| {
-                    ui.strong("Estado");
+                    ui.strong(RichText::new("Status").size(11.0));
                 });
                 for column in &columns {
                     header.col(|ui| {
                         let is_key = key_names.iter().any(|name| name == &column.name);
-                        let text = if is_key {
-                            format!("[PK] {}", column.name)
-                        } else {
-                            column.name.clone()
-                        };
-                        ui.strong(text);
+                        if is_key {
+                            ui.label(
+                                RichText::new("PK")
+                                    .monospace()
+                                    .size(9.0)
+                                    .color(grid_palette(ui).accent),
+                            );
+                        }
+                        ui.strong(RichText::new(&column.name).size(11.0));
                     });
                 }
             })
@@ -487,12 +496,33 @@ impl DataGridState {
 }
 
 fn paint_status(ui: &mut Ui, diff: &RowDiff) {
-    let (text, color) = match diff {
-        RowDiff::LeftOnly(_) => ("Solo izquierda", red(ui)),
-        RowDiff::RightOnly(_) => ("Solo derecha", green(ui)),
-        RowDiff::Modified { .. } => ("Modificada", amber(ui)),
+    let palette = grid_palette(ui);
+    let (glyph, label, color, background) = match diff {
+        RowDiff::LeftOnly(_) => {
+            ("-", "Solo izquierda", palette.diff_del_fg, palette.diff_del_bg)
+        }
+        RowDiff::RightOnly(_) => {
+            ("+", "Solo derecha", palette.diff_add_fg, palette.diff_add_bg)
+        }
+        RowDiff::Modified { .. } => (
+            "M",
+            "Modificada",
+            palette.diff_mod_fg,
+            palette.diff_mod_bg,
+        ),
     };
-    ui.label(RichText::new(text).size(11.0).color(color));
+    egui::Frame::none()
+        .fill(background)
+        .rounding(3.0)
+        .inner_margin(egui::Margin::symmetric(5.0, 1.0))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(format!("{glyph} {label}"))
+                    .monospace()
+                    .size(10.0)
+                    .color(color),
+            );
+        });
 }
 
 fn paint_cell(
@@ -502,6 +532,7 @@ fn paint_cell(
     column: &crate::db::diff::DiffColumn,
 ) {
     ui.spacing_mut().item_spacing.x = 3.0;
+    let palette = grid_palette(ui);
     match diff {
         RowDiff::LeftOnly(row) => {
             if let Some(value) = row.values.get(column_index) {
@@ -527,15 +558,21 @@ fn paint_cell(
                         ui.label(
                             RichText::new(format_value(value, &column.left_type))
                                 .size(11.0)
-                                .color(red(ui)),
+                                .background_color(palette.diff_del_bg)
+                                .color(palette.diff_del_fg),
                         );
                     }
-                    ui.label(RichText::new("->").size(11.0).weak());
+                    ui.label(
+                        RichText::new("→")
+                            .size(10.5)
+                            .color(palette.text_muted),
+                    );
                     if let Some(value) = right_value {
                         ui.label(
                             RichText::new(format_value(value, &column.right_type))
                                 .size(11.0)
-                                .color(green(ui)),
+                                .background_color(palette.diff_add_bg)
+                                .color(palette.diff_add_fg),
                         );
                     }
                 });
@@ -547,12 +584,67 @@ fn paint_cell(
 }
 
 fn paint_value(ui: &mut Ui, value: &CanonicalValue, data_type: &CanonicalType) {
+    let palette = grid_palette(ui);
     let text = format_value(value, data_type);
-    let mut rich = RichText::new(text).size(11.0);
+    let mut rich = RichText::new(text).size(11.0).color(palette.text_primary);
     if matches!(value, CanonicalValue::Null) {
-        rich = rich.weak().italics();
+        rich = rich.italics().color(palette.text_muted);
     }
     ui.label(rich);
+}
+
+fn grid_palette(ui: &Ui) -> crate::ui::ThemePalette {
+    crate::ui::ThemePalette::from_mode(if ui.visuals().dark_mode {
+        crate::ui::ThemeMode::Dark
+    } else {
+        crate::ui::ThemeMode::Light
+    })
+}
+
+fn grid_filter_pill(
+    ui: &mut Ui,
+    palette: &crate::ui::ThemePalette,
+    label: &str,
+    count: usize,
+    active: bool,
+) -> egui::Response {
+    let text = format!("{label} · {count}");
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text, font, Color32::PLACEHOLDER);
+    let pad = egui::vec2(9.0, 3.0);
+    let (rect, resp) = ui.allocate_exact_size(galley.size() + pad * 2.0, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let (fill, border, fg) = if active {
+            (
+                palette.accent.linear_multiply(0.18),
+                palette.accent,
+                palette.accent,
+            )
+        } else if resp.hovered() {
+            (
+                palette.bg_elevated,
+                palette.border_strong,
+                palette.text_primary,
+            )
+        } else {
+            (
+                palette.bg_chrome,
+                palette.border_subtle,
+                palette.text_secondary,
+            )
+        };
+        ui.painter().rect(
+            rect,
+            egui::Rounding::same(rect.height() / 2.0),
+            fill,
+            egui::Stroke::new(1.0_f32, border),
+        );
+        ui.painter()
+            .galley(rect.center() - galley.size() / 2.0, galley, fg);
+    }
+    resp
 }
 
 /// Representación legible y acotada de un valor canónico.
@@ -645,22 +737,6 @@ fn truncate(text: &str, max_chars: usize) -> String {
         out.push('…');
     }
     out
-}
-
-fn red(ui: &Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        Color32::from_rgb(255, 130, 130)
-    } else {
-        Color32::from_rgb(190, 40, 40)
-    }
-}
-
-fn green(ui: &Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        Color32::from_rgb(110, 210, 150)
-    } else {
-        Color32::from_rgb(20, 130, 70)
-    }
 }
 
 fn amber(ui: &Ui) -> Color32 {

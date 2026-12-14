@@ -5,6 +5,59 @@ Todos los cambios relevantes de Mirror Mirror se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/)
 y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
+## [0.9.6] - 2026-12-14
+
+### Añadido
+
+- **Rediseño de la interfaz con estilo IDE**:
+  - sistema de diseño centralizado con temas `Dark`/`Light` y densidades
+    `Compacta`/`Equilibrada`/`Cómoda`, persistido en las preferencias;
+  - barra de pestañas con indicador de acento, botón «+», cierre de pestañas y
+    selectores de tema y densidad;
+  - barras de herramientas, filtros, estado y minimapa renovados y coherentes
+    entre la comparación de carpetas, archivos, bases de datos y sitios
+    remotos;
+  - panel lateral con árbol de trabajo unificado y tabla comparativa
+    virtualizada;
+  - ventanas modales y diálogos (preferencias, bóveda, sitios, conexiones,
+    sincronización, búsqueda, ayuda y actualizaciones) con el mismo marco
+    visual, tamaño fijo y sin animaciones.
+- **Motor DiffView**:
+  - algoritmos Histogram (predeterminado), Myers y Patience sobre `imara-diff`;
+  - alineación global de líneas modificadas con costes de hueco y similitud de
+    caracteres/tokens, anclajes y límites de tamaño;
+  - detección de bloques movidos exactos, pequeños y difusos, recalculable sin
+    repetir el diff;
+  - resaltado intralínea multisegmento con tokenización, refinado y caché;
+  - vistas Side-by-side, Unified e Inline con el mismo modelo de filas,
+    selección, plegado de contexto y resaltado;
+  - comparación asíncrona y cancelable para archivos grandes;
+  - comparación estructural de JSON, YAML, TOML y XML como árbol de nodos, y
+    comparación tabular de CSV/TSV por columnas clave, ambas de solo lectura;
+  - visualización de espacios en blanco y flechas vectoriales de fusión.
+- **Pruebas y benchmarks** del motor, alineación, intralínea, movimientos,
+  vistas y comparación estructural/tabular.
+
+### Cambiado
+
+- Las acciones de fusión se agrupan en una barra única «Fusión», separada de
+  las opciones de vista y edición: fusionar todo, fusionar selección y copiar
+  el archivo completo en cada dirección.
+- Los botones interactivos del diff (flechas de fusión, distintivos de bloques
+  movidos y plegado de contexto) muestran cursor de mano y conservan ese cursor
+  aunque el puntero esté sobre una fila de texto.
+- La dependencia `similar` se actualiza a la versión 3.
+- La versión pasa a `0.9.6` en `Cargo.toml`, `Cargo.lock`, la metadata de
+  empaquetado y los ejemplos de `PACKAGING.md`.
+
+### Corregido
+
+- Los iconos de «Fusionar todo», «Fusionar selección» y «Fusión selección» se
+  dibujaban como cuadros vacíos porque las fuentes de `egui` no incluían los
+  glifos Unicode; ahora son flechas vectoriales.
+- El cursor de texto del editor ya no pisa el cursor de mano de los botones
+  superpuestos.
+
 ## [0.9.5] - 2026-12-10
 
 ### Añadido

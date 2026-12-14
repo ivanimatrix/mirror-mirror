@@ -4,10 +4,10 @@ use crate::highlight::Highlighted;
 use std::time::SystemTime;
 
 impl DiffView {
-    /// Se puede editar ahora mismo. El modo semántico es una vista normalizada
-    /// de solo lectura: los buffers originales se conservan para poder volver.
+    /// Se puede editar ahora mismo. Los modos semántico, estructural y tabular
+    /// son vistas de solo lectura: los buffers originales se conservan.
     pub fn editable_now(&self) -> bool {
-        self.editable && !self.semantic
+        self.editable && !self.semantic && !self.structural && !self.csv_table
     }
 
     /// Activa o desactiva el diff semántico. Al activarlo, el contenido se
@@ -22,6 +22,12 @@ impl DiffView {
             if self.note.is_some() {
                 return false;
             }
+            // Los modos de vista alternativos son excluyentes entre sí.
+            self.structural = false;
+            self.struct_diff = None;
+            self.csv_table = false;
+            self.csv_diff = None;
+            self.csv_data = None;
             self.sync_lines_all();
             let Ok((left, right)) = crate::structured_diff::normalize_pair(
                 &self.buf_l,
@@ -58,6 +64,101 @@ impl DiffView {
         self.caret = Caret::default();
         self.focus_editor = false;
         self.typing_time = f64::NEG_INFINITY;
+    }
+
+    /// Activa o desactiva la comparación estructural por nodos (JSON, YAML,
+    /// TOML o XML). Es una vista de solo lectura con rutas expandibles; la
+    /// comparación textual original sigue disponible al desactivarla.
+    pub fn set_structural(&mut self, enabled: bool, left_name: &str, right_name: &str) -> bool {
+        if enabled == self.structural {
+            return self.structural;
+        }
+        if enabled {
+            if self.note.is_some() {
+                return false;
+            }
+            if self.semantic {
+                self.set_semantic(false, left_name, right_name);
+            }
+            self.csv_table = false;
+            self.csv_diff = None;
+            self.csv_data = None;
+            self.sync_lines_all();
+            let Ok(tree) = crate::structured_tree::diff_texts(
+                &self.buf_l,
+                &self.buf_r,
+                left_name,
+                right_name,
+            ) else {
+                return false;
+            };
+            self.struct_diff = Some(std::sync::Arc::new(tree));
+            self.structural = true;
+        } else {
+            self.structural = false;
+            self.struct_diff = None;
+        }
+        self.reset_after_semantic_toggle();
+        self.structural
+    }
+
+    /// Activa o desactiva la comparación tabular de CSV/TSV. Los registros se
+    /// alinean por las columnas clave (por defecto, la primera columna «id»).
+    pub fn set_csv_table(&mut self, enabled: bool, left_name: &str, right_name: &str) -> bool {
+        if enabled == self.csv_table {
+            return self.csv_table;
+        }
+        if enabled {
+            if self.note.is_some() {
+                return false;
+            }
+            use crate::structured_diff::{detect_kind, StructuredKind};
+            let (Some(StructuredKind::Csv { delimiter: dl }), Some(StructuredKind::Csv { delimiter: dr })) =
+                (detect_kind(left_name), detect_kind(right_name))
+            else {
+                return false;
+            };
+            if self.semantic {
+                self.set_semantic(false, left_name, right_name);
+            }
+            self.structural = false;
+            self.struct_diff = None;
+            self.sync_lines_all();
+            let (l, r) = crate::csv_table::parse_pair(&self.buf_l, &self.buf_r, dl, dr);
+            if l.rows.len() > crate::csv_table::MAX_ROWS || r.rows.len() > crate::csv_table::MAX_ROWS {
+                return false;
+            }
+            let mut columns = l.header.clone();
+            for name in &r.header {
+                if !columns.iter().any(|c| c == name) {
+                    columns.push(name.clone());
+                }
+            }
+            self.csv_keys = crate::csv_table::default_keys(&columns);
+            let diff = crate::csv_table::diff_tables(&l, &r, &self.csv_keys);
+            self.csv_data = Some((l, r));
+            self.csv_diff = Some(std::sync::Arc::new(diff));
+            self.csv_table = true;
+        } else {
+            self.csv_table = false;
+            self.csv_diff = None;
+            self.csv_data = None;
+        }
+        self.reset_after_semantic_toggle();
+        self.csv_table
+    }
+
+    /// Cambia las columnas clave de la vista tabular y recalcula el alineamiento
+    /// de registros sin volver a parsear los archivos.
+    pub fn set_csv_keys(&mut self, keys: Vec<usize>) {
+        if !self.csv_table || keys == self.csv_keys {
+            return;
+        }
+        if let Some((l, r)) = &self.csv_data {
+            let diff = crate::csv_table::diff_tables(l, r, &keys);
+            self.csv_keys = keys;
+            self.csv_diff = Some(std::sync::Arc::new(diff));
+        }
     }
 
     /// Se guardó un lado: ya no hay cambios pendientes en él.
@@ -139,6 +240,11 @@ impl DiffView {
         if self.semantic {
             self.set_semantic(false, "", "");
         }
+        self.structural = false;
+        self.struct_diff = None;
+        self.csv_table = false;
+        self.csv_diff = None;
+        self.csv_data = None;
         self.sync_lines_all();
         let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
         let trail = text.ends_with('\n');

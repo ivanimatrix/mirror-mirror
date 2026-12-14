@@ -8,6 +8,8 @@ mod tests {
     fn las_preferencias_por_defecto_son_oscuras_y_usan_la_fuente_del_sistema() {
         let preferences = Preferences::default();
         assert!(preferences.dark);
+        assert_eq!(preferences.theme_mode, ThemeMode::Dark);
+        assert_eq!(preferences.density_mode, DensityMode::Balanced);
         assert!(preferences.tree_font_path.is_none());
         assert_eq!(preferences.tree_font_size, 13.0);
         assert!(preferences.file_font_path.is_none());
@@ -18,6 +20,8 @@ mod tests {
     fn las_preferencias_se_serializan_y_restauran() {
         let preferences = Preferences {
             dark: false,
+            theme_mode: ThemeMode::Light,
+            density_mode: DensityMode::Compact,
             tree_font_path: Some("/ruta/fuente.ttf".into()),
             tree_font_name: Some("Fuente de prueba".into()),
             tree_font_index: 2,
@@ -30,6 +34,8 @@ mod tests {
         let json = serde_json::to_string(&preferences).expect("serializar preferencias");
         let restored: Preferences = serde_json::from_str(&json).expect("restaurar preferencias");
         assert!(!restored.dark);
+        assert_eq!(restored.theme_mode, ThemeMode::Light);
+        assert_eq!(restored.density_mode, DensityMode::Compact);
         assert_eq!(restored.tree_font_path.as_deref(), Some("/ruta/fuente.ttf"));
         assert_eq!(restored.tree_font_name.as_deref(), Some("Fuente de prueba"));
         assert_eq!(restored.tree_font_index, 2);

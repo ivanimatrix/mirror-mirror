@@ -10,6 +10,7 @@ mod hex_diff;
 mod image_diff;
 pub use mirror_mirror::highlight;
 pub use mirror_mirror::icons;
+pub use mirror_mirror::ui;
 pub use mirror_mirror::vault;
 pub use mirror_mirror::workspace;
 pub use mirror_mirror::{fsio, ssh};
@@ -18,8 +19,10 @@ pub use mirror_mirror::profiles;
 mod remote;
 mod scan;
 pub mod sites;
+mod csv_table;
 mod structured_diff;
 mod structured_extra;
+mod structured_tree;
 mod tabs;
 mod treeview;
 mod update;
@@ -161,6 +164,8 @@ struct App {
     tree_from_listing: bool,
     /// Mostrar en el árbol solo las filas con diferencias.
     tree_only_diff: bool,
+    /// Mostrar el árbol de trabajo lateral en la comparación de carpetas.
+    work_tree_open: bool,
     tree_tx: Sender<TreeMsg>,
     tree_rx: Receiver<TreeMsg>,
     /// Actualizaciones puntuales de filas tras guardar un archivo.
@@ -172,6 +177,10 @@ struct App {
     host_key_approval: Option<crate::ssh::HostKeyInfo>,
     msg: String,
     dark: bool,
+    /// Tema semántico activo del sistema de diseño (`ui::theme`).
+    theme_mode: ui::ThemeMode,
+    /// Densidad de la interfaz: alturas de fila, fuentes y espaciados.
+    density_mode: ui::DensityMode,
     autostart: bool,
     show_shortcuts: bool,
     show_about: bool,

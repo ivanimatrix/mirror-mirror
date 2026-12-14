@@ -39,6 +39,24 @@ pub enum Icon {
     Info,
     /// Sincronización (dos flechas formando un círculo)
     Sync,
+    /// Rama de Git.
+    Branch,
+    /// Luna (tema oscuro).
+    Moon,
+    /// Sol (tema claro).
+    Sun,
+    /// Engranaje (preferencias).
+    Gear,
+    /// Punto de estado (cambios sin guardar).
+    Dot,
+    /// Guardar (disquete).
+    Save,
+    /// Intercambiar dos elementos (flechas horizontales opuestas).
+    Swap,
+    /// Panel lateral visible.
+    PanelOpen,
+    /// Panel lateral oculto.
+    PanelClosed,
 }
 
 /// Dibuja un icono centrado en `rect`.
@@ -196,6 +214,103 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 line_st,
             );
         }
+        Icon::Branch => {
+            // Línea principal, rama lateral y nodos.
+            line((-0.55, -0.8), (-0.55, 0.8));
+            line((-0.55, 0.05), (0.4, 0.42));
+            line((0.4, 0.42), (0.4, 0.8));
+            p.circle_filled(pos2(c.x - 0.55 * s, c.y - 0.62 * s), s * 0.17, color);
+            p.circle_filled(pos2(c.x - 0.55 * s, c.y + 0.62 * s), s * 0.17, color);
+            p.circle_filled(pos2(c.x + 0.4 * s, c.y + 0.62 * s), s * 0.15, color);
+        }
+        Icon::Moon => {
+            // Creciente construido como polígono cóncavo (arco exterior + corte).
+            let mut pts = Vec::with_capacity(34);
+            let steps = 16;
+            for k in 0..=steps {
+                let a = -std::f32::consts::FRAC_PI_2
+                    + std::f32::consts::TAU * (k as f32 / steps as f32);
+                pts.push(pos2(c.x + 0.78 * s * a.cos(), c.y + 0.78 * s * a.sin()));
+            }
+            for k in 0..=steps {
+                let a = -std::f32::consts::FRAC_PI_2
+                    - std::f32::consts::TAU * (k as f32 / steps as f32);
+                pts.push(pos2(
+                    c.x + 0.26 * s + 0.64 * s * a.cos(),
+                    c.y - 0.16 * s + 0.64 * s * a.sin(),
+                ));
+            }
+            p.add(Shape::Path(eframe::egui::epaint::PathShape {
+                points: pts,
+                closed: true,
+                fill: color,
+                stroke: Stroke::NONE.into(),
+            }));
+        }
+        Icon::Sun => {
+            p.circle_filled(c, s * 0.34, color);
+            for k in 0..8 {
+                let a = std::f32::consts::TAU * (k as f32 / 8.0);
+                let (cos, sin) = (a.cos(), a.sin());
+                line((0.52 * cos, 0.52 * sin), (0.9 * cos, 0.9 * sin));
+            }
+        }
+        Icon::Gear => {
+            p.circle_stroke(c, s * 0.42, st);
+            p.circle_stroke(c, s * 0.16, st);
+            for k in 0..8 {
+                let a = std::f32::consts::TAU * (k as f32 / 8.0);
+                let (cos, sin) = (a.cos(), a.sin());
+                line((0.55 * cos, 0.55 * sin), (0.88 * cos, 0.88 * sin));
+            }
+        }
+        Icon::Dot => {
+            p.circle_filled(c, s * 0.34, color);
+        }
+        Icon::Swap => {
+            // ⇄: flecha superior a la derecha, inferior a la izquierda.
+            line((-0.85, -0.35), (0.85, -0.35));
+            line((0.85, -0.35), (0.3, -0.9));
+            line((0.85, -0.35), (0.3, 0.2));
+            line((0.85, 0.35), (-0.85, 0.35));
+            line((-0.85, 0.35), (-0.3, -0.2));
+            line((-0.85, 0.35), (-0.3, 0.9));
+        }
+        Icon::Save => {
+            // Disquete: contorno del cuerpo, pestaña superior y etiqueta.
+            let body = Rect::from_center_size(c, vec2(1.5 * s, 1.5 * s));
+            p.rect_stroke(body, 0.1 * s, Stroke::new((s * 0.18).max(1.1), color));
+            let shutter = Rect::from_min_size(
+                pos2(c.x - 0.4 * s, c.y - 0.72 * s),
+                vec2(0.8 * s, 0.5 * s),
+            );
+            p.rect_filled(shutter, 0.04 * s, color);
+            let label = Rect::from_min_size(
+                pos2(c.x - 0.5 * s, c.y + 0.25 * s),
+                vec2(1.0 * s, 0.45 * s),
+            );
+            p.rect_stroke(label, 0.04 * s, Stroke::new((s * 0.16).max(1.0), color));
+        }
+        Icon::PanelOpen => {
+            // Panel lateral con la columna izquierda rellena: árbol visible.
+            let body = Rect::from_center_size(c, vec2(1.5 * s, 1.25 * s));
+            let st = Stroke::new((s * 0.16).max(1.0), color);
+            p.rect_stroke(body, 0.08 * s, st);
+            let w = body.width() * 0.34;
+            p.rect_filled(
+                Rect::from_min_size(body.min, vec2(w, body.height())),
+                0.0,
+                color,
+            );
+        }
+        Icon::PanelClosed => {
+            // Panel lateral con la columna izquierda solo delineada: árbol oculto.
+            let body = Rect::from_center_size(c, vec2(1.5 * s, 1.25 * s));
+            let st = Stroke::new((s * 0.16).max(1.0), color);
+            p.rect_stroke(body, 0.08 * s, st);
+            let x = body.left() + body.width() * 0.30;
+            p.line_segment([pos2(x, body.top()), pos2(x, body.bottom())], st);
+        }
         Icon::Sync => {
             // Dos flechas formando un círculo (sincronización)
             let r_outer = s * 0.6;
@@ -347,6 +462,31 @@ pub fn icon_only(ui: &mut Ui, icon: Icon, tip: &str) -> Response {
             p.rect_filled(rect, 4.0, v.weak_bg_fill);
         }
         paint_icon(p, rect.shrink(4.0), icon, v.text_color());
+    }
+    resp.on_hover_text(tip)
+}
+
+/// Botón pequeño con solo un icono vectorial y estado habilitado/deshabilitado.
+/// Se usa en la barra de rutas (atrás, adelante, refrescar) para no depender de
+/// glifos Unicode que la fuente de egui no incluye.
+pub fn icon_small_button(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), sense);
+    if ui.is_rect_visible(rect) {
+        let color = if enabled {
+            ui.visuals().text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        if enabled && resp.hovered() {
+            ui.painter()
+                .rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+        }
+        paint_icon(ui.painter(), rect.shrink(4.0), icon, color);
     }
     resp.on_hover_text(tip)
 }

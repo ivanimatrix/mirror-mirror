@@ -83,13 +83,15 @@ impl App {
         let mut new_site = false;
         let mut new_database = false;
 
-        egui::Window::new("Conexiones y credenciales")
-            .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .collapsible(false)
-            .fixed_size([880.0, 560.0])
-            .fade_in(false)
-            .show(ctx, |ui| {
+        let palette = crate::ui::palette_for(ctx);
+        crate::app::show_ide_modal(
+            ctx,
+            &palette,
+            "vault-window",
+            "Conexiones y credenciales",
+            egui::vec2(880.0, 560.0),
+            &mut open,
+            |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Conexiones guardadas").strong().size(15.0));
                     ui.label(

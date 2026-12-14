@@ -111,13 +111,49 @@ pub(crate) fn status_badge(ui: &mut Ui, status: Status, has_diff: bool, dark: bo
             });
         });
 }
+/// Insignia de estado compacta (18x16 px) pintada con `Painter`:
+/// `[M]` modificado, `[+]` solo a la derecha, `[-]` solo a la izquierda,
+/// `[≠]` carpeta con diferencias dentro y `[=]` idéntico (opcional).
+pub(crate) fn status_letter_badge(
+    p: &Painter,
+    rect: Rect,
+    status: Status,
+    has_diff: bool,
+    palette: &crate::ui::ThemePalette,
+    show_equal: bool,
+) {
+    let (letter, bg, fg) = match status {
+        Status::Different | Status::MetaOnly | Status::EolOnly => {
+            ("M", palette.diff_mod_bg, palette.diff_mod_fg)
+        }
+        Status::RightOnly => ("+", palette.diff_add_bg, palette.diff_add_fg),
+        Status::LeftOnly => ("-", palette.diff_del_bg, palette.diff_del_fg),
+        Status::Same if has_diff => ("≠", Color32::TRANSPARENT, palette.diff_del_fg),
+        Status::Same if show_equal => ("=", Color32::TRANSPARENT, palette.text_muted),
+        Status::Same => return,
+    };
+    p.rect(rect, Rounding::same(3.0), bg, Stroke::NONE);
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        letter,
+        FontId::proportional(10.0),
+        fg,
+    );
+}
+
 /// Diff compacto: solo bloques con cambios (sin líneas de contexto).
 pub(crate) fn diff_preview(a: &str, b: &str) -> Vec<PreviewLine> {
+    use std::time::{Duration, Instant};
+
     use similar::{ChangeTag, TextDiff};
     // Normaliza saltos de línea para no marcar todo el archivo como cambiado.
     let norm = |t: &str| t.replace("\r\n", "\n").replace('\r', "\n");
     let (a, b) = (norm(a), norm(b));
-    let diff = TextDiff::from_lines(&a, &b);
+    // Deadline para que un par de archivos patológicos no congele la interfaz.
+    let diff = TextDiff::configure()
+        .deadline(Instant::now() + Duration::from_millis(300))
+        .diff_lines(&a, &b);
     let mut out: Vec<PreviewLine> = Vec::new();
     for (gi, group) in diff.grouped_ops(0).iter().enumerate() {
         if gi > 0 {
@@ -227,6 +263,10 @@ pub(crate) fn swapped_status(s: Status) -> Status {
 /// Ícono central de comparación. Una carpeta con el mismo nombre pero que
 /// contiene diferencias se marca como «≠» (no como «=»), aunque ella misma
 /// exista igual en ambos lados.
+///
+/// La tabla y el árbol usan ahora insignias de letra ([`status_letter_badge`]);
+/// este glifo se conserva como utilidad semántica y para las pruebas.
+#[allow(dead_code)]
 pub(crate) fn status_glyph(status: Status, folder_diff: bool) -> Icon {
     match status {
         // Misma carpeta en ambos lados pero con diferencias dentro -> «≠».
@@ -247,4 +287,217 @@ pub(crate) struct PreviewLine {
     /// 0 = igual, 1 = eliminada, 2 = añadida, 3 = separador de bloque.
     pub(crate) kind: u8,
     pub(crate) text: String,
+}
+
+impl App {
+    /// Barra de estado inferior del IDE: operación y contadores a la izquierda;
+    /// conexión, codificación, saltos de línea, lenguaje y tema a la derecha.
+    pub(crate) fn status_bar(&mut self, ui: &mut Ui) {
+        let palette = crate::ui::ThemePalette::from_mode(self.theme_mode);
+        // Borde superior de la barra (1 px).
+        let rect = ui.max_rect();
+        ui.painter().hline(
+            rect.x_range(),
+            rect.top() + 0.5,
+            Stroke::new(1.0_f32, palette.border_subtle),
+        );
+
+        let text = if self.copying {
+            let verb = match self.op_kind {
+                OpKind::Save => "Guardando",
+                OpKind::Undo => "Restaurando",
+                OpKind::Copy => "Copiando",
+                OpKind::Manage => "Modificando",
+            };
+            format!(
+                "{verb} {}/{}…",
+                self.progress.load(Ordering::Relaxed),
+                self.total
+            )
+        } else {
+            self.msg.clone()
+        };
+        let prompt = self.host_key_prompt.clone();
+        let approval = self.host_key_approval.clone();
+        let mut update_key = false;
+        let mut approve_key = false;
+        let mut discard = false;
+        let small = egui::TextStyle::Small.resolve(ui.style()).size;
+        let sep = |ui: &mut Ui| {
+            ui.label(RichText::new("|").size(small).color(palette.border_strong));
+        };
+        ui.horizontal(|ui| {
+            // Izquierda: estado de la operación y contadores de diferencias.
+            ui.add(
+                egui::Label::new(RichText::new(text).size(small).color(palette.text_secondary))
+                    .truncate(),
+            );
+            if !self.db_compare_open && self.active == 0 && !self.entries.is_empty() {
+                let (mut add, mut del, mut changed) = (0usize, 0usize, 0usize);
+                for e in &self.entries {
+                    match e.status {
+                        Status::RightOnly => add += 1,
+                        Status::LeftOnly => del += 1,
+                        Status::Same if !e.has_diff => {}
+                        _ => changed += 1,
+                    }
+                }
+                sep(ui);
+                ui.label(
+                    RichText::new(format!("+{add}"))
+                        .size(small)
+                        .color(palette.diff_add_fg),
+                );
+                ui.label(
+                    RichText::new(format!("-{del}"))
+                        .size(small)
+                        .color(palette.diff_del_fg),
+                );
+                ui.label(
+                    RichText::new(format!("≠{changed}"))
+                        .size(small)
+                        .color(palette.diff_mod_fg),
+                );
+            }
+            // Derecha: avisos de clave SSH o información de contexto.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let Some(info) = &approval {
+                    if ui.small_button("Cancelar").clicked() {
+                        discard = true;
+                    }
+                    if ui
+                        .small_button(format!("Confiar en «{}» y conectar", info.host))
+                        .clicked()
+                    {
+                        approve_key = true;
+                    }
+                } else if let Some((host, _port)) = &prompt {
+                    if ui.small_button("Descartar").clicked() {
+                        discard = true;
+                    }
+                    if ui
+                        .small_button(format!("Actualizar clave de «{host}» y reintentar"))
+                        .clicked()
+                    {
+                        update_key = true;
+                    }
+                } else {
+                    // Tema y densidad actuales (extremo derecho).
+                    let theme_label = match self.theme_mode {
+                        crate::ui::ThemeMode::Dark => "Oscuro",
+                        crate::ui::ThemeMode::Light => "Claro",
+                    };
+                    let density_label = match self.density_mode {
+                        crate::ui::DensityMode::Compact => "Compacta",
+                        crate::ui::DensityMode::Balanced => "Equilibrada",
+                        crate::ui::DensityMode::Comfortable => "Cómoda",
+                    };
+                    ui.label(
+                        RichText::new(format!("{theme_label} · {density_label}"))
+                            .size(small)
+                            .color(palette.text_muted),
+                    );
+                    // Lenguaje, saltos de línea y codificación del archivo activo.
+                    if !self.db_compare_open && self.active > 0 {
+                        if let Some(d) = self.tabs.get(self.active - 1).and_then(|t| t.diff.as_ref())
+                        {
+                            if d.note.is_none() && d.editable {
+                                sep(ui);
+                                ui.label(
+                                    RichText::new("Engine: imara-diff (Histogram)")
+                                        .size(small)
+                                        .color(palette.text_muted),
+                                );
+                                let moved = d.moved_block_count();
+                                if moved > 0 {
+                                    sep(ui);
+                                    ui.label(
+                                        RichText::new(format!("⇄ {moved} movidos"))
+                                            .size(small)
+                                            .color(palette.diff_moved_stroke),
+                                    );
+                                }
+                            }
+                            if let Some(syntax) =
+                                d.syntax_l.as_deref().or(d.syntax_r.as_deref())
+                            {
+                                sep(ui);
+                                ui.label(
+                                    RichText::new(syntax)
+                                        .size(small)
+                                        .color(palette.text_secondary),
+                                );
+                            }
+                            if let Some(info) = d.info(true).or_else(|| d.info(false)) {
+                                let eol = d.eol_now(true).unwrap_or(info.eol).label();
+                                sep(ui);
+                                ui.label(
+                                    RichText::new(eol).size(small).color(palette.text_secondary),
+                                );
+                                let enc = if !info.utf8 {
+                                    "No UTF-8"
+                                } else if info.bom {
+                                    "UTF-8 BOM"
+                                } else {
+                                    "UTF-8"
+                                };
+                                sep(ui);
+                                ui.label(
+                                    RichText::new(enc).size(small).color(palette.text_secondary),
+                                );
+                            }
+                        }
+                    }
+                    // Estado de conexión (extremo izquierdo del bloque derecho).
+                    if self.db_compare_open {
+                        sep(ui);
+                        ui.label(RichText::new("DB").size(small).color(palette.text_secondary));
+                    } else {
+                        let conn = [&self.cfg_l, &self.cfg_r].iter().find_map(|c| match c.kind {
+                            SrcKind::Sftp => Some(format!("SSH: {}", c.host)),
+                            SrcKind::Ftp => Some(format!("FTP: {}", c.host)),
+                            SrcKind::Local => None,
+                        });
+                        if let Some(conn) = conn {
+                            sep(ui);
+                            ui.label(
+                                RichText::new(conn).size(small).color(palette.text_secondary),
+                            );
+                            let (dot, _) = ui.allocate_exact_size(vec2(6.0, 6.0), Sense::hover());
+                            ui.painter()
+                                .circle_filled(dot.center(), 2.5, palette.diff_add_fg);
+                        }
+                    }
+                }
+            });
+        });
+        if discard {
+            self.host_key_prompt = None;
+            self.host_key_approval = None;
+            self.pending = None;
+        }
+        if approve_key {
+            if let Some(info) = approval {
+                crate::ssh::approve(&info);
+                self.host_key_approval = None;
+                self.msg = "Clave del host aprobada. Reintentando…".into();
+                self.retry_pending(ui.ctx());
+            }
+        }
+        if update_key {
+            if let Some((host, port)) = prompt {
+                match remote::forget_host_key(&host, port) {
+                    Ok(()) => {
+                        self.host_key_prompt = None;
+                        self.msg = "Clave del host actualizada. Reintentando…".into();
+                        self.retry_pending(ui.ctx());
+                    }
+                    Err(error) => {
+                        self.host_key_prompt = None;
+                        self.msg = format!("No se pudo actualizar la clave del host: {error}");
+                    }
+                }
+            }
+        }
+    }
 }
