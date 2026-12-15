@@ -154,8 +154,8 @@ impl App {
             .as_ref()
             .filter(|s| s.is_remote())
             .map(|s| s.describe());
-        let can_l = self.spec_l.as_ref().is_some_and(|s| s.writable());
-        let can_r = self.spec_r.as_ref().is_some_and(|s| s.writable());
+        let can_l = self.spec_l.as_ref().is_some_and(|s| s.accepts_changes());
+        let can_r = self.spec_r.as_ref().is_some_and(|s| s.accepts_changes());
         // Cabeceras por panel: lado, protocolo, ruta, cambios y recuento,
         // con el .gitignore de cada lado, como en la propuesta minimalista.
         let info_l = self.tree_pane_info(true);

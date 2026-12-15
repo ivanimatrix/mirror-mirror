@@ -12,9 +12,9 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-/// Servicio histórico de sitios y sesiones en el llavero.
-const SSH_SERVICE: &str = "cotejo";
-/// Servicio histórico de perfiles de bases de datos en el llavero.
+/// Servicio de sitios y sesiones en el llavero.
+const SSH_SERVICE: &str = "mirror-mirror";
+/// Servicio de perfiles de bases de datos en el llavero.
 const DB_SERVICE: &str = "mirror-mirror-db";
 
 /// Error homogéneo del almacén de secretos.
@@ -53,8 +53,9 @@ pub fn keyring_backend() -> &'static str {
 
 /// Envoltorio único sobre `keyring` para un servicio concreto.
 ///
-/// Los servicios `cotejo` y `mirror-mirror-db` se mantienen separados para
-/// seguir leyendo las credenciales ya guardadas por versiones anteriores.
+/// Los servicios `mirror-mirror` y `mirror-mirror-db` se mantienen separados
+/// para que las credenciales de sesiones/sitios y las de bases de datos no se
+/// mezclen entre sí.
 pub struct SecretStore {
     service: &'static str,
     memory: Mutex<BTreeMap<String, String>>,

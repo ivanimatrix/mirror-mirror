@@ -46,32 +46,32 @@ impl VaultTarget {
     }
 }
 
-/// Carpeta de datos del programa. Conserva el nombre interno «cotejo» (el
-/// nombre original del programa) para no perder las sesiones, sitios y perfiles
-/// de bases de datos ya guardados.
+/// Carpeta de datos del programa.
 pub fn config_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
         // En Windows se usa siempre %APPDATA% (como indica el README), incluso
         // si se abre desde Git Bash con XDG_CONFIG_HOME definido.
         if let Some(a) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
-            return Some(PathBuf::from(a).join("cotejo"));
+            return Some(PathBuf::from(a).join("mirror-mirror"));
         }
         let h = std::env::var_os("USERPROFILE")
             .or_else(|| std::env::var_os("HOME"))
             .map(PathBuf::from)?;
-        return Some(h.join(".config").join("cotejo"));
+        return Some(h.join(".config").join("mirror-mirror"));
     }
     #[cfg(not(windows))]
     {
         if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-            return Some(PathBuf::from(x).join("cotejo"));
+            return Some(PathBuf::from(x).join("mirror-mirror"));
         }
         let h = std::env::var_os("HOME").map(PathBuf::from)?;
         Some(if cfg!(target_os = "macos") {
-            h.join("Library").join("Application Support").join("cotejo")
+            h.join("Library")
+                .join("Application Support")
+                .join("mirror-mirror")
         } else {
-            h.join(".config").join("cotejo")
+            h.join(".config").join("mirror-mirror")
         })
     }
 }

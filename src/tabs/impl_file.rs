@@ -22,7 +22,7 @@ impl App {
         let busy = self.busy();
         let tab_id = self.tabs[ti].id;
         let (lref, rref) = (self.tabs[ti].left.clone(), self.tabs[ti].right.clone());
-        let (can_l, can_r) = (lref.spec.writable(), rref.spec.writable());
+        let (can_l, can_r) = (lref.spec.accepts_changes(), rref.spec.accepts_changes());
         let (lkey, rkey) = (lref.key(), rref.key());
         let diff_highlight = self.diff_highlight;
         let diff_palette = crate::ui::ThemePalette::from_mode(self.theme_mode);

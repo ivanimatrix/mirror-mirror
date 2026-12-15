@@ -74,10 +74,20 @@ impl Spec {
     }
 
     /// Edición directa de un archivo o gestión de carpetas (crear, borrar,
-    /// renombrar). Las ramas de git no se editan así: sus cambios llegan por
-    /// copia/sincronización y se guardan en un commit.
+    /// renombrar). Las ramas de git se pueden editar: los cambios se
+    /// acumulan en memoria y se confirman con un commit cuando se llama a
+    /// `finish()`. El estado visual indica si la rama es la carpeta de
+    /// trabajo o si requiere checkout previo.
     pub fn writable(&self) -> bool {
-        !matches!(self, Spec::Git { .. })
+        true
+    }
+
+    /// Muestra el estado del origen (rama o carpeta de trabajo).
+    pub fn write_note(&self) -> Option<&'static str> {
+        match self {
+            Spec::Git { .. } => Some("rama"),
+            _ => None,
+        }
     }
 
     /// Puede recibir archivos desde el otro lado. Las ramas de git sí: cada
@@ -109,6 +119,15 @@ impl Spec {
             ),
         }
     }
+}
+
+/// Resultado de `finish()`.
+#[derive(Clone, Default)]
+pub struct FinishResult {
+    /// ID del commit creado (None si no hubo cambios).
+    pub commit_id: Option<String>,
+    /// Nombre de la rama HEAD actual (para detección de mismatch).
+    pub head_branch: Option<String>,
 }
 
 pub trait Fs: Send {
@@ -165,6 +184,13 @@ pub trait Fs: Send {
     /// commit y devuelven su id; el resto de orígenes no hace nada.
     fn finish(&mut self, _message: &str) -> Result<Option<String>, String> {
         Ok(None)
+    }
+    /// Confirma los cambios acumulados (versión con info adicional).
+    fn finish_with_info(&mut self, message: &str) -> Result<FinishResult, String> {
+        self.finish(message).map(|id| FinishResult {
+            commit_id: id,
+            ..Default::default()
+        })
     }
     /// Metadatos de un archivo (mejor esfuerzo: lo que el origen sepa dar).
     fn stat(&mut self, _rel: &Path) -> FileStat {

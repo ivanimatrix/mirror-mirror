@@ -222,7 +222,7 @@ Para guardar una sesión, deja los dos lados como los quieres, escribe un nombre
 
 Si un lado es remoto y marcaste «Recordar contraseña», esta se guarda en el llavero del sistema al guardar la sesión y se rellena al cargarla; si no, hay que escribirla.
 
-Los datos están en `~/.config/cotejo/sessions.json` (en Windows, `%APPDATA%\cotejo`; en macOS, `~/Library/Application Support/cotejo`) y no contienen contraseñas. La carpeta de datos conserva el nombre original `cotejo` para no perder las sesiones y contraseñas ya guardadas.
+Los datos están en `~/.config/mirror-mirror/sessions.json` (en Windows, `%APPDATA%\mirror-mirror`; en macOS, `~/Library/Application Support/mirror-mirror`) y no contienen contraseñas.
 
 ## 🌐 Sitios remotos
 

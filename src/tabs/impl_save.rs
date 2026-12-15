@@ -14,6 +14,7 @@ impl App {
         tab_id: u64,
         left: bool,
         reload: bool,
+        commit_message: String,
         ctx: &egui::Context,
     ) {
         if self.busy() {
@@ -33,6 +34,11 @@ impl App {
         self.progress.store(0, Ordering::Relaxed);
         self.msg = "Guardando…".into();
         let ctx = ctx.clone();
+        let commit_msg_for_finish = if commit_message.trim().is_empty() {
+            "Guardar archivo".to_string()
+        } else {
+            commit_message
+        };
         std::thread::spawn(move || {
             let run = || -> Result<OpOutcome, String> {
                 let bytes = match payload {
@@ -56,7 +62,18 @@ impl App {
                     }
                 }
                 fs.write(&file.rel, &bytes, None)?;
-                Ok(OpOutcome::Saved { prev })
+                let finish_result = fs.finish_with_info(&commit_msg_for_finish)?;
+                // Get target branch from the file spec for mismatch detection
+                let target_branch = match &file.spec {
+                    remote::Spec::Git { branch, .. } => Some(branch.clone()),
+                    _ => None,
+                };
+                Ok(OpOutcome::Saved {
+                    prev,
+                    commit_id: finish_result.commit_id,
+                    head_branch: finish_result.head_branch,
+                    target_branch,
+                })
             };
             let _ = tx.send(run());
             ctx.request_repaint();
@@ -79,6 +96,70 @@ impl App {
         } else {
             t.right.clone()
         };
+        // Check if saving to a git branch - if so, show save prompt first
+        match &file.spec {
+            remote::Spec::Git { branch, .. } => {
+                // Get HEAD branch for the prompt
+                let head_branch = self.get_head_branch(&file.spec);
+                // Si la rama destino no es la rama activa (HEAD), avisar antes de guardar.
+                if !head_branch.is_empty() && head_branch != *branch {
+                    self.branch_mismatch_prompt = Some(BranchMismatchPrompt {
+                        tab_id,
+                        left,
+                        target_branch: branch.clone(),
+                        head_branch,
+                    });
+                } else {
+                    self.save_prompt = Some(SavePrompt {
+                        tab_id,
+                        left,
+                        commit_message: String::new(),
+                        target_branch: branch.clone(),
+                        head_branch,
+                        error: None,
+                    });
+                }
+            }
+            _ => {
+                // Non-git save, proceed directly
+                self.begin_write(
+                    file,
+                    existed,
+                    Payload::Bytes(bytes),
+                    OpKind::Save,
+                    tab_id,
+                    left,
+                    false,
+                    "Guardar archivo".to_string(),
+                    ctx,
+                );
+            }
+        }
+    }
+
+    /// Guarda el contenido fusionado de un lado de la pestaña con un mensaje de commit.
+    pub fn start_save_with_message(
+        &mut self,
+        tab_id: u64,
+        left: bool,
+        commit_message: String,
+        ctx: &egui::Context,
+    ) {
+        // Get file info from the pending save or from current tab
+        let Some(i) = self.tab_index(tab_id) else {
+            return;
+        };
+        let t = &self.tabs[i];
+        let Some(d) = &t.diff else {
+            return;
+        };
+        let bytes = d.bytes(left);
+        let existed = if left { d.exists_l } else { d.exists_r };
+        let file = if left {
+            t.left.clone()
+        } else {
+            t.right.clone()
+        };
         self.begin_write(
             file,
             existed,
@@ -87,8 +168,22 @@ impl App {
             tab_id,
             left,
             false,
+            commit_message,
             ctx,
         );
+    }
+
+    /// Obtiene el nombre de la rama HEAD actual para un origen.
+    fn get_head_branch(&self, spec: &Spec) -> String {
+        match spec {
+            Spec::Local(dir) => {
+                crate::gitinfo::current_branch(dir)
+            }
+            Spec::Git { dir, .. } => {
+                crate::gitinfo::current_branch(dir)
+            }
+            _ => String::new(),
+        }
     }
 
     /// Reemplaza el archivo de un lado por el del otro, tal cual.
@@ -114,6 +209,7 @@ impl App {
             tab_id,
             dst_left,
             true,
+            "Guardar archivo".to_string(),
             ctx,
         );
     }
@@ -149,6 +245,7 @@ impl App {
                     // El archivo no existía antes de guardar: se vuelve a borrar.
                     None => fs.remove_file(&file.rel)?,
                 }
+                fs.finish("Deshacer guardado")?;
                 Ok(OpOutcome::Restored)
             };
             let _ = tx.send(run());
@@ -157,7 +254,14 @@ impl App {
     }
 
     /// Un guardado terminó bien: se anota para poder deshacerlo.
-    pub fn on_saved(&mut self, prev: Option<Vec<u8>>, ctx: &egui::Context) {
+    pub fn on_saved(
+        &mut self,
+        prev: Option<Vec<u8>>,
+        commit_id: Option<String>,
+        _head_branch: Option<String>,
+        _target_branch: Option<String>,
+        ctx: &egui::Context,
+    ) {
         let Some(ps) = self.pending_save.take() else {
             return;
         };
@@ -189,7 +293,14 @@ impl App {
         // En vez de repetir la comparación completa, se recalcula en segundo
         // plano únicamente la fila de la carpeta afectada.
         self.spawn_entry_refresh_for(&ps.file, ctx);
-        self.msg = "Archivo guardado. Puedes revertirlo con «Deshacer guardado».".into();
+        let msg = match &commit_id {
+            Some(id) => format!(
+                "Archivo guardado (commit {}). Puedes revertirlo con «Deshacer guardado».",
+                id.chars().take(7).collect::<String>()
+            ),
+            None => "Archivo guardado. Puedes revertirlo con «Deshacer guardado».".to_string(),
+        };
+        self.msg = msg;
     }
 
     /// Un guardado se deshizo: se recargan las pestañas afectadas.

@@ -375,4 +375,150 @@ impl App {
             self.save_session();
         }
     }
+
+    // ───────────── Ventana de guardado con mensaje de commit ─────────────
+
+    /// Muestra el prompt para pedir mensaje de commit al guardar en una rama git.
+    pub(crate) fn save_window(&mut self, ctx: &egui::Context) {
+        let Some(prompt) = self.save_prompt.clone() else {
+            return;
+        };
+        let warn = warn_color(ctx.style().visuals.dark_mode);
+        let accent = ctx.style().visuals.selection.bg_fill;
+
+        let mut prompt_ui = prompt.clone();
+        let mut close = false;
+
+        // Título con información de la rama actual si es diferente
+        let mut title = format!("Guardar en «{}»", prompt.target_branch);
+        if !prompt.head_branch.is_empty() && prompt.head_branch != prompt.target_branch {
+            title.push_str(&format!(" (HEAD: «{}»)", prompt.head_branch));
+        }
+
+        egui::Window::new(title)
+            .collapsible(false)
+            .fixed_size([420.0, 240.0])
+            .vscroll(true)
+            .fade_in(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                ui.set_min_width(380.0);
+                ui.vertical(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Mensaje del commit:").size(12.5));
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::TextEdit::multiline(&mut prompt_ui.commit_message)
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(4)
+                            .hint_text("Describe los cambios..."),
+                    );
+                    if let Some(e) = &prompt_ui.error {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(e).color(warn).size(11.0));
+                    }
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let cancel_btn = ui.button("Cancelar");
+                            if cancel_btn.clicked() {
+                                close = true;
+                            }
+                            let save_btn = ui.add(
+                                egui::Button::new(
+                                    RichText::new("Guardar").strong().color(Color32::WHITE),
+                                )
+                                .fill(accent),
+                            );
+                            if save_btn.clicked() {
+                                if prompt_ui.commit_message.trim().is_empty() {
+                                    if let Some(p) = self.save_prompt.as_mut() {
+                                        p.error = Some("Escribe un mensaje para el commit".into());
+                                    }
+                                    return;
+                                }
+                                self.save_prompt = None;
+                                self.start_save_with_message(
+                                    prompt.tab_id,
+                                    prompt.left,
+                                    prompt_ui.commit_message.clone(),
+                                    ctx,
+                                );
+                            }
+                        });
+                    });
+                });
+            });
+
+        if close {
+            self.save_prompt = None;
+        }
+        if let Some(p) = self.save_prompt.as_mut() {
+            p.commit_message = prompt_ui.commit_message;
+        }
+    }
+
+    // ───────────── Advertencia de rama de destino ─────────────
+
+    /// Muestra advertencia cuando se guarda en una rama que no es HEAD.
+    pub(crate) fn branch_mismatch_window(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.branch_mismatch_prompt.clone() else {
+            return;
+        };
+        let accent = ctx.style().visuals.selection.bg_fill;
+        let mut close = false;
+        let mut proceed = false;
+
+        egui::Window::new(format!("Advertencia: rama «{}»", p.target_branch))
+            .collapsible(false)
+            .fixed_size([400.0, 200.0])
+            .vscroll(true)
+            .fade_in(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(380.0);
+                ui.set_min_width(340.0);
+                ui.vertical(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "La rama destino «{}» no es la rama actual HEAD «{}».\n\nLos cambios se guardarán en «{}» aunque tu carpeta de trabajo esté en «{}».",
+                            p.target_branch, p.head_branch, p.target_branch, p.head_branch
+                        ))
+                        .size(12.5),
+                    );
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button("Cancelar").clicked() {
+                                close = true;
+                            }
+                            if ui
+                                .add_sized([120.0, 30.0], egui::Button::new("Continuar").fill(accent))
+                                .clicked()
+                            {
+                                proceed = true;
+                            }
+                        });
+                    });
+                });
+            });
+
+        if close {
+            self.branch_mismatch_prompt = None;
+        }
+        if proceed {
+            // El usuario aceptó guardar en una rama que no es HEAD: pedir el
+            // mensaje de commit y continuar con el guardado.
+            self.save_prompt = Some(SavePrompt {
+                tab_id: p.tab_id,
+                left: p.left,
+                commit_message: String::new(),
+                target_branch: p.target_branch,
+                head_branch: p.head_branch,
+                error: None,
+            });
+        }
+    }
 }

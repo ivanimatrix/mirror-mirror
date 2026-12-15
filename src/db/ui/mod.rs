@@ -378,10 +378,13 @@ impl DbUiState {
                                 }
                             });
                         if side == Side::Left
-                            && ui
-                                .button("⇄")
-                                .on_hover_text("Intercambia los lados izquierdo y derecho")
-                                .clicked()
+                            && crate::icons::icon_small_button(
+                                ui,
+                                crate::icons::Icon::Swap,
+                                "Intercambia los lados izquierdo y derecho",
+                                true,
+                            )
+                            .clicked()
                         {
                             swap = true;
                         }

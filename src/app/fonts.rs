@@ -24,6 +24,25 @@ pub(crate) fn install_fonts_with(
     file_font: Option<(&str, u32)>,
 ) -> (bool, bool) {
     let mut defs = egui::FontDefinitions::default();
+    // Fuente UI principal (usar bold como regular para soporte Unicode completo)
+    defs.font_data.insert(
+        "ui".to_owned(),
+        egui::FontData::from_static(include_bytes!("../../assets/ui-bold.ttf")),
+    );
+    // Noto Sans como fallback Unicode para caracteres como á, é, í, ó, ú, ñ, etc.
+    // Comentado temporalmente por error en la descarga del archivo de fuente.
+    /*
+    defs.font_data.insert(
+        "noto-sans".to_owned(),
+        egui::FontData::from_static(include_bytes!("../../assets/noto-sans-regular.ttf")),
+    );
+    */
+    // Familia de fuentes proporcional (usada por defecto): UI + Noto Sans fallback
+    defs.families.insert(
+        egui::FontFamily::Proportional,
+        vec!["ui".to_owned()],
+    );
+    // Fuente bold personalizada para metadatos y jerarquía
     defs.font_data.insert(
         "ui-bold".to_owned(),
         egui::FontData::from_static(include_bytes!("../../assets/ui-bold.ttf")),

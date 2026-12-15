@@ -80,8 +80,10 @@ struct App {
     /// Última fila pulsada en el árbol `(lado, ruta)`, para rangos con Mayús.
     tree_anchor: Option<(bool, PathBuf)>,
     branch_prompt: Option<BranchPrompt>,
+    branch_mismatch_prompt: Option<BranchMismatchPrompt>,
     branch_compare_prompt: Option<BranchComparePrompt>,
     session_save_prompt: Option<SessionSavePrompt>,
+    save_prompt: Option<SavePrompt>,
     copy_prompt: Option<CopyPlan>,
     manage_prompt: Option<ManagePrompt>,
     /// Diálogo de borrado por lotes de la selección.

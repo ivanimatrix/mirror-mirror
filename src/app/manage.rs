@@ -129,6 +129,13 @@ impl App {
                         }
                     }
                 }
+                let commit_msg = match act {
+                    ManageAct::NewDir => "Crear carpeta",
+                    ManageAct::NewFile => "Crear archivo",
+                    ManageAct::Rename => "Renombrar",
+                    ManageAct::Delete => "Borrar",
+                };
+                fs.finish(commit_msg)?;
                 let what = match act {
                     ManageAct::NewDir => "Carpeta creada",
                     ManageAct::NewFile => "Archivo creado",
@@ -418,6 +425,13 @@ impl App {
                     }
                     progress.fetch_add(1, Ordering::Relaxed);
                     ctx.request_repaint();
+                }
+
+                if let Some(fs) = left_fs.as_mut() {
+                    fs.finish("Borrar por lotes")?;
+                }
+                if let Some(fs) = right_fs.as_mut() {
+                    fs.finish("Borrar por lotes")?;
                 }
 
                 let summary = if errors.is_empty() {

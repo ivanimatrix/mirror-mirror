@@ -550,10 +550,9 @@ impl DbUiState {
                                         egui::vec2(13.0, 13.0),
                                     );
                                     paint_icon(ui.painter(), icon_rect, row.status.icon(), color);
-                                    let name_rect = egui::Rect::from_min_max(
-                                        rect.left_center() + egui::vec2(25.0, -9.0),
-                                        rect.right_center() - egui::vec2(34.0, 9.0),
-                                    );
+                                    let name_start = rect.left_center() + egui::vec2(18.0, -9.0);
+                                    let name_end = rect.right_center() - egui::vec2(7.0, -9.0);
+                                    let name_rect = egui::Rect::from_min_max(name_start, name_end);
                                     ui.painter().with_clip_rect(name_rect).text(
                                         name_rect.left_center(),
                                         egui::Align2::LEFT_CENTER,

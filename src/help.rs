@@ -223,7 +223,7 @@ fn about_tab(ui: &mut Ui, dark: bool) {
                 .size(10.5),
         );
         ui.label(
-            RichText::new("La carpeta de datos conserva el nombre «cotejo» por compatibilidad.")
+            RichText::new("Los datos se guardan en la carpeta de configuración de Mirror Mirror.")
                 .weak()
                 .size(10.5),
         );

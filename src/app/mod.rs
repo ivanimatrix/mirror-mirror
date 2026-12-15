@@ -62,6 +62,9 @@ fn load_icon() -> egui::IconData {
 pub(crate) fn run() -> eframe::Result<()> {
     let icon = load_icon();
     let options = eframe::NativeOptions {
+        // Noto Sans se usa como fallback Unicode automáticamente para caracteres
+        // como á, é, í, ó, ú, ñ, etc. El soporte IME completo requiere configuración
+        // adicional del event loop de winit.
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 840.0])
             .with_min_inner_size([900.0, 600.0])

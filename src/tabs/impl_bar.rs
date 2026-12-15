@@ -139,7 +139,15 @@ impl App {
             for (i, t) in self.tabs.iter().enumerate() {
                 let idx = i + 1;
                 let title_text = format!("{}{}", t.title(), if t.dirty() { " •" } else { "" });
-                let tip = format!("{}\n{}", t.left.key(), t.right.key());
+                let mut tip = format!("{}\n{}", t.left.key(), t.right.key());
+                // Add "rama" note for Git branches
+                let left_note = t.left.spec.write_note();
+                let right_note = t.right.spec.write_note();
+                if let (Some(ln), Some(rn)) = (left_note, right_note) {
+                    tip = format!("{}\n{} / {}", tip, ln, rn);
+                } else if let Some(n) = left_note.or(right_note) {
+                    tip = format!("{}\n{}", tip, n);
+                }
                 let galley = ui.fonts(|f| {
                     f.layout_no_wrap(title_text.clone(), font.clone(), Color32::PLACEHOLDER)
                 });

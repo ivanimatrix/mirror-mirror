@@ -245,6 +245,27 @@ pub(crate) struct SessionSavePrompt {
     /// Error de validación (nombre vacío, duplicado, etc.).
     pub(crate) error: Option<String>,
 }
+
+/// Diálogo de advertencia cuando la rama de destino no es HEAD.
+#[derive(Clone)]
+pub(crate) struct BranchMismatchPrompt {
+    pub(crate) tab_id: u64,
+    pub(crate) left: bool,
+    pub(crate) target_branch: String,
+    pub(crate) head_branch: String,
+}
+
+/// Diálogo para pedir mensaje de commit al guardar en una rama de git.
+#[derive(Clone)]
+pub(crate) struct SavePrompt {
+    pub(crate) tab_id: u64,
+    pub(crate) left: bool,
+    pub(crate) target_branch: String,
+    pub(crate) head_branch: String,
+    pub(crate) commit_message: String,
+    pub(crate) error: Option<String>,
+}
+
 pub(crate) struct ScanResult {
     pub(crate) entries: Vec<Entry>,
     pub(crate) git_l: Option<GitInfo>,
@@ -674,6 +695,12 @@ pub(crate) enum OpOutcome {
     /// Guardado hecho; `prev` es el contenido que tenía el archivo antes (None = no existía).
     Saved {
         prev: Option<Vec<u8>>,
+        /// ID del commit (solo para guardados en git).
+        commit_id: Option<String>,
+        /// Rama HEAD activa (solo para detectar mismatches).
+        head_branch: Option<String>,
+        /// Rama de destino del guardado (solo para git).
+        target_branch: Option<String>,
     },
     Restored,
     /// Crear, renombrar o borrar terminó; lleva el mensaje para la barra de estado.

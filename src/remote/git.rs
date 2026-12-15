@@ -531,4 +531,17 @@ impl Fs for GitFs {
         self.changes.clear();
         Ok(Some(oid.to_string()))
     }
+
+    fn finish_with_info(&mut self, message: &str) -> Result<super::FinishResult, String> {
+        let result = self.finish(message)?;
+        let head_branch = self
+            .repo
+            .head()
+            .ok()
+            .and_then(|h| h.shorthand().map(str::to_string));
+        Ok(super::FinishResult {
+            commit_id: result,
+            head_branch,
+        })
+    }
 }

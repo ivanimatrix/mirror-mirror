@@ -47,6 +47,18 @@ fn dirty_set(repo: &Repository, folder: &Path) -> HashSet<PathBuf> {
     set
 }
 
+/// Devuelve el nombre de la rama activa actual (HEAD) si `folder` está en un repositorio git.
+pub fn current_branch(folder: &Path) -> String {
+    let Ok(repo) = Repository::discover(folder) else {
+        return String::new();
+    };
+    let head = match repo.head() {
+        Ok(h) => h.shorthand().unwrap_or("HEAD").to_string(),
+        Err(_) => String::new(),
+    };
+    head
+}
+
 /// Devuelve información git si `folder` está dentro de un repositorio.
 pub fn read(folder: &Path) -> Option<GitInfo> {
     let repo = Repository::discover(folder).ok()?;

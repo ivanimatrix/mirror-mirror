@@ -163,7 +163,12 @@ impl App {
                     self.msg = self.carry_msg.clone();
                     self.refresh(ctx);
                 }
-                Ok(OpOutcome::Saved { prev }) => self.on_saved(prev, ctx),
+                Ok(OpOutcome::Saved {
+                    prev,
+                    commit_id,
+                    head_branch,
+                    target_branch,
+                }) => self.on_saved(prev, commit_id, head_branch, target_branch, ctx),
                 Ok(OpOutcome::Restored) => self.on_restored(ctx),
                 Ok(OpOutcome::Managed(msg)) => {
                     self.carry_msg = format!("{msg}. ");
