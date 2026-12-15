@@ -930,3 +930,107 @@ fn comparar_ramas_exige_un_repositorio_git_y_dos_ramas_distintas() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn desde_la_comparacion_de_ramas_se_cambia_la_rama_de_la_carpeta_de_trabajo() {
+    use crate::remote::Spec;
+    use git2::Repository;
+
+    fn git_commit(
+        repo: &Repository,
+        refname: &str,
+        parent: Option<git2::Oid>,
+        files: &[(&str, &[u8])],
+    ) -> git2::Oid {
+        use git2::{IndexEntry, IndexTime, Signature};
+        let mut index = repo.index().unwrap();
+        index.clear().unwrap();
+        if let Some(p) = parent {
+            let tree = repo.find_commit(p).unwrap().tree().unwrap();
+            index.read_tree(&tree).unwrap();
+        }
+        for (path, data) in files {
+            let e = IndexEntry {
+                ctime: IndexTime::new(0, 0),
+                mtime: IndexTime::new(0, 0),
+                dev: 0,
+                ino: 0,
+                mode: 0o100644,
+                uid: 0,
+                gid: 0,
+                file_size: data.len() as u32,
+                id: git2::Oid::zero(),
+                flags: 0,
+                flags_extended: 0,
+                path: path.as_bytes().to_vec(),
+            };
+            index.add_frombuffer(&e, data).unwrap();
+        }
+        let tree = repo.find_tree(index.write_tree_to(repo).unwrap()).unwrap();
+        let sig = Signature::now("Prueba", "prueba@example.com").unwrap();
+        let parent = parent.map(|p| repo.find_commit(p).unwrap());
+        let parents: Vec<&git2::Commit<'_>> = parent.iter().collect();
+        repo.commit(Some(refname), &sig, &sig, "commit", &tree, &parents)
+            .unwrap()
+    }
+
+    let dir = std::env::temp_dir().join(format!(
+        "mirror-mirror-checkout-rama-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let repo = Repository::init(&dir).unwrap();
+    if let Ok(mut cfg) = repo.config() {
+        let _ = cfg.set_bool("core.autocrlf", false);
+    }
+    let main = git_commit(&repo, "refs/heads/main", None, &[("a.txt", b"uno\n")]);
+    git_commit(
+        &repo,
+        "refs/heads/feature",
+        Some(main),
+        &[("a.txt", b"dos\n")],
+    );
+    repo.set_head("refs/heads/main").unwrap();
+    let mut cb = git2::build::CheckoutBuilder::new();
+    cb.force();
+    repo.checkout_head(Some(&mut cb)).unwrap();
+
+    let mut app = App::new();
+    app.spec_l = Some(Spec::Git {
+        dir: dir.clone(),
+        branch: "feature".into(),
+    });
+    app.spec_r = Some(Spec::Git {
+        dir: dir.clone(),
+        branch: "main".into(),
+    });
+    app.git_l = app.spec_l.as_ref().and_then(git_for);
+    app.git_r = app.spec_r.as_ref().and_then(git_for);
+
+    let ctx = eframe::egui::Context::default();
+    app.checkout_branch_from_compare(true, &ctx);
+
+    // La carpeta de trabajo pasa a feature y la comparación no se relanza.
+    assert_eq!(repo.head().unwrap().shorthand(), Some("feature"));
+    assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"dos\n");
+    assert!(app.msg.contains("feature"), "{}", app.msg);
+    assert_eq!(app.git_l.as_ref().unwrap().head, "feature");
+    assert!(app.rx.is_none());
+    assert!(!app.scanning);
+
+    // Con cambios que se sobrescribirían, el checkout seguro no toca nada.
+    crate::gitinfo::checkout(&dir, "main").unwrap();
+    std::fs::write(dir.join("a.txt"), b"local\n").unwrap();
+    app.msg.clear();
+    app.checkout_branch_from_compare(true, &ctx);
+    assert_eq!(repo.head().unwrap().shorthand(), Some("main"));
+    assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"local\n");
+    assert!(
+        app.msg.contains("No se pudo cambiar la carpeta de trabajo"),
+        "{}",
+        app.msg
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -216,6 +216,14 @@ pub(crate) struct BranchPrompt {
     pub(crate) dirty: usize,
 }
 
+/// Acción elegida en la tarjeta de git de un lado.
+pub(crate) enum GitCardAction {
+    /// Cargar una rama en ese lado (verla o hacer checkout, según el diálogo).
+    Load(String),
+    /// Hacer checkout en la carpeta de trabajo de la rama que ese lado compara.
+    CheckoutWorktree,
+}
+
 /// Diálogo para comparar la misma carpeta entre dos ramas de git.
 #[derive(Clone)]
 pub(crate) struct BranchComparePrompt {

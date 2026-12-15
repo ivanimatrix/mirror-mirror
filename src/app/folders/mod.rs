@@ -223,7 +223,8 @@ impl App {
         ui.add_space(2.0);
         if self.git_l.is_some() || self.git_r.is_some() || remote_l.is_some() || remote_r.is_some()
         {
-            let mut clicked: Option<(bool, String)> = None;
+            let mut clicked: Option<(bool, GitCardAction)> = None;
+            let ctx = ui.ctx().clone();
             ui.columns(2, |c| {
                 if let Some(b) = git_card(&mut c[0], "git_izq", &self.git_l, remote_l.as_deref()) {
                     clicked = Some((true, b));
@@ -232,9 +233,14 @@ impl App {
                     clicked = Some((false, b));
                 }
             });
-            if let Some((left, b)) = clicked {
+            if let Some((left, act)) = clicked {
                 if !self.busy() {
-                    self.on_branch_click(left, b);
+                    match act {
+                        GitCardAction::Load(b) => self.on_branch_click(left, b),
+                        GitCardAction::CheckoutWorktree => {
+                            self.checkout_branch_from_compare(left, &ctx)
+                        }
+                    }
                 }
             }
         }

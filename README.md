@@ -35,7 +35,7 @@ Compara carpetas de forma recursiva y archivos línea por línea, lado a lado. F
 - **Pestañas**: la comparación de carpetas es la pestaña base; cada archivo se abre en su propia pestaña sin perder la lista.
 - **Cambiar archivo** en cualquier pestaña: carga otro archivo local, remoto o de un **sitio guardado**.
 - **Soporte remoto**: SFTP (con verificación de `known_hosts`) y FTP; gestor de sitios al estilo FileZilla.
-- **Git**: muestra la rama actual, cambios sin confirmar y lista de ramas; permite cargar otra rama, comparar la misma carpeta entre dos ramas y pasar diferencias de una a otra creando un commit en la rama de destino.
+- **Git**: muestra la rama actual, cambios sin confirmar y lista de ramas; permite cargar otra rama, comparar la misma carpeta entre dos ramas, cambiar la carpeta de trabajo a cualquiera de las ramas comparadas y pasar diferencias de una a otra creando un commit en la rama de destino.
 - **Database Compare**: compara esquemas y datos entre PostgreSQL, MySQL/MariaDB y SQLite, con perfiles, túnel SSH, filtros por lado, modo exacto/checksum, generación de SQL DDL/DML y aplicación con control de riesgos.
 - **Renombrados y movimientos**: detecta archivos reubicados por tamaño + hash completo y los incorpora a la simulación de sincronización.
 - **Herramientas**: comparador hexadecimal/ASCII y comparador visual de imágenes con zoom, superposición y mapa de diferencias.

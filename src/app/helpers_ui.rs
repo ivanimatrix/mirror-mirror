@@ -373,15 +373,15 @@ pub(crate) fn source_panel(
         local_folder: false,
     }
 }
-/// Tarjeta de información de git de un lado. Devuelve la rama pulsada, si hay.
+/// Tarjeta de información de git de un lado. Devuelve la acción pulsada, si hay.
 pub(crate) fn git_card(
     ui: &mut Ui,
     id: &str,
     info: &Option<GitInfo>,
     remote: Option<&str>,
-) -> Option<String> {
+) -> Option<GitCardAction> {
     let dark = ui.visuals().dark_mode;
-    let mut clicked: Option<String> = None;
+    let mut clicked: Option<GitCardAction> = None;
     Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if let Some(desc) = remote {
@@ -450,6 +450,26 @@ pub(crate) fn git_card(
         if g.snapshot.is_none() && !g.head_summary.is_empty() {
             ui.label(RichText::new(&g.head_summary).weak().size(12.0));
         }
+        if let Some(snap) = &g.snapshot {
+            // La comparación puede estar viendo otra rama; desde aquí se puede
+            // cambiar la carpeta de trabajo a esa misma rama.
+            if snap != &g.head {
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(format!("Checkout de «{snap}» en la carpeta de trabajo"))
+                        .on_hover_text(format!(
+                            "Cambia la carpeta de trabajo de «{}» a «{snap}» (git checkout). \
+                             La comparación entre ramas no cambia. Si hay cambios que se \
+                             sobrescribirían, no se toca nada.",
+                            g.head
+                        ))
+                        .clicked()
+                    {
+                        clicked = Some(GitCardAction::CheckoutWorktree);
+                    }
+                });
+            }
+        }
         if g.branches.len() > 1 || g.snapshot.is_some() {
             // Lista desplegable para elegir la rama que se carga en este lado.
             let current_label = if let Some(s) = &g.snapshot {
@@ -480,7 +500,7 @@ pub(crate) fn git_card(
                                 .selectable_label(b.name == current, label)
                                 .on_hover_text(format!("{}\n{hint}", b.summary));
                             if resp.clicked() {
-                                clicked = Some(b.name.clone());
+                                clicked = Some(GitCardAction::Load(b.name.clone()));
                             }
                         }
                     });

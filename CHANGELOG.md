@@ -5,6 +5,15 @@ Todos los cambios relevantes de Mirror Mirror se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/)
 y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
+## [Sin publicar]
+
+### Añadido
+
+- En la comparación de ramas de git, la tarjeta de cada lado ofrece
+  **Checkout de «rama» en la carpeta de trabajo** para cambiar la rama activa
+  sin abandonar la comparación. Si hay cambios sin confirmar que se
+  sobrescribirían, el checkout no toca nada y se muestra el motivo.
+
 ## [0.9.7] - 2026-12-14
 
 ### Añadido

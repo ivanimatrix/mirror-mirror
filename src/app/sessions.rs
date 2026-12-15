@@ -137,6 +137,47 @@ impl App {
         });
     }
 
+    /// Hace checkout en la carpeta de trabajo de la rama que ese lado compara,
+    /// sin abandonar la comparación entre ramas.
+    pub(crate) fn checkout_branch_from_compare(&mut self, left: bool, ctx: &egui::Context) {
+        let Some(branch) = (if left { &self.git_l } else { &self.git_r })
+            .as_ref()
+            .and_then(|g| g.snapshot.clone())
+        else {
+            return;
+        };
+        let Some(dir) = (if left { &self.spec_l } else { &self.spec_r })
+            .as_ref()
+            .and_then(|s| s.git_dir())
+            .map(Path::to_path_buf)
+        else {
+            return;
+        };
+        match gitinfo::checkout(&dir, &branch) {
+            Ok(()) => {
+                let notice = format!("Carpeta de trabajo cambiada a «{branch}»");
+                // Si el otro lado es la carpeta de trabajo, su contenido acaba
+                // de cambiar y hay que volver a comparar. Si los dos lados son
+                // ramas, basta con refrescar la información de git.
+                let touches_worktree = [&self.spec_l, &self.spec_r]
+                    .iter()
+                    .any(|s| matches!(s, Some(Spec::Local(p)) if p == &dir));
+                if touches_worktree {
+                    self.carry_msg = format!("{notice}. ");
+                    self.refresh(ctx);
+                } else {
+                    self.msg = notice;
+                    self.git_l = self.spec_l.as_ref().and_then(git_for);
+                    self.git_r = self.spec_r.as_ref().and_then(git_for);
+                    ctx.request_repaint();
+                }
+            }
+            Err(e) => {
+                self.msg = format!("No se pudo cambiar la carpeta de trabajo a «{branch}»: {e}");
+            }
+        }
+    }
+
     pub(crate) fn apply_branch(
         &mut self,
         left: bool,
