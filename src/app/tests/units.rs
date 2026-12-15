@@ -899,6 +899,11 @@ fn comparar_ramas_exige_un_repositorio_git_y_dos_ramas_distintas() {
     assert!(err.contains("repositorio git"), "{err}");
 
     let repo = git2::Repository::init(&dir).unwrap();
+    if let Ok(mut cfg) = repo.config() {
+        // En Windows `core.autocrlf` suele estar activo; aquí no se toca la
+        // carpeta de trabajo, pero así la prueba no depende del sistema.
+        let _ = cfg.set_bool("core.autocrlf", false);
+    }
     let blob = repo.blob(b"hola").unwrap();
     let mut tb = repo.treebuilder(None).unwrap();
     tb.insert("a.txt", blob, 0o100644).unwrap();

@@ -16,6 +16,17 @@ mod tests {
         p
     }
 
+    /// Inicia un repositorio temporal sin conversión de fin de línea: en
+    /// Windows `core.autocrlf` suele estar activo y el checkout escribiría
+    /// CRLF, alterando el contenido de la carpeta de trabajo.
+    fn init_repo(dir: &Path) -> Repository {
+        let repo = Repository::init(dir).unwrap();
+        if let Ok(mut cfg) = repo.config() {
+            let _ = cfg.set_bool("core.autocrlf", false);
+        }
+        repo
+    }
+
     #[test]
     fn renombra_y_borra_carpetas_locales() {
         let dir = tmpdir("gestion");
@@ -200,7 +211,7 @@ mod tests {
 
     fn repo_con_ramas(name: &str) -> (PathBuf, Repository, Oid) {
         let dir = tmpdir(name);
-        let repo = Repository::init(&dir).unwrap();
+        let repo = init_repo(&dir);
         let main = git_commit(
             &repo,
             "refs/heads/main",
@@ -260,7 +271,7 @@ mod tests {
     #[test]
     fn borra_y_renombra_archivos_de_una_rama_sin_tocar_la_carpeta() {
         let dir = tmpdir("git-borrar-renombrar");
-        let repo = Repository::init(&dir).unwrap();
+        let repo = init_repo(&dir);
         let main = git_commit(
             &repo,
             "refs/heads/main",
@@ -304,7 +315,7 @@ mod tests {
     #[test]
     fn una_carpeta_inexistente_en_la_rama_se_trata_como_vacia() {
         let dir = tmpdir("git-carpeta-nueva");
-        let repo = Repository::init(&dir).unwrap();
+        let repo = init_repo(&dir);
         let main = git_commit(&repo, "refs/heads/main", None, &[("raiz.txt", b"raiz")]);
         {
             let c = repo.find_commit(main).unwrap();
@@ -331,7 +342,7 @@ mod tests {
     #[test]
     fn vaciar_una_subcarpeta_la_deja_como_carpeta_vacia() {
         let dir = tmpdir("git-carpeta-vacia");
-        let repo = Repository::init(&dir).unwrap();
+        let repo = init_repo(&dir);
         let main = git_commit(&repo, "refs/heads/main", None, &[("app/a.txt", b"a")]);
         {
             let c = repo.find_commit(main).unwrap();

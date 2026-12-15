@@ -11,6 +11,17 @@ use git2::{BranchType, Repository, Signature};
 use mirror_mirror::remote::{connect, Spec};
 use mirror_mirror::scan::{compare, Status};
 
+/// Inicia un repositorio temporal sin conversión de fin de línea: en Windows
+/// `core.autocrlf` suele estar activo y el checkout escribiría CRLF, lo que
+/// haría fallar las comprobaciones de contenido de la carpeta de trabajo.
+fn init_repo(dir: &Path) -> Repository {
+    let repo = Repository::init(dir).expect("iniciar repo");
+    if let Ok(mut cfg) = repo.config() {
+        let _ = cfg.set_bool("core.autocrlf", false);
+    }
+    repo
+}
+
 fn commit(
     repo: &Repository,
     refname: &str,
@@ -61,7 +72,7 @@ fn commit(
 fn repo_con_ramas() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().expect("temporal");
     let dir = tmp.path().to_path_buf();
-    let repo = Repository::init(&dir).expect("iniciar repo");
+    let repo = init_repo(&dir);
     let _main = commit(
         &repo,
         "refs/heads/main",
@@ -189,7 +200,7 @@ fn copia_una_diferencia_a_otra_rama_y_crea_un_commit() {
 fn la_comparacion_para_en_subcarpetas_del_repositorio() {
     let tmp = tempfile::tempdir().expect("temporal");
     let dir = tmp.path().to_path_buf();
-    let repo = Repository::init(&dir).expect("iniciar repo");
+    let repo = init_repo(&dir);
     let main = commit(
         &repo,
         "refs/heads/main",
