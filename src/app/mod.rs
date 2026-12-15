@@ -1,6 +1,7 @@
 //! Arranque de la aplicación y módulos de interfaz.
 
 mod app_impl;
+mod branches;
 mod copy;
 mod folders;
 mod fonts;

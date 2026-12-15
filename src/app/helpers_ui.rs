@@ -407,7 +407,7 @@ pub(crate) fn git_card(
 
         ui.horizontal_wrapped(|ui| {
             let title = if let Some(s) = &g.snapshot {
-                format!("rama (solo lectura): {s}")
+                format!("rama: {s}")
             } else if g.detached {
                 format!("HEAD desacoplado ({})", g.head)
             } else {
@@ -419,6 +419,11 @@ pub(crate) fn git_card(
                     RichText::new(format!("tu carpeta de trabajo está en «{}»", g.head))
                         .weak()
                         .size(12.0),
+                );
+                ui.label(
+                    RichText::new("las copias hacia esta rama se guardan como un commit")
+                        .weak()
+                        .size(11.5),
                 );
             } else {
                 if let Some((a, b)) = g
@@ -448,7 +453,7 @@ pub(crate) fn git_card(
         if g.branches.len() > 1 || g.snapshot.is_some() {
             // Lista desplegable para elegir la rama que se carga en este lado.
             let current_label = if let Some(s) = &g.snapshot {
-                format!("{s} (solo lectura)")
+                format!("{s} (recibe commits)")
             } else {
                 current.clone()
             };

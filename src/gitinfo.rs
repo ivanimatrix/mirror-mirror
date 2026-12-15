@@ -18,7 +18,7 @@ pub struct GitInfo {
     pub branches: Vec<Branch>,
     /// Rutas (relativas a la carpeta comparada) con cambios sin confirmar.
     pub dirty: HashSet<PathBuf>,
-    /// Si se está viendo el contenido de una rama en solo lectura, su nombre.
+    /// Si se está viendo el contenido de otra rama, su nombre.
     pub snapshot: Option<String>,
 }
 

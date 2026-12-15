@@ -34,6 +34,7 @@ pub(crate) struct SessionEditor {
 enum MenuAct {
     NewFolder,
     NewFiles,
+    NewBranches,
     NewDatabase,
     Quit,
     AddSite,

@@ -181,20 +181,45 @@ pub(crate) fn compute_sync_plan(
     }
 
     let selected = (0..items.len()).collect();
+    let (src_desc, dst_desc) = match options.mode {
+        SyncMode::LeftToRight => (spec_l.describe(), spec_r.describe()),
+        SyncMode::RightToLeft => (spec_r.describe(), spec_l.describe()),
+        SyncMode::Bidirectional => (
+            format!("{} <-> {}", spec_l.describe(), spec_r.describe()),
+            format!("{} <-> {}", spec_l.describe(), spec_r.describe()),
+        ),
+    };
+    let branches: Vec<String> = match options.mode {
+        SyncMode::LeftToRight => vec![spec_r],
+        SyncMode::RightToLeft => vec![spec_l],
+        SyncMode::Bidirectional => vec![spec_l, spec_r],
+    }
+    .into_iter()
+    .filter_map(|s| match s {
+        Spec::Git { branch, .. } => Some(branch.clone()),
+        _ => None,
+    })
+    .collect();
+    let commit_message = if branches.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Sincronizar cambios desde {src_desc} en {}",
+            branches
+                .iter()
+                .map(|b| format!("«{b}»"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
     Ok(SyncPlan {
         items,
         stats,
         selected,
-        src_desc: match options.mode {
-            SyncMode::LeftToRight => spec_l.describe(),
-            SyncMode::RightToLeft => spec_r.describe(),
-            SyncMode::Bidirectional => format!("{} <-> {}", spec_l.describe(), spec_r.describe()),
-        },
-        dst_desc: match options.mode {
-            SyncMode::LeftToRight => spec_r.describe(),
-            SyncMode::RightToLeft => spec_l.describe(),
-            SyncMode::Bidirectional => format!("{} <-> {}", spec_l.describe(), spec_r.describe()),
-        },
+        src_desc,
+        dst_desc,
         remote: spec_l.is_remote() || spec_r.is_remote(),
+        mode: options.mode,
+        commit_message,
     })
 }

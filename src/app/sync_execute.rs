@@ -20,6 +20,7 @@ pub(crate) fn execute_sync_plan(
         files: 0,
         dirs: 0,
         errors: Vec::new(),
+        commits: Vec::new(),
     };
 
     // Copias/actualizaciones primero (padres antes que hijos), borrados después
@@ -121,6 +122,18 @@ pub(crate) fn execute_sync_plan(
         }
         progress.fetch_add(1, Ordering::Relaxed);
         ctx.request_repaint();
+    }
+
+    let mut finish = |fs: &mut dyn Fs| match fs.finish(&plan.commit_message) {
+        Ok(Some(commit)) => report.commits.push(commit),
+        Ok(None) => {}
+        Err(e) => report.errors.push(e),
+    };
+    if matches!(plan.mode, SyncMode::RightToLeft | SyncMode::Bidirectional) {
+        finish(&mut *left_fs);
+    }
+    if matches!(plan.mode, SyncMode::LeftToRight | SyncMode::Bidirectional) {
+        finish(&mut *right_fs);
     }
 
     Ok(OpOutcome::Copy(report))

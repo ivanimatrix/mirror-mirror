@@ -215,6 +215,18 @@ pub(crate) struct BranchPrompt {
     pub(crate) is_head: bool,
     pub(crate) dirty: usize,
 }
+
+/// Diálogo para comparar la misma carpeta entre dos ramas de git.
+#[derive(Clone)]
+pub(crate) struct BranchComparePrompt {
+    pub(crate) folder: String,
+    pub(crate) left: String,
+    pub(crate) right: String,
+    pub(crate) branches: Vec<String>,
+    /// Carpeta cuyas ramas están cargadas en `branches` (para recargarlas al cambiarla).
+    pub(crate) loaded_folder: String,
+    pub(crate) error: Option<String>,
+}
 /// Diálogo para guardar una sesión (nuevo nombre o "guardar como").
 #[derive(Clone)]
 pub(crate) struct SessionSavePrompt {
@@ -249,11 +261,16 @@ pub(crate) struct CopyPlan {
     pub(crate) src: String,
     pub(crate) dst: String,
     pub(crate) remote: bool,
+    /// Rama de git del destino, si se va a crear un commit.
+    pub(crate) commit_branch: Option<String>,
+    pub(crate) commit_message: String,
 }
 pub(crate) struct CopyReport {
     pub(crate) files: usize,
     pub(crate) dirs: usize,
     pub(crate) errors: Vec<String>,
+    /// Commits creados (ramas de git de destino).
+    pub(crate) commits: Vec<String>,
 }
 /// Lado cuyas diferencias se van a seleccionar en la tabla de carpetas.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -355,6 +372,9 @@ pub(crate) struct SyncPlan {
     pub(crate) remote: bool,
     /// Índices de las acciones seleccionadas para ejecutar.
     pub(crate) selected: BTreeSet<usize>,
+    /// Modo elegido, para saber qué lados hay que confirmar al terminar.
+    pub(crate) mode: SyncMode,
+    pub(crate) commit_message: String,
 }
 /// Acción individual en un plan de sincronización.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -575,6 +595,8 @@ pub(crate) struct SyncPrompt {
     pub(crate) loading: bool,
     /// Canal para recibir el resultado del dry-run en segundo plano.
     pub(crate) rx: Option<Receiver<Result<SyncPlan, String>>>,
+    /// Mensaje del commit cuando el destino es una rama de git.
+    pub(crate) commit_message: String,
 }
 impl SyncPrompt {
     pub(crate) fn new() -> Self {
@@ -585,6 +607,7 @@ impl SyncPrompt {
             error: None,
             loading: false,
             rx: None,
+            commit_message: String::new(),
         }
     }
 }

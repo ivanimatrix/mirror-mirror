@@ -103,6 +103,7 @@ impl App {
         let palette = crate::ui::ThemePalette::from_mode(self.theme_mode);
         let (mut start, mut refresh, mut cancel) = (false, false, false);
         let mut pick_files = false;
+        let mut branch_compare = false;
         let mut sync = false;
         let row_top = ui.cursor().top();
         ui.horizontal(|ui| {
@@ -156,6 +157,16 @@ impl App {
                 .clicked()
             {
                 pick_files = true;
+            }
+            if ui
+                .add_enabled(!busy, egui::Button::new("Comparar ramas…"))
+                .on_hover_text(
+                    "Compara la misma carpeta entre dos ramas de git y permite pasar \
+                     diferencias de una a otra creando un commit",
+                )
+                .clicked()
+            {
+                branch_compare = true;
             }
             if has_comparison {
                 let diff_count = self
@@ -216,6 +227,9 @@ impl App {
         if pick_files {
             let ctx = ui.ctx().clone();
             self.pick_two_files(&ctx);
+        }
+        if branch_compare {
+            self.open_branch_compare();
         }
         if cancel {
             self.cancel_all();

@@ -61,7 +61,7 @@ pub struct Session {
     /// Origen izquierdo y derecho. Su `name` es la clave del llavero.
     pub left: Profile,
     pub right: Profile,
-    /// Rama de git abierta en solo lectura en ese lado, si la había.
+    /// Rama de git abierta en ese lado, si la había.
     #[serde(default)]
     pub left_branch: Option<String>,
     #[serde(default)]

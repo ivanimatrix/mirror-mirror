@@ -72,6 +72,7 @@ impl eframe::App for App {
             }
         });
         self.branch_window(ctx);
+        self.branch_compare_window(ctx);
         self.session_save_window(ctx);
         self.copy_window(ctx);
         self.manage_window(ctx);

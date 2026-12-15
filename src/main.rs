@@ -80,6 +80,7 @@ struct App {
     /// Última fila pulsada en el árbol `(lado, ruta)`, para rangos con Mayús.
     tree_anchor: Option<(bool, PathBuf)>,
     branch_prompt: Option<BranchPrompt>,
+    branch_compare_prompt: Option<BranchComparePrompt>,
     session_save_prompt: Option<SessionSavePrompt>,
     copy_prompt: Option<CopyPlan>,
     manage_prompt: Option<ManagePrompt>,

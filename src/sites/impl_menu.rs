@@ -13,6 +13,10 @@ impl App {
                         act = Some(MenuAct::NewFiles);
                         ui.close_menu();
                     }
+                    if ui.button("Comparar ramas de git").clicked() {
+                        act = Some(MenuAct::NewBranches);
+                        ui.close_menu();
+                    }
                     if ui.button("Comparar base de datos").clicked() {
                         act = Some(MenuAct::NewDatabase);
                         ui.close_menu();
@@ -157,6 +161,7 @@ impl App {
                 self.entries.clear();
                 self.git_l = None;
                 self.git_r = None;
+                self.branch_compare_prompt = None;
                 self.selected.clear();
                 self.collapsed.clear();
                 self.session_name.clear();
@@ -174,6 +179,12 @@ impl App {
                     self.request_view_switch(crate::tabs::ViewTarget::Folders, &ctx);
                 }
                 self.pick_two_files(&ctx);
+            }
+            Some(MenuAct::NewBranches) => {
+                if self.db_compare_open {
+                    self.request_view_switch(crate::tabs::ViewTarget::Folders, &ctx);
+                }
+                self.open_branch_compare();
             }
             Some(MenuAct::NewDatabase) => {
                 self.request_view_switch(crate::tabs::ViewTarget::Database, &ctx);

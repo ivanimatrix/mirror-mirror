@@ -149,4 +149,221 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    // ───────────────────────────── Ramas de git ─────────────────────────────
+
+    fn git_commit(
+        repo: &Repository,
+        refname: &str,
+        parent: Option<Oid>,
+        files: &[(&str, &[u8])],
+    ) -> Oid {
+        use git2::{IndexEntry, IndexTime, Signature};
+        let mut index = repo.index().unwrap();
+        index.clear().unwrap();
+        if let Some(p) = parent {
+            let commit = repo.find_commit(p).unwrap();
+            index.read_tree(&commit.tree().unwrap()).unwrap();
+        }
+        for (path, data) in files {
+            let e = IndexEntry {
+                ctime: IndexTime::new(0, 0),
+                mtime: IndexTime::new(0, 0),
+                dev: 0,
+                ino: 0,
+                mode: 0o100644,
+                uid: 0,
+                gid: 0,
+                file_size: data.len() as u32,
+                id: Oid::zero(),
+                flags: 0,
+                flags_extended: 0,
+                path: path.as_bytes().to_vec(),
+            };
+            index.add_frombuffer(&e, data).unwrap();
+        }
+        let tree_id = index.write_tree_to(repo).unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let sig = Signature::now("Prueba", "prueba@example.com").unwrap();
+        let parent_commit = parent.map(|p| repo.find_commit(p).unwrap());
+        let parents: Vec<&git2::Commit<'_>> = parent_commit.iter().collect();
+        repo.commit(
+            Some(refname),
+            &sig,
+            &sig,
+            "commit de prueba",
+            &tree,
+            &parents,
+        )
+        .unwrap()
+    }
+
+    fn repo_con_ramas(name: &str) -> (PathBuf, Repository, Oid) {
+        let dir = tmpdir(name);
+        let repo = Repository::init(&dir).unwrap();
+        let main = git_commit(
+            &repo,
+            "refs/heads/main",
+            None,
+            &[("a.txt", b"viejo"), ("b.txt", b"borrar")],
+        );
+        {
+            let commit = repo.find_commit(main).unwrap();
+            repo.branch("feature", &commit, false).unwrap();
+        }
+        repo.set_head("refs/heads/main").unwrap();
+        let mut cb = git2::build::CheckoutBuilder::new();
+        cb.force();
+        repo.checkout_head(Some(&mut cb)).unwrap();
+        (dir, repo, main)
+    }
+
+    #[test]
+    fn escribe_en_otra_rama_y_crea_un_commit_sin_tocar_la_carpeta_de_trabajo() {
+        let (dir, _repo, _main) = repo_con_ramas("git-commit-otra-rama");
+        let mut f = connect_git(&dir, "feature").unwrap();
+        assert_eq!(f.read(Path::new("a.txt"), 1024).unwrap(), b"viejo");
+        f.write(Path::new("a.txt"), b"nuevo", None).unwrap();
+        f.remove_file(Path::new("b.txt")).unwrap();
+        f.write(Path::new("sub/c.txt"), b"hola", None).unwrap();
+        let commit = f.finish("prueba de commit").unwrap().expect("commit");
+
+        let mut g = connect_git(&dir, "feature").unwrap();
+        assert_eq!(g.read(Path::new("a.txt"), 1024).unwrap(), b"nuevo");
+        assert!(g.read(Path::new("b.txt"), 1024).is_err());
+        assert_eq!(g.read(Path::new("sub/c.txt"), 1024).unwrap(), b"hola");
+
+        // La rama activa (main) y su carpeta de trabajo no cambian.
+        assert_eq!(fs::read(dir.join("a.txt")).unwrap(), b"viejo");
+        assert!(dir.join("b.txt").exists());
+        assert!(!dir.join("sub/c.txt").exists());
+        assert_eq!(commit.len(), 40);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn aplica_en_la_rama_activa_y_actualiza_la_carpeta_de_trabajo() {
+        let (dir, repo, _main) = repo_con_ramas("git-commit-rama-activa");
+        let mut f = connect_git(&dir, "main").unwrap();
+        f.write(Path::new("a.txt"), b"nuevo", None).unwrap();
+        f.write(Path::new("nuevo.txt"), b"x", None).unwrap();
+        assert!(f.finish("actualizar main").unwrap().is_some());
+
+        assert_eq!(fs::read(dir.join("a.txt")).unwrap(), b"nuevo");
+        assert_eq!(fs::read(dir.join("nuevo.txt")).unwrap(), b"x");
+        let mut opts = git2::StatusOptions::new();
+        opts.include_untracked(true);
+        assert!(repo.statuses(Some(&mut opts)).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn borra_y_renombra_archivos_de_una_rama_sin_tocar_la_carpeta() {
+        let dir = tmpdir("git-borrar-renombrar");
+        let repo = Repository::init(&dir).unwrap();
+        let main = git_commit(
+            &repo,
+            "refs/heads/main",
+            None,
+            &[
+                ("dir/a.txt", b"a"),
+                ("dir/sub/b.txt", b"b"),
+                ("keep.txt", b"k"),
+            ],
+        );
+        {
+            let c = repo.find_commit(main).unwrap();
+            repo.branch("feature", &c, false).unwrap();
+        }
+        repo.set_head("refs/heads/main").unwrap();
+        let mut cb = git2::build::CheckoutBuilder::new();
+        cb.force();
+        repo.checkout_head(Some(&mut cb)).unwrap();
+
+        let mut f = connect_git(&dir, "feature").unwrap();
+        // La lectura ve los cambios pendientes de la misma operación.
+        f.remove_dir(Path::new("dir")).unwrap();
+        assert!(f.read(Path::new("dir/a.txt"), 10).is_err());
+        f.rename(Path::new("keep.txt"), Path::new("movido.txt"))
+            .unwrap();
+        assert_eq!(f.read(Path::new("movido.txt"), 10).unwrap(), b"k");
+        assert!(f.finish("limpiar y mover").unwrap().is_some());
+
+        let mut g = connect_git(&dir, "feature").unwrap();
+        assert!(g.read(Path::new("dir/a.txt"), 10).is_err());
+        assert!(g.read(Path::new("dir/sub/b.txt"), 10).is_err());
+        assert!(g.read(Path::new("keep.txt"), 10).is_err());
+        assert_eq!(g.read(Path::new("movido.txt"), 10).unwrap(), b"k");
+        // La carpeta de trabajo (main) sigue igual.
+        assert!(dir.join("dir/a.txt").exists());
+        assert!(dir.join("keep.txt").exists());
+        assert!(!dir.join("movido.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn una_carpeta_inexistente_en_la_rama_se_trata_como_vacia() {
+        let dir = tmpdir("git-carpeta-nueva");
+        let repo = Repository::init(&dir).unwrap();
+        let main = git_commit(&repo, "refs/heads/main", None, &[("raiz.txt", b"raiz")]);
+        {
+            let c = repo.find_commit(main).unwrap();
+            repo.branch("feature", &c, false).unwrap();
+        }
+        repo.set_head("refs/heads/main").unwrap();
+        let mut cb = git2::build::CheckoutBuilder::new();
+        cb.force();
+        repo.checkout_head(Some(&mut cb)).unwrap();
+
+        // La carpeta existe en el disco, pero no en la rama.
+        let app = dir.join("app");
+        fs::create_dir_all(&app).unwrap();
+        let mut f = connect_git(&app, "feature").unwrap();
+        assert!(f.list(&AtomicBool::new(false)).unwrap().is_empty());
+        f.write(Path::new("nuevo.txt"), b"hola", None).unwrap();
+        assert!(f.finish("crear app").unwrap().is_some());
+
+        let mut g = connect_git(&app, "feature").unwrap();
+        assert_eq!(g.read(Path::new("nuevo.txt"), 10).unwrap(), b"hola");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vaciar_una_subcarpeta_la_deja_como_carpeta_vacia() {
+        let dir = tmpdir("git-carpeta-vacia");
+        let repo = Repository::init(&dir).unwrap();
+        let main = git_commit(&repo, "refs/heads/main", None, &[("app/a.txt", b"a")]);
+        {
+            let c = repo.find_commit(main).unwrap();
+            repo.branch("feature", &c, false).unwrap();
+        }
+        repo.set_head("refs/heads/main").unwrap();
+        let mut cb = git2::build::CheckoutBuilder::new();
+        cb.force();
+        repo.checkout_head(Some(&mut cb)).unwrap();
+
+        let app = dir.join("app");
+        let mut f = connect_git(&app, "feature").unwrap();
+        f.remove_file(Path::new("a.txt")).unwrap();
+        assert!(f.finish("vaciar app").unwrap().is_some());
+
+        let mut g = connect_git(&app, "feature").unwrap();
+        assert!(g.list(&AtomicBool::new(false)).unwrap().is_empty());
+        assert!(g.read(Path::new("a.txt"), 10).is_err());
+        // La carpeta de trabajo sigue teniendo el archivo.
+        assert!(dir.join("app/a.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_aplica_si_la_rama_activa_tiene_cambios_sin_confirmar() {
+        let (dir, _repo, _main) = repo_con_ramas("git-commit-sucio");
+        fs::write(dir.join("a.txt"), b"cambio local").unwrap();
+        let mut f = connect_git(&dir, "main").unwrap();
+        f.write(Path::new("b.txt"), b"nuevo", None).unwrap();
+        let err = f.finish("no debería").unwrap_err();
+        assert!(err.contains("cambios sin confirmar"), "{err}");
+        assert_eq!(fs::read(dir.join("b.txt")).unwrap(), b"borrar");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

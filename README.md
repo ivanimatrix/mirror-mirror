@@ -25,7 +25,7 @@
 
 ---
 
-Compara carpetas de forma recursiva y archivos línea por línea, lado a lado. Funciona con carpetas **locales**, servidores **SFTP** y **FTP**, o con una **rama de git** en solo lectura.
+Compara carpetas de forma recursiva y archivos línea por línea, lado a lado. Funciona con carpetas **locales**, servidores **SFTP** y **FTP**, o con **ramas de git** de la misma carpeta, incluidas las diferencias entre dos ramas que se pueden aplicar como un commit.
 
 ## ✨ Características principales
 
@@ -35,7 +35,7 @@ Compara carpetas de forma recursiva y archivos línea por línea, lado a lado. F
 - **Pestañas**: la comparación de carpetas es la pestaña base; cada archivo se abre en su propia pestaña sin perder la lista.
 - **Cambiar archivo** en cualquier pestaña: carga otro archivo local, remoto o de un **sitio guardado**.
 - **Soporte remoto**: SFTP (con verificación de `known_hosts`) y FTP; gestor de sitios al estilo FileZilla.
-- **Git**: muestra la rama actual, cambios sin confirmar y lista de ramas; permite cargar otra rama (solo lectura o checkout).
+- **Git**: muestra la rama actual, cambios sin confirmar y lista de ramas; permite cargar otra rama, comparar la misma carpeta entre dos ramas y pasar diferencias de una a otra creando un commit en la rama de destino.
 - **Database Compare**: compara esquemas y datos entre PostgreSQL, MySQL/MariaDB y SQLite, con perfiles, túnel SSH, filtros por lado, modo exacto/checksum, generación de SQL DDL/DML y aplicación con control de riesgos.
 - **Renombrados y movimientos**: detecta archivos reubicados por tamaño + hash completo y los incorpora a la simulación de sincronización.
 - **Herramientas**: comparador hexadecimal/ASCII y comparador visual de imágenes con zoom, superposición y mapa de diferencias.
@@ -216,7 +216,7 @@ Si la carpeta de instalación está protegida (por ejemplo `/usr/bin` o `Program
 
 ## 💾 Sesiones
 
-Una **sesión** guarda la comparación completa: los dos lados (carpetas locales o servidores SFTP/FTP), la rama de git abierta en solo lectura en cada uno, y las opciones «Solo diferencias» y «Verificar contenido remoto».
+Una **sesión** guarda la comparación completa: los dos lados (carpetas locales o servidores SFTP/FTP), la rama de git abierta en cada uno, y las opciones «Solo diferencias» y «Verificar contenido remoto».
 
 Para guardar una sesión, deja los dos lados como los quieres, escribe un nombre en el campo **Sesión** y pulsa **Guardar sesión**. Para usarla, elígela en la lista: se restauran las dos carpetas y se compara sola. Si guardas con el mismo nombre, se actualiza.
 

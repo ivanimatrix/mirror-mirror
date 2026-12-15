@@ -881,3 +881,47 @@ fn plan_usa_rename_para_contenido_identico_ya_presente() {
     assert!(!item.rename_in_left);
     assert_eq!(plan.selected.len(), 1);
 }
+
+#[test]
+fn comparar_ramas_exige_un_repositorio_git_y_dos_ramas_distintas() {
+    use crate::app::branches::branch_compare_specs;
+    use crate::remote::Spec;
+    let dir = std::env::temp_dir().join(format!(
+        "mirror-mirror-branch-compare-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let err = branch_compare_specs(&dir.display().to_string(), "main", "feature")
+        .err()
+        .unwrap();
+    assert!(err.contains("repositorio git"), "{err}");
+
+    let repo = git2::Repository::init(&dir).unwrap();
+    let blob = repo.blob(b"hola").unwrap();
+    let mut tb = repo.treebuilder(None).unwrap();
+    tb.insert("a.txt", blob, 0o100644).unwrap();
+    let tree_id = tb.write().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let sig = git2::Signature::now("Prueba", "prueba@example.com").unwrap();
+    let oid = repo
+        .commit(Some("refs/heads/main"), &sig, &sig, "inicio", &tree, &[])
+        .unwrap();
+    let commit = repo.find_commit(oid).unwrap();
+    repo.branch("feature", &commit, false).unwrap();
+
+    let err = branch_compare_specs(&dir.display().to_string(), "main", "main")
+        .err()
+        .unwrap();
+    assert!(err.contains("dos ramas distintas"), "{err}");
+    let err = branch_compare_specs(&dir.display().to_string(), "main", "nope")
+        .err()
+        .unwrap();
+    assert!(err.contains("no existe"), "{err}");
+    let (l, r) = branch_compare_specs(&dir.display().to_string(), "main", "feature").unwrap();
+    assert!(matches!(l, Spec::Git { ref branch, .. } if branch == "main"));
+    assert!(matches!(r, Spec::Git { ref branch, .. } if branch == "feature"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

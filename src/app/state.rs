@@ -87,6 +87,7 @@ impl App {
             tree_selected: HashSet::new(),
             tree_anchor: None,
             branch_prompt: None,
+            branch_compare_prompt: None,
             session_save_prompt: None,
             copy_prompt: None,
             manage_prompt: None,
@@ -264,6 +265,7 @@ impl App {
         // Los diálogos abiertos describían la orientación anterior.
         self.copy_prompt = None;
         self.branch_prompt = None;
+        self.branch_compare_prompt = None;
         self.manage_prompt = None;
         self.msg = "Lados intercambiados".into();
     }

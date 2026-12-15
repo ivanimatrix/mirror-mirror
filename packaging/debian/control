@@ -17,7 +17,8 @@ Description: Folder and file comparison tool (local, SFTP, FTP, Git)
  side by side.
  .
  Features:
-  * Local folders, SFTP/FTP servers, or Git branches (read-only)
+  * Local folders, SFTP/FTP servers, or Git branches
+  * Compare the same folder between two branches and apply differences as commits
   * Copy files and folders between sides
   * In-place editing with unified diff view
   * Syntax highlighting for many languages

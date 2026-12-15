@@ -136,11 +136,26 @@ impl App {
                     }
                 }
                 Ok(OpOutcome::Copy(rep)) => {
-                    self.carry_msg = if rep.errors.is_empty() {
-                        format!("Copiado: {} archivos, {} carpetas. ", rep.files, rep.dirs)
+                    let commits = if rep.commits.is_empty() {
+                        String::new()
                     } else {
                         format!(
-                            "Copiado con {} errores (primero: {}). ",
+                            "Commit: {}. ",
+                            rep.commits
+                                .iter()
+                                .map(|c| &c[..7.min(c.len())])
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    };
+                    self.carry_msg = if rep.errors.is_empty() {
+                        format!(
+                            "Copiado: {} archivos, {} carpetas. {commits}",
+                            rep.files, rep.dirs
+                        )
+                    } else {
+                        format!(
+                            "Copiado con {} errores (primero: {}). {commits}",
                             rep.errors.len(),
                             rep.errors[0]
                         )

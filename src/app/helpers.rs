@@ -282,7 +282,7 @@ pub(crate) fn describe_profile(p: &Profile, branch: &Option<String>) -> String {
         None => base,
     }
 }
-/// Rama que este lado tiene abierta en solo lectura (si corresponde a la carpeta del formulario).
+/// Rama que este lado tiene abierta (si corresponde a la carpeta del formulario).
 pub fn branch_of(cfg: &SourceCfg, spec: &Option<Spec>) -> Option<String> {
     match spec {
         Some(Spec::Git { dir, branch })

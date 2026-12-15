@@ -67,6 +67,9 @@ impl App {
                     p.loading = false;
                     match res {
                         Ok(plan) => {
+                            if p.commit_message.trim().is_empty() {
+                                p.commit_message = plan.commit_message.clone();
+                            }
                             p.plan = Some(plan);
                             p.step = 1;
                         }
@@ -91,6 +94,9 @@ impl App {
         let Some(mut plan) = p.plan.take() else {
             return;
         };
+        if !p.commit_message.trim().is_empty() {
+            plan.commit_message = p.commit_message.trim().to_string();
+        }
         // Solo se ejecutan las acciones que el usuario dejó seleccionadas.
         let selected = plan.selected.clone();
         let mut index = 0usize;

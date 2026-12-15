@@ -1,4 +1,4 @@
-//! Abstracción de "origen": carpeta local, SFTP, FTP o una rama de git (solo lectura).
+//! Abstracción de "origen": carpeta local, SFTP, FTP o una rama de git.
 
 use crate::analysis::FileStat;
 use crate::scan::Meta;
@@ -20,7 +20,6 @@ use walkdir::WalkDir;
 pub type Listing = BTreeMap<PathBuf, (bool, Meta)>;
 
 pub const CANCELLED: &str = "Cancelado";
-const READ_ONLY: &str = "Una rama de git abierta en solo lectura no se puede modificar";
 
 fn cancelled(c: &AtomicBool) -> bool {
     c.load(Ordering::Relaxed)
@@ -50,7 +49,8 @@ pub struct ConnInfo {
 #[derive(Clone, PartialEq)]
 pub enum Spec {
     Local(PathBuf),
-    /// Contenido de una rama local de git, de solo lectura (no toca los archivos).
+    /// Contenido de una rama local de git. Se puede leer sin tocar la carpeta
+    /// de trabajo y recibir copias/sincronizaciones como un commit nuevo.
     Git {
         dir: PathBuf,
         branch: String,
@@ -73,9 +73,18 @@ impl Spec {
         matches!(self, Spec::Sftp(_) | Spec::Ftp(_))
     }
 
-    /// Las ramas de git se ven en solo lectura.
+    /// Edición directa de un archivo o gestión de carpetas (crear, borrar,
+    /// renombrar). Las ramas de git no se editan así: sus cambios llegan por
+    /// copia/sincronización y se guardan en un commit.
     pub fn writable(&self) -> bool {
         !matches!(self, Spec::Git { .. })
+    }
+
+    /// Puede recibir archivos desde el otro lado. Las ramas de git sí: cada
+    /// operación se confirma como un commit sin tocar los archivos si la rama
+    /// no es la carpeta de trabajo.
+    pub fn accepts_changes(&self) -> bool {
+        true
     }
 
     /// Texto descriptivo (nunca incluye la contraseña).
@@ -152,6 +161,11 @@ pub trait Fs: Send {
     fn remove_dir(&mut self, rel: &Path) -> Result<(), String>;
     /// Renombra o mueve un archivo o una carpeta dentro del origen.
     fn rename(&mut self, from: &Path, to: &Path) -> Result<(), String>;
+    /// Confirma los cambios acumulados. Las ramas de git lo usan para crear un
+    /// commit y devuelven su id; el resto de orígenes no hace nada.
+    fn finish(&mut self, _message: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     /// Metadatos de un archivo (mejor esfuerzo: lo que el origen sepa dar).
     fn stat(&mut self, _rel: &Path) -> FileStat {
         FileStat::default()

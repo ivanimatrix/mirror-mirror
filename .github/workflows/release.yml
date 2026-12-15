@@ -98,8 +98,9 @@ jobs:
           Maintainer: Ivan Imatrix <ivan@example.com>
           Depends: libc6, libssl3, libdbus-1-3, libsystemd0, libbrotli1, zlib1g, libzstd1, libgcc-s1
           Description: Folder and file comparison tool (local, SFTP, FTP, Git)
-           Mirror Mirror compares folders and files side by side, including
-           local folders, SFTP/FTP servers and read-only Git branches.
+           Mirror Mirror compares folders and files side by side: local
+           folders, SFTP/FTP servers and Git branches, including comparisons
+           between two branches saved as commits.
           EOF
           cat > "$DEB/DEBIAN/postinst" <<'DEB_POSTINST'
           #!/bin/sh

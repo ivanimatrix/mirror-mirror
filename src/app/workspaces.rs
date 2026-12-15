@@ -219,6 +219,7 @@ impl App {
         self.manage_prompt = None;
         self.remote_browse = None;
         self.branch_prompt = None;
+        self.branch_compare_prompt = None;
         for tree in [&mut self.tree_l, &mut self.tree_r] {
             tree.rows.clear();
             tree.expanded.clear();

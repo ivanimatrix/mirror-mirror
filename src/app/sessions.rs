@@ -91,7 +91,7 @@ impl App {
                 return;
             }
         };
-        // Si el lado estaba viendo una rama en solo lectura, se vuelve a abrir esa rama.
+        // Si el lado estaba viendo otra rama, se vuelve a abrir esa rama.
         let bl = match (&s.left_branch, &sl) {
             (Some(b), Spec::Local(dir)) => Some(Spec::Git {
                 dir: dir.clone(),
@@ -188,7 +188,7 @@ impl App {
                 ui.set_max_width(420.0);
                 if p.is_head {
                     ui.label(format!(
-                        "Este lado está viendo otra rama en solo lectura. ¿Volver a la carpeta de trabajo (rama «{}»)?",
+                        "Este lado está viendo otra rama. ¿Volver a la carpeta de trabajo (rama «{}»)?",
                         p.branch
                     ));
                     ui.horizontal(|ui| {
@@ -202,7 +202,7 @@ impl App {
                     return;
                 }
                 ui.label("¿Cómo quieres cargar esta rama?");
-                ui.label(RichText::new("- Ver en solo lectura: compara el contenido de la rama sin tocar tus archivos.").size(12.5));
+                ui.label(RichText::new("- Ver la rama: compara su contenido sin tocar tus archivos; las copias hacia ella se guardan como commits.").size(12.5));
                 ui.label(RichText::new("- Checkout: cambia los archivos de la carpeta a esa rama (git checkout).").size(12.5));
                 if p.dirty > 0 {
                     ui.label(
@@ -216,7 +216,7 @@ impl App {
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Ver en solo lectura").clicked() {
+                    if ui.button("Ver la rama").clicked() {
                         action = Some(BranchAction::Snapshot);
                     }
                     if ui.button("Hacer checkout").clicked() {

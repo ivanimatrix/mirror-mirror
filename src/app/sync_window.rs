@@ -20,8 +20,8 @@ impl App {
             p.step = 2;
             return;
         };
-        let can_l = spec_l.writable();
-        let can_r = spec_r.writable();
+        let can_l = spec_l.accepts_changes();
+        let can_r = spec_r.accepts_changes();
         let dark = ctx.style().visuals.dark_mode;
         let palette = crate::ui::palette_for(ctx);
         let card_bg = palette.bg_chrome;
@@ -49,6 +49,33 @@ impl App {
             || p.options.update_modified
             || p.options.delete_orphans
             || p.options.rename_moves;
+        let dst_branches: Vec<&str> = match p.options.mode {
+            SyncMode::LeftToRight => match spec_r {
+                Spec::Git { branch, .. } => vec![branch.as_str()],
+                _ => Vec::new(),
+            },
+            SyncMode::RightToLeft => match spec_l {
+                Spec::Git { branch, .. } => vec![branch.as_str()],
+                _ => Vec::new(),
+            },
+            SyncMode::Bidirectional => [spec_l, spec_r]
+                .into_iter()
+                .filter_map(|s| match s {
+                    Spec::Git { branch, .. } => Some(branch.as_str()),
+                    _ => None,
+                })
+                .collect(),
+        };
+        if !dst_branches.is_empty() && p.commit_message.trim().is_empty() {
+            p.commit_message = format!(
+                "Sincronizar cambios desde {src_desc} en {}",
+                dst_branches
+                    .iter()
+                    .map(|b| format!("«{b}»"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
 
         let mut close = false;
         let mut run_dry = false;
@@ -223,17 +250,16 @@ impl App {
                         );
                         if r.changed() || r2.changed() || r3.changed() {
                             p.plan = None;
+                            p.commit_message.clear();
                         }
                         if p.options.mode == SyncMode::Bidirectional {
                             ui.label(RichText::new("los conflictos se omiten").weak().size(10.0));
                         }
                         if !mode_ok {
                             ui.label(
-                                RichText::new(
-                                    "El destino no es escribible (rama de git en solo lectura)",
-                                )
-                                .color(warn_color(dark))
-                                .size(11.0),
+                                RichText::new("El destino no puede recibir cambios")
+                                    .color(warn_color(dark))
+                                    .size(11.0),
                             );
                         }
 
@@ -257,6 +283,22 @@ impl App {
                         );
                         if c1.changed() || c2.changed() || c3.changed() || c4.changed() {
                             p.plan = None;
+                        }
+                        if !dst_branches.is_empty() {
+                            ui.add_space(6.0);
+                            section_label(ui, "COMMIT EN LA RAMA");
+                            ui.label(
+                                RichText::new(
+                                    "Los cambios en la rama de destino se guardarán en un commit.",
+                                )
+                                .weak()
+                                .size(10.5),
+                            );
+                            ui.add(
+                                egui::TextEdit::singleline(&mut p.commit_message)
+                                    .desired_width(f32::INFINITY)
+                                    .hint_text("Mensaje del commit"),
+                            );
                         }
                         if !any_action {
                             ui.label(

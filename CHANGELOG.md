@@ -5,6 +5,28 @@ Todos los cambios relevantes de Mirror Mirror se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/)
 y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
+## [0.9.7] - 2026-12-14
+
+### Añadido
+
+- **Comparación entre ramas de git**:
+  - nuevo diálogo «Comparar ramas…» que valida que la carpeta sea un
+    repositorio y compara la misma carpeta en dos ramas locales;
+  - las ramas de git pueden recibir copias y sincronizaciones: todos los
+    cambios de una operación se agrupan en un único commit con mensaje
+    editable;
+  - si la rama de destino es la carpeta de trabajo, se rechaza la operación
+    cuando hay cambios sin confirmar y, si está limpia, se actualizan los
+    archivos tras confirmar.
+
+### Cambiado
+
+- Las ramas de git dejan de ser de solo lectura para copias y
+  sincronizaciones: los cambios se aplican como commits sin alterar la carpeta
+  de trabajo salvo que la rama sea la activa.
+- La versión pasa a `0.9.7` en `Cargo.toml`, `Cargo.lock`, la metadata de
+  empaquetado y los ejemplos de `PACKAGING.md`.
+
 ## [0.9.6] - 2026-12-14
 
 ### Añadido

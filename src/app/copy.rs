@@ -25,10 +25,8 @@ impl App {
             return Err("No hay ninguna comparación cargada".into());
         };
         let (src, dst) = if from_left { (sl, sr) } else { (sr, sl) };
-        if !dst.writable() {
-            return Err(
-                "El destino es una rama de git en solo lectura: no se puede modificar".into(),
-            );
+        if !dst.accepts_changes() {
+            return Err("El destino no puede recibir cambios".into());
         }
         let sel: Vec<&PathBuf> = self
             .selected
@@ -39,6 +37,14 @@ impl App {
         if sel.is_empty() {
             return Err("Selecciona algún archivo o carpeta".into());
         }
+        let commit_branch = match dst {
+            Spec::Git { branch, .. } => Some(branch.clone()),
+            _ => None,
+        };
+        let commit_message = commit_branch
+            .as_ref()
+            .map(|branch| format!("Aplicar diferencias desde {} en «{branch}»", src.describe()))
+            .unwrap_or_default();
         let mut plan = CopyPlan {
             from_left,
             items: vec![],
@@ -50,6 +56,8 @@ impl App {
             src: src.describe(),
             dst: dst.describe(),
             remote: src.is_remote() || dst.is_remote(),
+            commit_branch,
+            commit_message,
         };
         for e in &self.entries {
             // Incluye lo seleccionado y todo lo que cuelga de una carpeta seleccionada.
@@ -123,6 +131,7 @@ impl App {
                     files: 0,
                     dirs: 0,
                     errors: vec![],
+                    commits: vec![],
                 };
                 for it in &plan.items {
                     if cancel.load(Ordering::Relaxed) {
@@ -145,6 +154,15 @@ impl App {
                     progress.fetch_add(1, Ordering::Relaxed);
                     ctx.request_repaint();
                 }
+                match d.finish(&plan.commit_message) {
+                    Ok(Some(commit)) => rep.commits.push(commit),
+                    Ok(None) => {}
+                    Err(e) => {
+                        if rep.errors.len() < 20 {
+                            rep.errors.push(e);
+                        }
+                    }
+                }
                 Ok(OpOutcome::Copy(rep))
             };
             let _ = tx.send(run());
@@ -153,14 +171,14 @@ impl App {
     }
 
     pub(crate) fn copy_window(&mut self, ctx: &egui::Context) {
-        let Some(p) = self.copy_prompt.as_ref() else {
+        let Some(mut p) = self.copy_prompt.take() else {
             return;
         };
         let deep = self.deep;
         let (mut go, mut close) = (false, false);
         egui::Window::new("Copiar")
             .collapsible(false)
-            .fixed_size([500.0, 240.0])
+            .fixed_size([500.0, if p.commit_branch.is_some() { 360.0 } else { 240.0 }])
             .vscroll(true)
             .fade_in(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
@@ -198,9 +216,37 @@ impl App {
                             .size(11.5),
                     );
                 }
+                if let Some(branch) = &p.commit_branch {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "El destino es la rama «{branch}»: se creará un commit con estos cambios."
+                        ))
+                        .color(ui.visuals().selection.bg_fill)
+                        .size(12.5),
+                    );
+                    ui.label(RichText::new("Mensaje del commit:").weak().size(11.5));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut p.commit_message)
+                            .desired_width(460.0)
+                            .hint_text("Mensaje del commit"),
+                    );
+                    if p.commit_message.trim().is_empty() {
+                        ui.label(
+                            RichText::new("Escribe un mensaje para el commit.")
+                                .color(warn_color(ui.visuals().dark_mode))
+                                .size(11.5),
+                        );
+                    }
+                }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Copiar").clicked() {
+                    let commit_ok =
+                        p.commit_branch.is_none() || !p.commit_message.trim().is_empty();
+                    if ui
+                        .add_enabled(commit_ok, egui::Button::new("Copiar"))
+                        .clicked()
+                    {
                         go = true;
                     }
                     if ui.button("Cancelar").clicked() {
@@ -209,11 +255,11 @@ impl App {
                 });
             });
         if close {
-            self.copy_prompt = None;
+            // Ya se tomó el plan: no hay nada que restaurar.
         } else if go {
-            if let Some(p) = self.copy_prompt.take() {
-                self.start_copy(p, ctx);
-            }
+            self.start_copy(p, ctx);
+        } else {
+            self.copy_prompt = Some(p);
         }
     }
 }
