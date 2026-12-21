@@ -1,5 +1,44 @@
 use super::*;
+use crate::scan::Status;
+use std::collections::HashSet;
 // ───────────────────────────── Gestión de pestañas ─────────────────────────────
+
+/// Resultado de verificar el contenido de una pestaña recién cargada respecto
+/// a la fila de la comparación de carpetas.
+enum LoadedDiffState {
+    Unchanged,
+    Hide,
+    Update(Status, bool),
+}
+
+/// Clasifica el contenido ya cargado en el visor con las mismas reglas que la
+/// comparación de carpetas (EOL, salto final y exclusiones de cada lado).
+fn classify_loaded_diff(
+    d: &DiffView,
+    ex_l: &HashSet<String>,
+    ex_r: &HashSet<String>,
+) -> LoadedDiffState {
+    match crate::scan::classify_texts(d.buf_l.as_bytes(), d.buf_r.as_bytes(), ex_l, ex_r) {
+        None => LoadedDiffState::Hide,
+        Some((Status::Different, is_text)) => LoadedDiffState::Update(Status::Different, is_text),
+        Some((Status::EolOnly, _)) => LoadedDiffState::Update(Status::EolOnly, false),
+        Some(_) => {
+            // Los buffers normalizan LF/CRLF/CR a LF: si son iguales, los
+            // metadatos del archivo aún pueden delatar un cambio solo de EOL.
+            let eol_diff = match (&d.info_l, &d.info_r) {
+                (Some(a), Some(b)) => {
+                    a.eol.class() != b.eol.class() || a.final_newline != b.final_newline
+                }
+                _ => false,
+            };
+            if eol_diff {
+                LoadedDiffState::Update(Status::EolOnly, false)
+            } else {
+                LoadedDiffState::Unchanged
+            }
+        }
+    }
+}
 
 impl App {
     pub fn tab_index(&self, id: u64) -> Option<usize> {
@@ -106,6 +145,11 @@ impl App {
     pub fn poll_tabs(&mut self, ctx: &egui::Context) {
         let (all, context, hl) = (self.diff_show_all, self.diff_context, self.diff_highlight);
         let (wrap, semantic) = (self.diff_wrap, self.diff_semantic);
+        let spec_l = self.spec_l.clone();
+        let spec_r = self.spec_r.clone();
+        let excl_l = crate::scan::parse_text_exclusions(&self.text_exclusions_l);
+        let excl_r = crate::scan::parse_text_exclusions(&self.text_exclusions_r);
+        let mut loaded_entries: Vec<(PathBuf, LoadedDiffState)> = Vec::new();
         let mut repaint = false;
         for t in self.tabs.iter_mut() {
             match t.rx.as_ref().map(|rx| rx.try_recv()) {
@@ -119,6 +163,30 @@ impl App {
                     t.hl_done = false;
                     t.hl_rx = None;
                     t.reset_stamps();
+                    // Al abrir un archivo se verifica su contenido real: si la
+                    // comparación rápida remota no pudo hacerlo, actualiza la fila.
+                    if let Some(d) = t.diff.as_ref() {
+                        if d.note.is_none() && d.exists_l && d.exists_r && t.left.rel == t.right.rel
+                        {
+                            let exclusions = if spec_l.as_ref() == Some(&t.left.spec)
+                                && spec_r.as_ref() == Some(&t.right.spec)
+                            {
+                                Some((excl_l.clone(), excl_r.clone()))
+                            } else if spec_l.as_ref() == Some(&t.right.spec)
+                                && spec_r.as_ref() == Some(&t.left.spec)
+                            {
+                                Some((excl_r.clone(), excl_l.clone()))
+                            } else {
+                                None
+                            };
+                            if let Some((el, er)) = exclusions {
+                                let state = classify_loaded_diff(d, &el, &er);
+                                if !matches!(state, LoadedDiffState::Unchanged) {
+                                    loaded_entries.push((t.left.rel.clone(), state));
+                                }
+                            }
+                        }
+                    }
                 }
                 Some(Err(TryRecvError::Disconnected)) => {
                     t.diff = Some(DiffView::with_note("No se pudo cargar el archivo".into()));
@@ -147,6 +215,28 @@ impl App {
                         t.hl_done = true;
                     }
                     Err(TryRecvError::Empty) => {}
+                }
+            }
+        }
+        for (rel, state) in loaded_entries {
+            match state {
+                LoadedDiffState::Unchanged => {}
+                LoadedDiffState::Hide => self.remove_entry(&rel),
+                LoadedDiffState::Update(status, text_diff) => {
+                    let Some(idx) = self.entries.iter().position(|e| e.rel == rel) else {
+                        continue;
+                    };
+                    let e = &self.entries[idx];
+                    if e.is_dir || e.left.is_none() || e.right.is_none() {
+                        continue;
+                    }
+                    if e.status == status && e.text_diff == text_diff {
+                        continue;
+                    }
+                    let mut updated = e.clone();
+                    updated.status = status;
+                    updated.text_diff = text_diff;
+                    self.apply_entry_update(true, updated);
                 }
             }
         }

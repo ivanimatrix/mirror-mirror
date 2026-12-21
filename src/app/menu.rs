@@ -147,6 +147,15 @@ impl App {
                     cancel = true;
                 }
                 ui.spinner();
+                // Progreso de la verificación remota en segundo plano.
+                let pending = self.entries.iter().filter(|e| e.pending).count();
+                if self.scanning && pending > 0 {
+                    ui.label(
+                        RichText::new(format!("Verificando contenido: {pending} pendientes"))
+                            .size(11.0)
+                            .color(palette.text_secondary),
+                    );
+                }
             }
             if ui.add_enabled(!busy, egui::Button::new("Intercambiar")).clicked() {
                 self.swap_sides();
@@ -208,11 +217,28 @@ impl App {
                 ui.checkbox(&mut self.meta_check, "Metadatos").on_hover_text(
                     "Detectar diferencias de metadatos: marca con otro color y otro icono los archivos que tienen el mismo contenido pero distinta\nfecha o permisos, y los que solo difieren en saltos de línea. Aplica a la siguiente comparación.",
                 );
-                ui.checkbox(&mut self.deep, "Contenido remoto")
+                let excl_count_l = crate::scan::parse_text_exclusions(&self.text_exclusions_l).len() + self.diff_exclusions_l.len();
+                let excl_count_r = crate::scan::parse_text_exclusions(&self.text_exclusions_r).len() + self.diff_exclusions_r.len();
+                let total_excl = excl_count_l + excl_count_r;
+                let excluded_count = self.entries.iter().filter(|e| e.excluded).count();
+                let label = if total_excl == 0 {
+                    "Exclusiones…".to_string()
+                } else if excluded_count > 0 {
+                    format!("Exclusiones ({total_excl}) · {excluded_count} filtrados…")
+                } else {
+                    format!("Exclusiones ({total_excl})…")
+                };
+                if ui
+                    .button(label)
                     .on_hover_text(
-                        "Verificar contenido remoto: con servidores remotos se compara por tamaño. Activa esto para descargar \
-                         los archivos de igual tamaño y comparar su contenido (más lento).",
-                    );
+                        "Oculta los archivos cuya única diferencia de contenido sea uno de los textos indicados \
+                         o cuyas diferencias coincidan con los criterios por diferencias. \
+                         Cada panel tiene sus propias exclusiones.",
+                    )
+                    .clicked()
+                {
+                    self.text_exclusions_open = true;
+                }
             }
         });
         // Borde inferior de la fila (1 px): se ancla al contenido de la barra,

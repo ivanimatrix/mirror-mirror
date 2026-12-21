@@ -74,6 +74,16 @@ pub struct Session {
     pub deep: bool,
     #[serde(default = "default_true")]
     pub meta_check: bool,
+    /// Textos literales (uno por línea) cuya única diferencia se oculta al comparar carpetas, por panel.
+    #[serde(default)]
+    pub text_exclusions_l: String,
+    #[serde(default)]
+    pub text_exclusions_r: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Exclusiones basadas en diferencias detectadas, con patrón y tipo (literal/regex), por panel.
+    pub diff_exclusions_l: Vec<crate::workspace::DiffExclusion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diff_exclusions_r: Vec<crate::workspace::DiffExclusion>,
     /// Oculta en la vista los archivos que ignora el .gitignore de cada lado.
     #[serde(default)]
     pub hide_gitignore_l: bool,

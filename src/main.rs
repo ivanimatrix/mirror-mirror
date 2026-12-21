@@ -4,7 +4,6 @@ mod analysis;
 mod app;
 mod dbcompare;
 mod diffview;
-mod gitinfo;
 mod help;
 mod hex_diff;
 mod image_diff;
@@ -15,7 +14,7 @@ pub use mirror_mirror::vault;
 pub use mirror_mirror::workspace;
 pub use mirror_mirror::{fsio, ssh};
 mod preferences;
-pub use mirror_mirror::profiles;
+pub use mirror_mirror::{gitinfo, profiles, ssh::HostKeyInfo};
 mod csv_table;
 mod remote;
 mod scan;
@@ -27,11 +26,11 @@ mod tabs;
 mod treeview;
 mod update;
 
-use gitinfo::GitInfo;
+use crate::gitinfo::GitInfo;
 use icons::{icon_button, menu_icon_item, paint_icon, Icon};
 use profiles::{Profile, Session};
 use remote::{Auth, ConnInfo, Fs, Spec, CANCELLED};
-use scan::{Entry, Meta, Status};
+use scan::{Entry, Meta, ScanMsg, Status};
 use sites::{SessionEditor, SiteEditor};
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
@@ -71,7 +70,7 @@ struct App {
     content_only: bool,
     deep: bool,
     scanning: bool,
-    rx: Option<Receiver<Result<ScanResult, String>>>,
+    rx: Option<Receiver<ScanMsg>>,
     selected: BTreeSet<usize>,
     /// Última fila pulsada en la tabla, para seleccionar rangos con Mayús.
     last_clicked: Option<usize>,
@@ -121,6 +120,15 @@ struct App {
     diff_semantic: bool,
     /// Detectar archivos que solo difieren en metadatos o saltos de línea.
     meta_check: bool,
+    /// Textos literales (uno por línea) cuya única diferencia se oculta en la
+    /// comparación de carpetas, independientes para cada panel.
+    text_exclusions_l: String,
+    text_exclusions_r: String,
+    /// Exclusiones basadas en diferencias detectadas, con patrón y tipo (literal/regex), por panel.
+    diff_exclusions_l: Vec<crate::workspace::DiffExclusion>,
+    diff_exclusions_r: Vec<crate::workspace::DiffExclusion>,
+    /// Ventana de edición de las exclusiones de texto y diferencias.
+    text_exclusions_open: bool,
     /// Carpetas contraídas en la tabla de comparación.
     collapsed: HashSet<PathBuf>,
     /// Al terminar la próxima comparación, plegar todas las carpetas.

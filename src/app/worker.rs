@@ -34,86 +34,152 @@ impl App {
         self.msg = "Conectando y comparando…".into();
         let deep = self.deep;
         let meta_check = self.meta_check;
+        let exclusions_l = crate::scan::parse_text_exclusions(&self.text_exclusions_l);
+        let exclusions_r = crate::scan::parse_text_exclusions(&self.text_exclusions_r);
+        let diff_exclusions_l = self.diff_exclusions_l.clone();
+        let diff_exclusions_r = self.diff_exclusions_r.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let run = || -> Result<ScanResult, String> {
-                // Conecta los dos lados en paralelo (el handshake remoto puede ser lento).
-                let (fl, fr) = std::thread::scope(|s| {
-                    let hl = s.spawn(|| remote::connect(&sl));
-                    let hr = s.spawn(|| remote::connect(&sr));
-                    (
-                        hl.join()
-                            .unwrap_or_else(|_| Err("Falló la conexión izquierda".into())),
-                        hr.join()
-                            .unwrap_or_else(|_| Err("Falló la conexión derecha".into())),
-                    )
-                });
-                let mut fl = fl.map_err(|e| format!("Izquierda: {e}"))?;
-                let mut fr = fr.map_err(|e| format!("Derecha: {e}"))?;
-                let entries = scan::compare(&mut *fl, &mut *fr, deep, meta_check, &cancel)?;
-                Ok(ScanResult {
-                    entries,
-                    git_l: git_for(&sl),
-                    git_r: git_for(&sr),
-                })
+            // Conecta los dos lados en paralelo (el handshake remoto puede ser lento).
+            let (fl, fr) = std::thread::scope(|s| {
+                let hl = s.spawn(|| remote::connect(&sl));
+                let hr = s.spawn(|| remote::connect(&sr));
+                (
+                    hl.join()
+                        .unwrap_or_else(|_| Err("Falló la conexión izquierda".into())),
+                    hr.join()
+                        .unwrap_or_else(|_| Err("Falló la conexión derecha".into())),
+                )
+            });
+            let result = match (fl, fr) {
+                (Ok(fl), Ok(fr)) => {
+                    let mut fl = fl;
+                    let mut fr = fr;
+                    let entries = scan::compare_with_progressive(
+                        &mut *fl,
+                        &mut *fr,
+                        deep,
+                        meta_check,
+                        &exclusions_l,
+                        &exclusions_r,
+                        &diff_exclusions_l,
+                        &diff_exclusions_r,
+                        &cancel,
+                        tx.clone(),
+                    );
+
+                    // Convert Result<Vec<Entry>, String> to ScanResult
+                    let result = entries.map(|entries| ScanResult {
+                        entries,
+                        git_l: git_for(&sl),
+                        git_r: git_for(&sr),
+                    });
+
+                    // Send Done message (progressive scan already sent Listed/Verified messages if needed)
+                    if let Ok(res) = &result {
+                        let _ = tx.send(ScanMsg::Done(res.clone()));
+                    }
+                    result
+                }
+                (Err(e), _) => Err(format!("Izquierda: {e}")),
+                (_, Err(e)) => Err(format!("Derecha: {e}")),
             };
-            let _ = tx.send(run());
+
+            // Handle error case - send Error message
+            if let Err(e) = &result {
+                let _ = tx.send(ScanMsg::Error(e.clone()));
+            }
+
             ctx.request_repaint();
         });
     }
 
     pub(crate) fn poll(&mut self, ctx: &egui::Context) {
         self.poll_entry_updates();
-        let got = self.rx.as_ref().and_then(|rx| rx.try_recv().ok());
-        if let Some(res) = got {
-            self.scanning = false;
-            self.rx = None;
-            match res {
-                Ok(res) => {
-                    if let Some((l, r)) = self.pending.take() {
-                        self.spec_l = Some(l);
-                        self.spec_r = Some(r);
+
+        // Handle progressive scan messages
+        while let Some(rx) = self.rx.as_mut() {
+            match rx.try_recv() {
+                Ok(msg) => {
+                    match msg {
+                        ScanMsg::Listed(entries) => {
+                            // Initial listing received - show immediately without badges
+                            self.scanning = true;
+                            self.entries = entries;
+                            self.entries_version = self.entries_version.wrapping_add(1);
+                            self.content_cache = None;
+                            self.msg = "Listado recibido, verificando contenido…".into();
+                            self.fill_trees_from_entries();
+                            self.tree_mode = false; // Fixed: align folders immediately upon listing
+                            ctx.request_repaint();
+                        }
+                        ScanMsg::Verified { idx, entry } => {
+                            // Single file verification completed
+                            if idx < self.entries.len() {
+                                self.entries[idx] = entry;
+                                self.entries_version = self.entries_version.wrapping_add(1);
+                                self.content_cache = None;
+                                ctx.request_repaint();
+                            }
+                        }
+                        ScanMsg::Done(res) => {
+                            // Final result with git info
+                            self.scanning = false;
+                            self.rx = None;
+                            if let Some((l, r)) = self.pending.take() {
+                                self.spec_l = Some(l);
+                                self.spec_r = Some(r);
+                            }
+                            let n = res
+                                .entries
+                                .iter()
+                                .filter(|e| !e.is_dir && e.status != Status::Same)
+                                .count();
+                            let pre = std::mem::take(&mut self.carry_msg);
+                            self.msg =
+                                format!("{pre}Comparación terminada: {n} archivos con diferencias");
+                            self.entries = res.entries;
+                            self.entries_version = self.entries_version.wrapping_add(1);
+                            self.content_cache = None;
+                            self.git_l = res.git_l;
+                            self.git_r = res.git_r;
+                            // Vista inicial plegada: solo se muestran las raíces.
+                            if self.collapse_next {
+                                self.collapsed = self
+                                    .entries
+                                    .iter()
+                                    .filter(|e| e.is_dir)
+                                    .map(|e| e.rel.clone())
+                                    .collect();
+                                self.collapse_next = false;
+                            }
+                            self.fill_trees_from_entries();
+                            self.tree_mode = false;
+                            ctx.request_repaint();
+                        }
+                        ScanMsg::Error(e) => {
+                            self.scanning = false;
+                            self.rx = None;
+                            if let Some((host, port, message)) = remote::parse_host_key_mismatch(&e)
+                            {
+                                self.host_key_prompt = Some((host, port));
+                                self.msg = message;
+                            } else if let Some(info) = crate::ssh::parse_host_key_approval(&e) {
+                                self.msg = info.prompt_message();
+                                self.host_key_approval = Some(info);
+                            } else {
+                                self.pending = None;
+                                self.msg = format!("Error: {e}");
+                            }
+                            ctx.request_repaint();
+                        }
                     }
-                    let n = res
-                        .entries
-                        .iter()
-                        .filter(|e| !e.is_dir && e.status != Status::Same)
-                        .count();
-                    let pre = std::mem::take(&mut self.carry_msg);
-                    self.msg = format!("{pre}Comparación terminada: {n} archivos con diferencias");
-                    self.entries = res.entries;
-                    self.entries_version = self.entries_version.wrapping_add(1);
-                    self.content_cache = None;
-                    self.git_l = res.git_l;
-                    self.git_r = res.git_r;
-                    // Vista inicial plegada: solo se muestran las raíces.
-                    if self.collapse_next {
-                        self.collapsed = self
-                            .entries
-                            .iter()
-                            .filter(|e| e.is_dir)
-                            .map(|e| e.rel.clone())
-                            .collect();
-                        self.collapse_next = false;
-                    }
-                    self.fill_trees_from_entries();
-                    self.tree_mode = false;
                 }
-                Err(e) => {
-                    if let Some((host, port, message)) = remote::parse_host_key_mismatch(&e) {
-                        // Se conserva `pending` para reintentar exactamente la
-                        // misma conexión después de actualizar la clave.
-                        self.host_key_prompt = Some((host, port));
-                        self.msg = message;
-                    } else if let Some(info) = crate::ssh::parse_host_key_approval(&e) {
-                        // Se conserva `pending`: al confiar en esta huella se
-                        // reintenta la misma conexión.
-                        self.msg = info.prompt_message();
-                        self.host_key_approval = Some(info);
-                    } else {
-                        self.pending = None;
-                        self.msg = format!("Error: {e}");
-                    }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.scanning = false;
+                    self.rx = None;
+                    break;
                 }
             }
         }

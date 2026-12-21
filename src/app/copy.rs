@@ -174,7 +174,6 @@ impl App {
         let Some(mut p) = self.copy_prompt.take() else {
             return;
         };
-        let deep = self.deep;
         let (mut go, mut close) = (false, false);
         egui::Window::new("Copiar")
             .collapsible(false)
@@ -207,13 +206,6 @@ impl App {
                         RichText::new("Atención: los archivos reemplazados se sobrescriben y no se pueden recuperar.")
                             .color(warn_color(ui.visuals().dark_mode))
                             .size(12.5),
-                    );
-                }
-                if p.remote && !deep {
-                    ui.label(
-                        RichText::new("Con servidores remotos «idéntico» se decidió por tamaño. Activa «Verificar contenido remoto» y refresca si dudas.")
-                            .weak()
-                            .size(11.5),
                     );
                 }
                 if let Some(branch) = &p.commit_branch {

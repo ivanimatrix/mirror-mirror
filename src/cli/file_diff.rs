@@ -102,7 +102,17 @@ fn compare_directories(args: &DiffArgs) -> Result<FileReport, String> {
     let mut left = remote::connect(&Spec::Local(args.left.clone()))?;
     let mut right = remote::connect(&Spec::Local(args.right.clone()))?;
     let cancel = AtomicBool::new(false);
-    let mut entries = scan::compare(&mut *left, &mut *right, false, false, &cancel)?;
+    let mut entries = scan::compare(
+        &mut *left,
+        &mut *right,
+        false,
+        false,
+        &std::collections::HashSet::new(),
+        &std::collections::HashSet::new(),
+        &[],
+        &[],
+        &cancel,
+    )?;
 
     if args.semantic {
         apply_semantic(&mut entries, &args.left, &args.right);
@@ -149,8 +159,11 @@ fn compare_files(args: &DiffArgs) -> Result<FileReport, String> {
             mode: None,
         }),
         status,
+        text_diff: status == Status::Different,
         has_diff: status != Status::Same,
         relocation: None,
+        pending: false,
+        excluded: false,
     };
 
     Ok(build_report(args, vec![entry]))
@@ -225,6 +238,7 @@ fn apply_semantic(entries: &mut [Entry], left_root: &Path, right_root: &Path) {
         let right = right_root.join(&entry.rel);
         if semantic_equal(&left, &right) == Some(true) {
             entry.status = Status::Same;
+            entry.text_diff = false;
         }
     }
 }

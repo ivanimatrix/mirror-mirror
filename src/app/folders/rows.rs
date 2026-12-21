@@ -50,9 +50,10 @@ impl App {
                             RowFilter::RightOnly => e.status == Status::RightOnly,
                             RowFilter::Conflict => e.status == Status::Different,
                         };
+                        let excluded_ok = !e.excluded;
                         let query_ok =
                             q.is_empty() || e.rel.to_string_lossy().to_lowercase().contains(&q);
-                        filter_ok && query_ok
+                        filter_ok && excluded_ok && query_ok
                     })
                     .collect();
                 let max_depth = self.entries.iter().map(|e| e.depth).max().unwrap_or(0);
@@ -83,6 +84,13 @@ impl App {
                     hide_below = None;
                 }
                 if filtering && !keep[i] {
+                    continue;
+                }
+                // Ocultar archivos excluidos por diferencias
+                if e.excluded {
+                    if e.is_dir {
+                        hide_below = Some(e.depth);
+                    }
                     continue;
                 }
                 if crate::treeview::hidden_by_gitignore(e, gi_l, hide_gi_l, gi_r, hide_gi_r) {
@@ -378,9 +386,16 @@ impl App {
                         p.galley(pos2(dr.left() + 4.0, cy - dg.size().y / 2.0), dg, dim);
                     }
 
-                    // Insignia de estado central (M, +, -, =).
+                    // Insignia de estado central (M!, M, +, -, =).
                     crate::status_letter_badge(
-                        &p, badge_rect, e.status, e.has_diff, &palette, true,
+                        &p,
+                        badge_rect,
+                        e.status,
+                        e.text_diff,
+                        e.has_diff,
+                        &palette,
+                        true,
+                        e.pending,
                     );
 
                     // Canal de acción rápida (48 px): → copiar a la derecha,

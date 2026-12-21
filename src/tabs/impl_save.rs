@@ -176,12 +176,8 @@ impl App {
     /// Obtiene el nombre de la rama HEAD actual para un origen.
     fn get_head_branch(&self, spec: &Spec) -> String {
         match spec {
-            Spec::Local(dir) => {
-                crate::gitinfo::current_branch(dir)
-            }
-            Spec::Git { dir, .. } => {
-                crate::gitinfo::current_branch(dir)
-            }
+            Spec::Local(dir) => crate::gitinfo::current_branch(dir),
+            Spec::Git { dir, .. } => crate::gitinfo::current_branch(dir),
             _ => String::new(),
         }
     }

@@ -35,6 +35,10 @@ impl App {
             content_only: self.content_only,
             deep: self.deep,
             meta_check: self.meta_check,
+            text_exclusions_l: self.text_exclusions_l.clone(),
+            text_exclusions_r: self.text_exclusions_r.clone(),
+            diff_exclusions_l: self.diff_exclusions_l.clone(),
+            diff_exclusions_r: self.diff_exclusions_r.clone(),
             hide_gitignore_l: self.tree_l.hide_gitignored,
             hide_gitignore_r: self.tree_r.hide_gitignored,
             saved_at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
@@ -73,6 +77,8 @@ impl App {
         self.content_only = s.content_only;
         self.deep = s.deep;
         self.meta_check = s.meta_check;
+        self.text_exclusions_l = s.text_exclusions_l.clone();
+        self.text_exclusions_r = s.text_exclusions_r.clone();
         self.tree_l.hide_gitignored = s.hide_gitignore_l;
         self.tree_r.hide_gitignored = s.hide_gitignore_r;
         self.session_name = s.name.clone();

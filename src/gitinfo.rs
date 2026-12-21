@@ -2,6 +2,7 @@ use git2::{BranchType, Repository, StatusOptions};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Debug)]
 pub struct Branch {
     pub name: String,
     pub is_head: bool,
@@ -10,6 +11,7 @@ pub struct Branch {
     pub ahead_behind: Option<(usize, usize)>,
 }
 
+#[derive(Clone, Debug)]
 pub struct GitInfo {
     pub root: PathBuf,
     pub head: String,

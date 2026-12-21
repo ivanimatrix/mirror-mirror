@@ -19,6 +19,10 @@ fn compare_dirs(left: &Path, right: &Path, deep: bool, meta_check: bool) -> Vec<
         right_fs.as_mut(),
         deep,
         meta_check,
+        &std::collections::HashSet::new(),
+        &std::collections::HashSet::new(),
+        &[],
+        &[],
         &AtomicBool::new(false),
     )
     .expect("comparar carpetas")
@@ -122,6 +126,9 @@ fn detecta_diferencias_solo_de_saltos_de_linea() {
     write(left.path(), "cr.txt", b"uno\ndos\ntres\n");
     write(right.path(), "cr.txt", b"uno\rdos\rtres\r");
 
+    write(left.path(), "final.txt", b"uno\ndos\ntres\n");
+    write(right.path(), "final.txt", b"uno\ndos\ntres");
+
     write(left.path(), "contenido.txt", b"uno\ndos\ntres\n");
     write(right.path(), "contenido.txt", b"uno\ndos\ncuatro\n");
 
@@ -130,6 +137,8 @@ fn detecta_diferencias_solo_de_saltos_de_linea() {
     // `lf.txt` solo cambia LF -> CRLF; `cr.txt` solo cambia LF -> CR.
     assert_eq!(status_of(&entries, "lf.txt"), Status::EolOnly);
     assert_eq!(status_of(&entries, "cr.txt"), Status::EolOnly);
+    // Solo cambia el salto de línea final.
+    assert_eq!(status_of(&entries, "final.txt"), Status::EolOnly);
     assert_eq!(status_of(&entries, "contenido.txt"), Status::Different);
 }
 

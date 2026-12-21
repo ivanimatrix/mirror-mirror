@@ -97,8 +97,11 @@ fn ui_modo_arbol_se_muestra_tras_una_comparacion_previa() {
         left: Some(Meta::default()),
         right: Some(Meta::default()),
         status: Status::Same,
+        text_diff: false,
         has_diff: false,
         relocation: None,
+        pending: false,
+        excluded: false,
     }];
     // El usuario acaba de elegir "Este equipo" y se listó otra carpeta.
     app.tree_mode = true;
@@ -182,6 +185,64 @@ fn ui_enlace_entre_paneles_del_arbol() {
         "el clic en un lado debe enlazar y desplazar el contraparte"
     );
     assert!(app.tree_selected.contains(&PathBuf::from("a.txt")));
+}
+
+#[test]
+fn listado_de_arbol_expande_carpetas_antes_de_comparar() {
+    use super::egui;
+    let dir = tempfile::tempdir().expect("carpeta temporal");
+    std::fs::create_dir_all(dir.path().join("sub")).unwrap();
+    std::fs::write(dir.path().join("sub/archivo.txt"), b"hola").unwrap();
+
+    let mut app = super::App::new();
+    app.cfg_l.path = dir.path().display().to_string();
+    let ctx = egui::Context::default();
+    super::install_fonts(&ctx);
+    app.list_side(true, &ctx);
+
+    let wait = |app: &mut super::App, pred: &dyn Fn(&super::App) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !pred(app) && std::time::Instant::now() < deadline {
+            app.poll_trees();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        app.poll_trees();
+    };
+    wait(&mut app, &|a| !a.tree_l.rows.is_empty());
+    assert!(
+        app.tree_l
+            .rows
+            .iter()
+            .any(|r| r.rel == std::path::Path::new("sub") && r.is_dir),
+        "la raíz debe listarse en segundo plano"
+    );
+    assert!(app.spec_l.is_none(), "aún no hay comparación");
+    assert!(
+        app.tree_l.loader.is_some(),
+        "el listado debe conservar un cargador reutilizable"
+    );
+
+    // Desplegar «sub» antes de comparar debe cargar su contenido con el mismo
+    // cargador (sin depender de spec_l y sin reconectar).
+    app.tree_l.expanded.insert(PathBuf::from("sub"));
+    ui_render(&mut app, &ctx, vec![], egui::Modifiers::default(), false);
+    wait(&mut app, &|a| {
+        a.tree_l
+            .rows
+            .iter()
+            .any(|r| r.rel == std::path::Path::new("sub/archivo.txt"))
+    });
+    assert!(
+        app.tree_l
+            .rows
+            .iter()
+            .any(|r| r.rel == std::path::Path::new("sub/archivo.txt")),
+        "al desplegar debe cargarse el hijo de la carpeta"
+    );
+    assert!(
+        app.tree_l.loader.is_some(),
+        "la conexión del cargador se mantiene entre expansiones"
+    );
 }
 
 #[test]

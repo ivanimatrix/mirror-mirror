@@ -17,8 +17,11 @@ pub(super) fn entry(
         left,
         right,
         status,
+        text_diff: !is_dir && status == Status::Different,
         has_diff: status != Status::Same,
         relocation: None,
+        pending: false,
+        excluded: false,
     }
 }
 

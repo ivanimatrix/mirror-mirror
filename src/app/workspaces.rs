@@ -44,6 +44,10 @@ impl App {
                 content_only: self.content_only,
                 deep: self.deep,
                 meta_check: self.meta_check,
+                text_exclusions_l: self.text_exclusions_l.clone(),
+                text_exclusions_r: self.text_exclusions_r.clone(),
+                diff_exclusions_l: self.diff_exclusions_l.clone(),
+                diff_exclusions_r: self.diff_exclusions_r.clone(),
                 hide_gitignore_l: self.tree_l.hide_gitignored,
                 hide_gitignore_r: self.tree_r.hide_gitignored,
                 tree_only_diff: self.tree_only_diff,
@@ -152,6 +156,10 @@ impl App {
             content_only,
             deep,
             meta_check,
+            text_exclusions_l,
+            text_exclusions_r,
+            diff_exclusions_l,
+            diff_exclusions_r,
             hide_gitignore_l,
             hide_gitignore_r,
             tree_only_diff,
@@ -166,6 +174,10 @@ impl App {
         self.content_only = content_only;
         self.deep = deep;
         self.meta_check = meta_check;
+        self.text_exclusions_l = text_exclusions_l;
+        self.text_exclusions_r = text_exclusions_r;
+        self.diff_exclusions_l = diff_exclusions_l;
+        self.diff_exclusions_r = diff_exclusions_r;
         self.tree_l.hide_gitignored = hide_gitignore_l;
         self.tree_r.hide_gitignored = hide_gitignore_r;
         self.tree_only_diff = tree_only_diff;

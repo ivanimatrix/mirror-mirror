@@ -14,6 +14,22 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
   sin abandonar la comparación. Si hay cambios sin confirmar que se
   sobrescribirían, el checkout no toca nada y se muestra el motivo.
 
+- **Exclusiones avanzadas (por diferencias)**:
+  - nueva sección en *Exclusiones* para definir patrones literales o
+    expresiones regulares que se aplican por lado (izquierda/derecha);
+  - archivos donde **todas** las diferencias coinciden con los patrones
+    configurados se ocultan de la comparación;
+  - botones *«+ Añadir criterio»* y *«Limpiar todos»* para gestionar las
+    reglas, con contadores visuales de criterios activos;
+  - ventana de exclusiones reordenada con mejor alineación, distancia entre
+    elementos y botones consistentes con el resto de la interfaz.
+
+### Corregido
+
+- Alineación y espaciado del panel de exclusiones: los botones, campos y
+  contadores ahora están correctamente alineados sin solapamientos,
+  y el diseño respeta el patrón modal estándar de la aplicación.
+
 ## [0.9.7] - 2026-12-14
 
 ### Añadido

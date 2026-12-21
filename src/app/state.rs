@@ -115,6 +115,11 @@ impl App {
             diff_wrap: false,
             diff_semantic: false,
             meta_check: true,
+            text_exclusions_l: String::new(),
+            text_exclusions_r: String::new(),
+            diff_exclusions_l: Vec::new(),
+            diff_exclusions_r: Vec::new(),
+            text_exclusions_open: false,
             collapsed: HashSet::new(),
             collapse_next: true,
             diff_side: DiffSide::default(),
@@ -463,8 +468,11 @@ impl App {
         let rel = file.rel.clone();
         let saved_spec = file.spec.clone();
         let version = self.entries_version;
-        let deep = self.deep;
         let meta_check = self.meta_check;
+        let exclusions_l = crate::scan::parse_text_exclusions(&self.text_exclusions_l);
+        let exclusions_r = crate::scan::parse_text_exclusions(&self.text_exclusions_r);
+        let diff_exclusions_l = self.diff_exclusions_l.clone();
+        let diff_exclusions_r = self.diff_exclusions_r.clone();
         let tx = self.entry_tx.clone();
         let ctx = ctx.clone();
 
@@ -483,6 +491,7 @@ impl App {
         std::thread::spawn(move || {
             let update = if let Some(other) = other {
                 // Fila de la comparación: se coteja el archivo con el otro lado.
+                // La verificación remota ahora siempre descarga y compara contenido (deep = true).
                 (|| -> Result<crate::EntryUpdate, String> {
                     let mut saved = crate::remote::connect(&saved_spec)?;
                     let mut other = crate::remote::connect(&other)?;
@@ -492,8 +501,12 @@ impl App {
                             &mut *other,
                             &rel,
                             true,
-                            deep,
+                            true,
                             meta_check,
+                            &exclusions_l,
+                            &exclusions_r,
+                            &diff_exclusions_l,
+                            &diff_exclusions_r,
                         )?
                     } else {
                         crate::scan::compare_entry(
@@ -501,11 +514,15 @@ impl App {
                             &mut *saved,
                             &rel,
                             false,
-                            deep,
+                            true,
                             meta_check,
+                            &exclusions_r,
+                            &exclusions_l,
+                            &diff_exclusions_r,
+                            &diff_exclusions_l,
                         )?
                     };
-                    Ok(crate::EntryUpdate::Compared(entry))
+                    Ok(crate::EntryUpdate::Compared { rel, entry })
                 })()
             } else {
                 // Fila del listado de árbol: basta con los metadatos del archivo.
@@ -537,13 +554,15 @@ impl App {
     pub(crate) fn poll_entry_updates(&mut self) {
         while let Ok(msg) = self.entry_rx.try_recv() {
             match msg.update {
-                Ok(crate::EntryUpdate::Compared(entry)) => {
+                Ok(crate::EntryUpdate::Compared { rel, entry }) => {
                     // Un escaneo completo pudo reemplazar la lista entretanto.
                     if msg.version != self.entries_version {
                         continue;
                     }
-                    if let Some(entry) = entry {
-                        self.apply_entry_update(msg.side, entry);
+                    match entry {
+                        Some(entry) => self.apply_entry_update(msg.side, entry),
+                        // Ya no existe o quedó oculta por las exclusiones de texto.
+                        None => self.remove_entry(&rel),
                     }
                 }
                 Ok(crate::EntryUpdate::TreeRow { rel, meta }) => {
@@ -594,6 +613,8 @@ impl App {
         self.entries[idx].right = entry.right;
         self.entries[idx].is_dir = is_dir;
         self.entries[idx].status = status;
+        self.entries[idx].text_diff = entry.text_diff;
+        self.entries[idx].excluded = entry.excluded;
         let children_diff = is_dir
             && self
                 .entries
@@ -632,6 +653,45 @@ impl App {
             }
         }
         // El filtro «Solo contenido» se recalcula de forma perezosa en memoria.
+        self.content_cache = None;
+    }
+
+    /// Quita una fila que ya no debe mostrarse (archivo eliminado o excluido
+    /// por el filtro de texto) y actualiza las carpetas padre.
+    pub(crate) fn remove_entry(&mut self, rel: &std::path::Path) {
+        let Some(pos) = self.entries.iter().position(|e| e.rel == rel) else {
+            return;
+        };
+        self.entries.remove(pos);
+        self.selected = self
+            .selected
+            .iter()
+            .filter_map(|&i| match i.cmp(&pos) {
+                std::cmp::Ordering::Less => Some(i),
+                std::cmp::Ordering::Equal => None,
+                std::cmp::Ordering::Greater => Some(i - 1),
+            })
+            .collect();
+        self.last_clicked = self.last_clicked.and_then(|i| match i.cmp(&pos) {
+            std::cmp::Ordering::Less => Some(i),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(i - 1),
+        });
+        let mut parent = rel.parent();
+        while let Some(p) = parent {
+            if p.as_os_str().is_empty() {
+                break;
+            }
+            if let Some(i) = self.entries.iter().position(|e| e.rel == p) {
+                let has = self.entries[i].status != Status::Same
+                    || self
+                        .entries
+                        .iter()
+                        .any(|e| e.rel != p && e.rel.starts_with(p) && e.status != Status::Same);
+                self.entries[i].has_diff = has;
+            }
+            parent = p.parent();
+        }
         self.content_cache = None;
     }
 }

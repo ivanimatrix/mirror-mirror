@@ -12,7 +12,8 @@ use crate::profiles::Profile;
 use crate::remote::{self, Spec};
 use crate::scan;
 use crate::{
-    fmt_time, human, warn_color, App, BranchMismatchPrompt, OpKind, OpOutcome, SavePrompt, SaveRecord, COPY_MAX,
+    fmt_time, human, warn_color, App, BranchMismatchPrompt, OpKind, OpOutcome, SavePrompt,
+    SaveRecord, COPY_MAX,
 };
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, TextStyle, Ui,

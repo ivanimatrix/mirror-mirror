@@ -137,6 +137,10 @@ fn compara_la_misma_carpeta_entre_dos_ramas() {
         right.as_mut(),
         true,
         false,
+        &std::collections::HashSet::new(),
+        &std::collections::HashSet::new(),
+        &[],
+        &[],
         &AtomicBool::new(false),
     )
     .expect("comparar ramas");
@@ -230,6 +234,10 @@ fn la_comparacion_para_en_subcarpetas_del_repositorio() {
         right.as_mut(),
         true,
         false,
+        &std::collections::HashSet::new(),
+        &std::collections::HashSet::new(),
+        &[],
+        &[],
         &AtomicBool::new(false),
     )
     .expect("comparar subcarpetas");

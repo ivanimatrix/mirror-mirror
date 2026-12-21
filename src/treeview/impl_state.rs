@@ -1,5 +1,82 @@
 use super::*;
+
+/// Hilo de un lado que mantiene una conexión abierta y lista carpetas bajo
+/// demanda. Reutiliza el mismo `Fs` (y por tanto la sesión SSH/SFTP) para todas
+/// las expansiones, en vez de reconectar por cada carpeta.
+fn tree_loader_loop(
+    left: bool,
+    spec: remote::Spec,
+    rx: std::sync::mpsc::Receiver<TreeReq>,
+    tx: std::sync::mpsc::Sender<TreeMsg>,
+    ctx: egui::Context,
+) {
+    let mut fs: Option<Box<dyn remote::Fs>> = None;
+    while let Ok(req) = rx.recv() {
+        if fs.is_none() {
+            match remote::connect(&spec) {
+                Ok(f) => fs = Some(f),
+                Err(e) => {
+                    let _ = tx.send(TreeMsg {
+                        left,
+                        gen: req.gen,
+                        dir: req.dir,
+                        res: Err(e),
+                    });
+                    ctx.request_repaint();
+                    continue;
+                }
+            }
+        }
+        let cancel = AtomicBool::new(false);
+        let res = (|| -> Result<(Vec<TreeRow>, Option<Gitignore>), String> {
+            let fs = fs.as_mut().expect("conexión abierta");
+            let children = fs.list_children(&req.dir, &cancel)?;
+            let gitignore = if req.dir.as_os_str().is_empty() {
+                fs.local_path(Path::new(""))
+                    .and_then(|p| load_gitignore(&p))
+            } else {
+                None
+            };
+            let rows = children
+                .into_iter()
+                .map(|(rel, is_dir, meta)| TreeRow {
+                    depth: rel.components().count().saturating_sub(1),
+                    rel,
+                    is_dir,
+                    size: meta.size,
+                    modified: meta.modified,
+                })
+                .collect();
+            Ok((rows, gitignore))
+        })();
+        // Ante un error se descarta la conexión para que la próxima petición
+        // pueda reconectar si el servidor la cerró.
+        if res.is_err() {
+            fs = None;
+        }
+        let _ = tx.send(TreeMsg {
+            left,
+            gen: req.gen,
+            dir: req.dir,
+            res,
+        });
+        ctx.request_repaint();
+    }
+}
+
 impl App {
+    fn spawn_tree_loader(
+        tx: std::sync::mpsc::Sender<TreeMsg>,
+        left: bool,
+        spec: remote::Spec,
+        ctx: &egui::Context,
+    ) -> TreeLoader {
+        let (req_tx, req_rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        let worker_spec = spec.clone();
+        std::thread::spawn(move || tree_loader_loop(left, worker_spec, req_rx, tx, ctx));
+        TreeLoader { spec, tx: req_tx }
+    }
     /// Datos de cabecera de un panel: protocolo, ruta, rama y cambios sin confirmar.
     pub(crate) fn tree_pane_info(&self, left: bool) -> TreePaneInfo {
         let (spec, cfg, tree, git) = if left {
@@ -79,6 +156,7 @@ impl App {
             self.tree_gen_r += 1;
             self.tree_gen_r
         };
+        let tree_tx = self.tree_tx.clone();
         let tree = if left {
             &mut self.tree_l
         } else {
@@ -92,6 +170,9 @@ impl App {
         tree.loaded.clear();
         tree.loading_dirs.clear();
         tree.expand_all = false;
+        tree.gitignore = None;
+        // El cargador anterior (si lo había) se descarta al soltar su canal.
+        tree.loader = None;
         self.tree_mode = true;
         self.tree_from_listing = true;
         self.tree_filter.clear();
@@ -99,40 +180,13 @@ impl App {
         self.tree_anchor = None;
         self.msg = "Listando carpeta…".into();
 
-        let tx = self.tree_tx.clone();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let run = || -> Result<(Vec<TreeRow>, Option<Gitignore>), String> {
-                let cancel = Arc::new(AtomicBool::new(false));
-                let mut fs = remote::connect(&spec)?;
-                // Solo el primer nivel: el resto se carga al desplegar cada carpeta.
-                let listing = fs.list_children(Path::new(""), &cancel)?;
-                // Si es un sistema de archivos local, intenta cargar .gitignore
-                let gitignore = if let Some(local_path) = fs.local_path(Path::new("")) {
-                    load_gitignore(&local_path)
-                } else {
-                    None
-                };
-                let rows = listing
-                    .into_iter()
-                    .map(|(rel, is_dir, meta)| TreeRow {
-                        depth: rel.components().count().saturating_sub(1),
-                        rel,
-                        is_dir,
-                        size: meta.size,
-                        modified: meta.modified,
-                    })
-                    .collect();
-                Ok((rows, gitignore))
-            };
-            let _ = tx.send(TreeMsg {
-                left,
-                gen,
-                dir: PathBuf::new(),
-                res: run(),
-            });
-            ctx.request_repaint();
+        let loader = Self::spawn_tree_loader(tree_tx, left, spec, ctx);
+        // Solo el primer nivel: el resto se carga al desplegar cada carpeta.
+        let _ = loader.tx.send(TreeReq {
+            gen,
+            dir: PathBuf::new(),
         });
+        tree.loader = Some(loader);
     }
 
     /// Recibe los listados que terminaron (raíz o una carpeta desplegada).
@@ -241,11 +295,38 @@ impl App {
     /// Pide en segundo plano el contenido de las carpetas desplegadas que aún
     /// no se han cargado. Así el árbol crece solo cuando el usuario lo pide.
     pub(super) fn ensure_tree_loaded(&mut self, left: bool, ctx: &egui::Context) {
-        let tree = if left {
-            &mut self.tree_l
+        // En modo árbol manda la carpeta del formulario (aún sin comparación);
+        // tras comparar, el origen guardado de la última comparación.
+        let spec = if self.tree_mode {
+            (if left {
+                self.cfg_l.to_spec()
+            } else {
+                self.cfg_r.to_spec()
+            })
+            .ok()
+        } else if left {
+            self.spec_l.clone()
         } else {
-            &mut self.tree_r
+            self.spec_r.clone()
         };
+        let Some(spec) = spec else {
+            return;
+        };
+        let gen = if left {
+            self.tree_gen_l
+        } else {
+            self.tree_gen_r
+        };
+        if self
+            .tree_side_mut(left)
+            .loader
+            .as_ref()
+            .is_none_or(|l| l.spec != spec)
+        {
+            let loader = Self::spawn_tree_loader(self.tree_tx.clone(), left, spec, ctx);
+            self.tree_side_mut(left).loader = Some(loader);
+        }
+        let tree = self.tree_side_mut(left);
         if tree.loading {
             return;
         }
@@ -265,49 +346,29 @@ impl App {
         if want.is_empty() {
             return;
         }
-        let spec = if left {
-            self.spec_l.clone()
-        } else {
-            self.spec_r.clone()
-        };
-        let Some(spec) = spec else {
-            return;
-        };
-        let gen = if left {
-            self.tree_gen_l
-        } else {
-            self.tree_gen_r
-        };
         for dir in want {
-            tree.loading_dirs.insert(dir.clone());
-            let tx = self.tree_tx.clone();
-            let ctx = ctx.clone();
-            let spec = spec.clone();
-            std::thread::spawn(move || {
-                let res = (|| -> Result<(Vec<TreeRow>, Option<Gitignore>), String> {
-                    let cancel = Arc::new(AtomicBool::new(false));
-                    let mut fs = remote::connect(&spec)?;
-                    let children = fs.list_children(&dir, &cancel)?;
-                    let rows = children
-                        .into_iter()
-                        .map(|(rel, is_dir, meta)| TreeRow {
-                            depth: rel.components().count().saturating_sub(1),
-                            rel,
-                            is_dir,
-                            size: meta.size,
-                            modified: meta.modified,
-                        })
-                        .collect();
-                    Ok((rows, None))
-                })();
-                let _ = tx.send(TreeMsg {
-                    left,
+            let sent = tree.loader.as_ref().is_some_and(|l| {
+                l.tx.send(TreeReq {
                     gen,
-                    dir,
-                    res,
-                });
-                ctx.request_repaint();
+                    dir: dir.clone(),
+                })
+                .is_ok()
             });
+            if !sent {
+                // El hilo del cargador ya no está: se reintentará al recrearlo.
+                tree.loader = None;
+                tree.loading_dirs.remove(&dir);
+                continue;
+            }
+            tree.loading_dirs.insert(dir);
+        }
+    }
+
+    fn tree_side_mut(&mut self, left: bool) -> &mut SideTree {
+        if left {
+            &mut self.tree_l
+        } else {
+            &mut self.tree_r
         }
     }
 }

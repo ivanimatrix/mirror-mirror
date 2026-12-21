@@ -8,6 +8,7 @@ pub mod analysis;
 pub mod cli;
 pub mod db;
 pub mod fsio;
+pub mod gitinfo;
 pub mod hex_diff;
 pub mod highlight;
 pub mod icons;

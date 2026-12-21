@@ -1,10 +1,23 @@
 use crate::remote::{Fs, Listing, CANCELLED};
+use crate::workspace::{DiffExclusion, ExclusionKind};
+use regex::Regex;
 use std::collections::{BTreeSet, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
 use std::time::SystemTime;
+
+/// Convierte una lista de textos (uno por línea) en un conjunto de exclusiones.
+pub fn parse_text_exclusions(text: &str) -> HashSet<String> {
+    text.lines()
+        .map(|s| s.to_string())
+        .collect::<HashSet<String>>()
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect()
+}
 
 /// Tamaño máximo para la vista de texto.
 pub const MAX_TEXT: u64 = 10 * 1024 * 1024;
@@ -28,7 +41,7 @@ pub enum Status {
     RightOnly,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct Meta {
     pub size: u64,
     pub modified: Option<SystemTime>,
@@ -51,7 +64,30 @@ pub struct Relocation {
     pub kind: RelocationKind,
 }
 
-#[derive(Clone)]
+/// Resultado de una comparación de carpetas.
+#[derive(Clone, Debug)]
+pub struct ScanResult {
+    pub entries: Vec<Entry>,
+    pub git_l: Option<GitInfo>,
+    pub git_r: Option<GitInfo>,
+}
+
+/// Mensaje para comunicación progresiva durante la comparación.
+#[derive(Debug)]
+pub enum ScanMsg {
+    /// Listado inicial de entradas (sin verificar contenido).
+    Listed(Vec<Entry>),
+    /// Verificación de un archivo específico completada.
+    Verified { idx: usize, entry: Entry },
+    /// Comparación terminada (éxito con resultado o error).
+    Done(ScanResult),
+    /// Error ocurrido durante la comparación.
+    Error(String),
+}
+
+use crate::gitinfo::GitInfo;
+
+#[derive(Clone, Debug)]
 pub struct Entry {
     pub rel: PathBuf,
     pub is_dir: bool,
@@ -64,6 +100,12 @@ pub struct Entry {
     /// Renombrado/movimiento detectado por contenido idéntico (o candidato
     /// secundario para movido+modificado).
     pub relocation: Option<Relocation>,
+    /// True para diferencias de texto verificadas (M!), false para M o estado Same.
+    pub text_diff: bool,
+    /// True si la entrada aún no ha sido verificada (para comparaciones progresivas).
+    pub pending: bool,
+    /// True si el archivo fue excluido por exclusiones por diferencias.
+    pub excluded: bool,
 }
 
 fn read_full(r: &mut impl Read, buf: &mut [u8]) -> usize {
@@ -124,8 +166,79 @@ impl Iterator for EolIter<'_> {
 }
 
 /// ¿El mismo texto ignorando el estilo de saltos de línea? Sin copias.
+/// El salto de línea final (presente o ausente) no cuenta como diferencia.
 fn eol_equal(a: &[u8], b: &[u8]) -> bool {
-    EolIter { b: a, i: 0 }.eq(EolIter { b, i: 0 })
+    EolIter {
+        b: trim_final_nl(a),
+        i: 0,
+    }
+    .eq(EolIter {
+        b: trim_final_nl(b),
+        i: 0,
+    })
+}
+
+/// Recorta un único salto de línea final (`\n`, `\r\n` o `\r`).
+fn trim_final_nl(b: &[u8]) -> &[u8] {
+    match b.split_last() {
+        Some((b'\n', rest)) => match rest.split_last() {
+            Some((b'\r', rest2)) => rest2,
+            _ => rest,
+        },
+        Some((b'\r', rest)) => rest,
+        _ => b,
+    }
+}
+
+/// Clasifica dos contenidos de texto ya cargados en memoria aplicando las
+/// exclusiones de cada lado (un literal por línea). Devuelve `None` si ambos
+/// lados deben ocultarse (solo cambiaron textos excluidos), o `Some((Status, is_text))`
+/// indicando si hay diferencia real, solo EOL, o es binario.
+pub fn classify_texts(
+    a: &[u8],
+    b: &[u8],
+    excl_l: &HashSet<String>,
+    excl_r: &HashSet<String>,
+) -> Option<(Status, bool)> {
+    let is_text_a = looks_text(a);
+    let is_text_b = looks_text(b);
+    if !is_text_a || !is_text_b {
+        // Binario: no aplicar exclusiones
+        return Some((
+            if a == b {
+                Status::Same
+            } else {
+                Status::Different
+            },
+            false,
+        ));
+    }
+    let a_str = String::from_utf8_lossy(a);
+    let b_str = String::from_utf8_lossy(b);
+
+    // Aplicar exclusiones: reemplazar cada literal excluido por ""
+    let a_clean = excl_l
+        .iter()
+        .fold(a_str.into_owned(), |acc, s| acc.replace(s, ""));
+    let b_clean = excl_r
+        .iter()
+        .fold(b_str.into_owned(), |acc, s| acc.replace(s, ""));
+
+    if a_clean == b_clean {
+        // Después de exclusiones son iguales: iguales (el llamador verifica EOL)
+        return Some((Status::Same, true));
+    }
+
+    // Restaurar para comparar saltos de línea
+    let a_orig = String::from_utf8_lossy(a);
+    let b_orig = String::from_utf8_lossy(b);
+
+    // ¿Solo cambian los saltos de línea?
+    if eol_equal(a_orig.as_bytes(), b_orig.as_bytes()) {
+        return Some((Status::EolOnly, true));
+    }
+
+    Some((Status::Different, true))
 }
 
 /// Lectura en streaming con los saltos de línea normalizados, para comparar
@@ -135,6 +248,8 @@ struct EolStream {
     pos: usize,
     len: usize,
     cr: bool,
+    /// Último byte normalizado aún no emitido (para ignorar el salto final).
+    prev: Option<u8>,
     done: bool,
 }
 
@@ -145,6 +260,7 @@ impl EolStream {
             pos: 0,
             len: 0,
             cr: false,
+            prev: None,
             done: false,
         }
     }
@@ -173,11 +289,10 @@ impl EolStream {
             }
         }
     }
-}
 
-impl Iterator for EolStream {
-    type Item = u8;
-    fn next(&mut self) -> Option<u8> {
+    /// Lee el siguiente byte normalizando `\r\n` y `\r` sueltos a `\n`.
+    /// Devuelve `None` al agotar la entrada.
+    fn read_normalized(&mut self) -> Option<u8> {
         if self.cr {
             self.cr = false;
             if self.ensure() && self.r.buffer()[self.pos] == b'\n' {
@@ -192,9 +307,32 @@ impl Iterator for EolStream {
         self.pos += 1;
         if c == b'\r' {
             self.cr = true;
-            return self.next();
+            // Un solo `\n` por `\r\n` o `\r` suelto.
+            return self.read_normalized();
         }
         Some(c)
+    }
+}
+
+impl Iterator for EolStream {
+    type Item = u8;
+    fn next(&mut self) -> Option<u8> {
+        loop {
+            match self.read_normalized() {
+                Some(c) => {
+                    // Retrasa un byte para poder descartar el salto final.
+                    if let Some(p) = self.prev.take() {
+                        self.prev = Some(c);
+                        return Some(p);
+                    }
+                    self.prev = Some(c);
+                }
+                None => {
+                    // Al agotar: el último byte se emite salvo si es el salto final.
+                    return self.prev.take().filter(|&p| p != b'\n');
+                }
+            }
+        }
     }
 }
 
@@ -259,41 +397,61 @@ fn local_meta_differs(m1: &Meta, m2: &Meta) -> bool {
 /// Clasifica dos archivos locales leyendo cada uno una sola vez.
 /// Se usa en paralelo desde varios hilos, sin tocar los orígenes (`Fs`).
 fn classify_local(pa: &Path, pb: &Path, m1: &Meta, m2: &Meta, meta_check: bool) -> Status {
+    classify_local_with_exclusions(pa, pb, m1, m2, meta_check, &[], &[]).0
+}
+
+/// Clasifica dos archivos locales aplicando posibles exclusiones por diferencias.
+/// Devuelve (status, excluded) donde excluded indica si el archivo fue excluido.
+fn classify_local_with_exclusions(
+    pa: &Path,
+    pb: &Path,
+    m1: &Meta,
+    m2: &Meta,
+    meta_check: bool,
+    diff_exclusions_l: &[DiffExclusion],
+    diff_exclusions_r: &[DiffExclusion],
+) -> (Status, bool) {
     let max = m1.size.max(m2.size);
 
     // Camino rápido para tamaños pequeños: una sola lectura de cada archivo.
     if max <= LOCAL_READ {
         if let (Ok(x), Ok(y)) = (std::fs::read(pa), std::fs::read(pb)) {
             if x == y {
-                return if meta_check && local_meta_differs(m1, m2) {
+                return (if meta_check && local_meta_differs(m1, m2) {
                     Status::MetaOnly
                 } else {
                     Status::Same
-                };
+                }, false);
             }
             // Aunque el tamaño difiera (CRLF vs LF), puede ser el mismo texto.
             if looks_text(&x) && looks_text(&y) && eol_equal(&x, &y) {
-                return Status::EolOnly;
+                return (Status::EolOnly, false);
             }
-            return Status::Different;
+            // Verificar exclusiones por diferencias
+            let excluded = if diff_exclusions_l.is_empty() && diff_exclusions_r.is_empty() {
+                false
+            } else {
+                should_exclude_file(&x, &y, diff_exclusions_l, diff_exclusions_r)
+            };
+            return (Status::Different, excluded);
         }
     }
 
     // Archivos grandes: igualdad por streaming.
     if m1.size == m2.size && files_equal(pa, pb) {
-        return if meta_check && local_meta_differs(m1, m2) {
+        return (if meta_check && local_meta_differs(m1, m2) {
             Status::MetaOnly
         } else {
             Status::Same
-        };
+        }, false);
     }
 
     // El tamaño difiere o el contenido no es idéntico: ¿solo cambian los saltos
     // de línea? Comparación normalizada en streaming (sin cargar los archivos).
     if max <= EOL_MAX && files_eol_equal(pa, pb) {
-        return Status::EolOnly;
+        return (Status::EolOnly, false);
     }
-    Status::Different
+    (Status::Different, false)
 }
 
 fn classify_file(
@@ -352,6 +510,10 @@ pub fn compare(
     right: &mut dyn Fs,
     deep: bool,
     meta_check: bool,
+    _exclusions_l: &HashSet<String>,
+    _exclusions_r: &HashSet<String>,
+    diff_exclusions_l: &[DiffExclusion],
+    diff_exclusions_r: &[DiffExclusion],
     cancel: &AtomicBool,
 ) -> Result<Vec<Entry>, String> {
     // Lista las dos carpetas en paralelo (cada una en su propio hilo).
@@ -419,10 +581,16 @@ pub fn compare(
             status,
             has_diff: false,
             relocation: None,
+            text_diff: false,
+            pending: false,
+            excluded: false,
         });
     }
 
     // Compara en paralelo el contenido de los archivos locales (lo más costoso).
+    // Para aplicar exclusiones por diferencias, leer los archivos y verificar.
+    let diff_excl_l = diff_exclusions_l.to_vec();
+    let diff_excl_r = diff_exclusions_r.to_vec();
     if !pending.is_empty() {
         let nthreads = std::thread::available_parallelism()
             .map(|n| n.get())
@@ -430,16 +598,24 @@ pub fn compare(
             .clamp(1, 8)
             .min(pending.len());
         let chunk = pending.len().div_ceil(nthreads);
-        let results: Vec<(usize, Status)> = std::thread::scope(|s| {
+        let results: Vec<(usize, Status, bool)> = std::thread::scope(|s| {
             let mut handles = Vec::new();
             for part in pending.chunks(chunk) {
+                let excl_l = diff_excl_l.clone();
+                let excl_r = diff_excl_r.clone();
                 handles.push(s.spawn(move || {
                     part.iter()
                         .map(|p| {
-                            (
-                                p.idx,
-                                classify_local(&p.pa, &p.pb, &p.m1, &p.m2, meta_check),
-                            )
+                            let (status, excluded) = classify_local_with_exclusions(
+                                &p.pa,
+                                &p.pb,
+                                &p.m1,
+                                &p.m2,
+                                meta_check,
+                                &excl_l,
+                                &excl_r,
+                            );
+                            (p.idx, status, excluded)
                         })
                         .collect::<Vec<_>>()
                 }));
@@ -449,9 +625,12 @@ pub fn compare(
                 .flat_map(|h| h.join().unwrap_or_default())
                 .collect()
         });
-        for (idx, status) in results {
+        for (idx, status, excluded) in results {
             if let Some(e) = out.get_mut(idx) {
                 e.status = status;
+                e.excluded = excluded;
+                // Set text_diff when there's a verified text difference
+                e.text_diff = !e.is_dir && matches!(status, Status::Different);
             }
         }
         if cancel.load(Ordering::Relaxed) {
@@ -665,6 +844,10 @@ pub fn compare_entry(
     saved_left: bool,
     deep: bool,
     meta_check: bool,
+    exclusions_l: &HashSet<String>,
+    exclusions_r: &HashSet<String>,
+    diff_exclusions_l: &[DiffExclusion],
+    diff_exclusions_r: &[DiffExclusion],
 ) -> Result<Option<Entry>, String> {
     let cancel = AtomicBool::new(false);
     let parent = rel.parent().unwrap_or_else(|| Path::new(""));
@@ -697,21 +880,48 @@ pub fn compare_entry(
     let la = find(&left_items);
     let rb = find(&right_items);
 
-    let (is_dir, status) = match (&la, &rb) {
+    let (is_dir, status, excluded) = match (&la, &rb) {
         (None, None) => return Ok(None),
-        (Some((d1, _)), None) => (*d1, Status::LeftOnly),
-        (None, Some((d2, _))) => (*d2, Status::RightOnly),
+        (Some((d1, _)), None) => (*d1, Status::LeftOnly, false),
+        (None, Some((d2, _))) => (*d2, Status::RightOnly, false),
         (Some((d1, m1)), Some((d2, m2))) => {
-            let status = if d1 != d2 {
-                Status::Different
+            let (status, excluded) = if d1 != d2 {
+                (Status::Different, false)
             } else if *d1 {
-                Status::Same
+                (Status::Same, false)
             } else if let (Some(pa), Some(pb)) = (left.local_path(rel), right.local_path(rel)) {
-                classify_local(&pa, &pb, m1, m2, meta_check)
+                // Para archivos locales, leer y comparar con exclusiones
+                match (std::fs::read(&pa), std::fs::read(&pb)) {
+                    (Ok(a), Ok(b)) => {
+                        // Usar classify_texts con exclusiones
+                        let st = match classify_texts(&a, &b, exclusions_l, exclusions_r) {
+                            None => Status::Same, // Solo cambian textos excluidos
+                            Some((st, _)) => {
+                                if st == Status::Same && meta_check && local_meta_differs(m1, m2) {
+                                    Status::MetaOnly
+                                } else {
+                                    st
+                                }
+                            }
+                        };
+                        // Verificar exclusiones por diferencias para archivos diferentes
+                        let excluded = if st != Status::Different {
+                            false
+                        } else {
+                            should_exclude_file(&a, &b, diff_exclusions_l, diff_exclusions_r)
+                        };
+                        (st, excluded)
+                    }
+                    _ => {
+                        // Fallback: no se puede leer, asumir diferente y no excluido
+                        let st = classify_local(&pa, &pb, m1, m2, meta_check);
+                        (st, false)
+                    }
+                }
             } else {
-                classify_file(left, right, rel, m1, m2, deep, meta_check)
+                (classify_file(left, right, rel, m1, m2, deep, meta_check), false)
             };
-            (*d1, status)
+            (*d1, status, excluded)
         }
     };
 
@@ -722,8 +932,11 @@ pub fn compare_entry(
         left: la.map(|(_, meta)| meta),
         right: rb.map(|(_, meta)| meta),
         status,
-        has_diff: status != Status::Same,
+        has_diff: status != Status::Same && !excluded,
         relocation: None,
+        text_diff: !is_dir && matches!(status, Status::Different) && !excluded,
+        pending: false,
+        excluded,
     }))
 }
 
@@ -771,9 +984,351 @@ pub fn decode(bytes: Vec<u8>) -> Result<(String, bool), String> {
     }
 }
 
+
+fn matches_block(block: &str, exclusions: &[DiffExclusion]) -> bool {
+    if exclusions.is_empty() {
+        return false;
+    }
+    for excl in exclusions {
+        match excl.kind {
+            ExclusionKind::Literal => {
+                if block.contains(&excl.pattern) {
+                    return true;
+                }
+            }
+            ExclusionKind::Regex => {
+                if let Ok(re) = Regex::new(&excl.pattern) {
+                    if re.is_match(block) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn should_exclude_file(
+    a: &[u8],
+    b: &[u8],
+    excl_l: &[DiffExclusion],
+    excl_r: &[DiffExclusion],
+) -> bool {
+    if excl_l.is_empty() && excl_r.is_empty() {
+        return false;
+    }
+    if !looks_text(a) || !looks_text(b) {
+        return false;
+    }
+
+    let a_str = String::from_utf8_lossy(a);
+    let b_str = String::from_utf8_lossy(b);
+    let lines_l: Vec<&str> = a_str.lines().collect();
+    let lines_r: Vec<&str> = b_str.lines().collect();
+
+    // Use capture_diff_slices to get line-based changes
+    for op in similar::capture_diff_slices(similar::Algorithm::Patience, &lines_l, &lines_r) {
+        match op {
+            similar::DiffOp::Insert {
+                old_index: _,
+                new_index,
+                new_len,
+            } => {
+                // Insertions on right side only - ALL lines must match right exclusions
+                // If right exclusions is empty, just accept (no right-side filter to apply)
+                if excl_r.is_empty() {
+                    // No right exclusions configured - no filter means accept the change
+                    continue;
+                }
+                for i in 0..new_len {
+                    if !matches_block(lines_r[new_index + i], excl_r) {
+                        return false;
+                    }
+                }
+            }
+            similar::DiffOp::Delete {
+                old_index,
+                old_len,
+                new_index: _,
+            } => {
+                // Deletions on left side only - ALL lines must match left exclusions
+                // If left exclusions is empty, just accept (no left-side filter to apply)
+                if excl_l.is_empty() {
+                    // No left exclusions configured - no filter means accept the change
+                    continue;
+                }
+                for i in 0..old_len {
+                    if !matches_block(lines_l[old_index + i], excl_l) {
+                        return false;
+                    }
+                }
+            }
+            similar::DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => {
+                // Replace: changes in both sides
+                // ALL lines on LEFT that are being replaced must match left exclusions (if any)
+                // ALL lines on RIGHT that are being added must match right exclusions (if any)
+                if !excl_l.is_empty() {
+                    for i in 0..old_len {
+                        if !matches_block(lines_l[old_index + i], excl_l) {
+                            return false;
+                        }
+                    }
+                }
+                if !excl_r.is_empty() {
+                    for i in 0..new_len {
+                        if !matches_block(lines_r[new_index + i], excl_r) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            similar::DiffOp::Equal { .. } => {}
+        }
+    }
+    true
+}
+
+/// Comparación progresiva que lista inmediatamente y verifica contenido en segundo plano.
+///
+/// - Si alguno de los orígenes es remoto: lista inmediatamente sin badges, luego verifica
+///   cada archivo secuencialmente enviando mensajes de progreso.
+/// - Ambos locales: usa la comparación de contenido directa sin mensajes.
+pub fn compare_with_progressive(
+    left: &mut dyn Fs,
+    right: &mut dyn Fs,
+    deep: bool,
+    meta_check: bool,
+    exclusions_l: &HashSet<String>,
+    exclusions_r: &HashSet<String>,
+    diff_exclusions_l: &[DiffExclusion],
+    diff_exclusions_r: &[DiffExclusion],
+    cancel: &AtomicBool,
+    tx: Sender<ScanMsg>,
+) -> Result<Vec<Entry>, String> {
+    // Siempre usar el comportamiento progresivo (listar inmediatamente y verificar después),
+    // tanto para carpetas locales como remotas.
+    let is_progressive = true;
+
+    // Listar las dos carpetas en paralelo
+    let (a, b) = std::thread::scope(|s| -> Result<(Listing, Listing), String> {
+        let ha = s.spawn(|| left.list(cancel));
+        let hb = s.spawn(|| right.list(cancel));
+        let a = ha
+            .join()
+            .map_err(|_| "Izquierda: falló el listado".to_string())?
+            .map_err(|e| format!("Izquierda: {e}"))?;
+        let b = hb
+            .join()
+            .map_err(|_| "Derecha: falló el listado".to_string())?
+            .map_err(|e| format!("Derecha: {e}"))?;
+        Ok((a, b))
+    })?;
+
+    let keys: BTreeSet<&PathBuf> = a.keys().chain(b.keys()).collect();
+
+    // Construir entradas iniciales
+    let mut out: Vec<Entry> = Vec::with_capacity(keys.len());
+    let mut pending_indices: Vec<usize> = Vec::new();
+
+    for k in keys {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
+        let (la, rb) = (a.get(k), b.get(k));
+        let is_dir = la.or(rb).map(|x| x.0).unwrap_or(false);
+        let status = match (la, rb) {
+            (Some(_), None) => Status::LeftOnly,
+            (None, Some(_)) => Status::RightOnly,
+            (Some((d1, _m1)), Some((d2, _m2))) => {
+                if d1 != d2 {
+                    Status::Different
+                } else if *d1 {
+                    Status::Same
+                } else {
+                    // Para archivos, inicializar como pending (aún no verificado)
+                    pending_indices.push(out.len());
+                    Status::Same
+                }
+            }
+            _ => continue,
+        };
+
+        let text_diff = if is_progressive {
+            false // No verificado aún
+        } else {
+            !is_dir && matches!(status, Status::Different)
+        };
+
+        out.push(Entry {
+            rel: k.clone(),
+            is_dir,
+            depth: k.components().count().saturating_sub(1),
+            left: la.map(|x| x.1.clone()),
+            right: rb.map(|x| x.1.clone()),
+            status,
+            has_diff: false,
+            relocation: None,
+            text_diff,
+            pending: is_progressive && !is_dir,
+            excluded: false,
+        });
+    }
+
+    // En modo progresivo: enviar listado inmediatamente y verificar uno por uno
+    if is_progressive {
+        // Enviar el listado inicial
+        let _ = tx.send(ScanMsg::Listed(out.clone()));
+
+        // Verificar archivos secuencialmente
+        for idx in pending_indices {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED.into());
+            }
+
+            let entry = out.get(idx).cloned();
+            if let Some(entry) = entry {
+                if let (Some(left_path), Some(right_path)) =
+                    (left.local_path(&entry.rel), right.local_path(&entry.rel))
+                {
+                    // Ambos locales: usar compare_local_entries con exclusiones por diferencias
+                    if let Some(m1) = &entry.left {
+                        if let Some(m2) = &entry.right {
+                            let (status, excluded) = classify_local_with_exclusions(
+                                &left_path,
+                                &right_path,
+                                m1,
+                                m2,
+                                meta_check,
+                                diff_exclusions_l,
+                                diff_exclusions_r,
+                            );
+                            let has_diff = status != Status::Same;
+                            let text_diff = !entry.is_dir && matches!(status, Status::Different);
+
+                            let mut updated = entry.clone();
+                            updated.status = status;
+                            updated.has_diff = has_diff;
+                            updated.text_diff = text_diff;
+                            updated.pending = false;
+                            updated.excluded = excluded;
+
+                            out[idx] = updated.clone();
+                            let _ = tx.send(ScanMsg::Verified {
+                                idx,
+                                entry: updated,
+                            });
+                        }
+                    }
+                } else {
+                    // Al menos uno remoto: descargar y comparar
+                    if let (Some(m1), Some(m2)) = (&entry.left, &entry.right) {
+                        let result = if m1.size != m2.size {
+                            // Tamaños diferentes
+                            Status::Different
+                        } else {
+                            // Intentar leer y comparar contenido
+                            match (
+                                left.read(&entry.rel, DEEP_MAX),
+                                right.read(&entry.rel, DEEP_MAX),
+                            ) {
+                                (Ok(l), Ok(r)) if l == r => {
+                                    if meta_check && meta_differs(&*left, &*right, m1, m2) {
+                                        Status::MetaOnly
+                                    } else {
+                                        Status::Same
+                                    }
+                                }
+                                (Ok(l), Ok(r)) => {
+                                    // Tamaños iguales pero contenido diferente
+                                    // Verificar si solo cambian los saltos de línea
+                                    if looks_text(&l) && looks_text(&r) && eol_equal(&l, &r) {
+                                        Status::EolOnly
+                                    } else {
+                                        Status::Different
+                                    }
+                                }
+                                _ => Status::Same, // No se pudo leer, asumir igual
+                            }
+                        };
+
+                        let has_diff = result != Status::Same;
+                        let text_diff = !entry.is_dir && matches!(result, Status::Different);
+                        
+                        // Verificar exclusiones por diferencias
+                        let excluded = if result != Status::Different {
+                            false
+                        } else {
+                            match (
+                                left.read(&entry.rel, DEEP_MAX),
+                                right.read(&entry.rel, DEEP_MAX),
+                            ) {
+                                (Ok(l), Ok(r)) => should_exclude_file(&l, &r, diff_exclusions_l, diff_exclusions_r),
+                                _ => false,
+                            }
+                        };
+
+                        let mut updated = entry.clone();
+                        updated.status = result;
+                        updated.has_diff = has_diff;
+                        updated.text_diff = text_diff;
+                        updated.pending = false;
+                        updated.excluded = excluded;
+
+                        out[idx] = updated.clone();
+                        let _ = tx.send(ScanMsg::Verified {
+                            idx,
+                            entry: updated,
+                        });
+                    }
+                }
+            }
+        }
+
+        // Marcar carpetas que contienen diferencias
+        let mut dirty: HashSet<PathBuf> = HashSet::new();
+        for e in &out {
+            if e.status != Status::Same {
+                for anc in e.rel.ancestors().skip(1) {
+                    if anc.as_os_str().is_empty() {
+                        break;
+                    }
+                    dirty.insert(anc.to_path_buf());
+                }
+            }
+        }
+        for e in &mut out {
+            e.has_diff = e.status != Status::Same || dirty.contains(&e.rel);
+        }
+
+        // No usar detect_relocations para fuentes remotas
+        sort_entries_like_explorer(&mut out);
+
+        // Devolver el resultado (el llamador calcula git info y envía Done)
+        Ok(out)
+    } else {
+        // Modo no progresivo (ambos locales): usar comparación directa
+        return compare(
+            &mut *left,
+            &mut *right,
+            deep,
+            meta_check,
+            exclusions_l,
+            exclusions_r,
+            diff_exclusions_l,
+            diff_exclusions_r,
+            cancel,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{classify_local, compare, eol_equal, Meta, RelocationKind, Status};
+    use super::{classify_local, compare, eol_equal, Meta, RelocationKind, Status, DiffExclusion, ExclusionKind};
     use std::io::Write;
     use std::path::Path;
     use std::path::PathBuf;
@@ -817,8 +1372,18 @@ mod tests {
 
         let mut l = connect(&Spec::Local(left.path().to_path_buf())).expect("fs izq");
         let mut r = connect(&Spec::Local(right.path().to_path_buf())).expect("fs der");
-        let entries =
-            compare(&mut *l, &mut *r, true, false, &AtomicBool::new(false)).expect("comparar");
+        let entries = compare(
+            &mut *l,
+            &mut *r,
+            true,
+            false,
+            &std::collections::HashSet::new(),
+            &std::collections::HashSet::new(),
+            &[],
+            &[],
+            &AtomicBool::new(false),
+        )
+        .expect("comparar");
         let find = |rel: &str| entries.iter().find(|entry| entry.rel == Path::new(rel));
         let renamed = find("docs/nuevo.txt").expect("archivo renombrado");
         assert_eq!(
@@ -871,7 +1436,8 @@ mod tests {
     fn normaliza_saltos_de_linea() {
         assert!(eol_equal(b"a\r\nb\rc\n", b"a\nb\nc\n"));
         assert!(eol_equal(b"", b""));
-        assert!(!eol_equal(b"a\n", b"a"));
+        // El salto final presente o ausente no cuenta como diferencia.
+        assert!(eol_equal(b"a\n", b"a"));
         assert!(!eol_equal(b"a\r\n", b"a\r\r\n"));
     }
 
@@ -919,6 +1485,7 @@ mod tests {
     #[test]
     fn recalcula_una_sola_entrada_sin_escanear_todo() {
         use crate::remote::{self, Spec};
+        use std::collections::HashSet;
         use std::path::Path;
 
         let base = std::env::temp_dir().join(format!(
@@ -939,21 +1506,54 @@ mod tests {
         let mut fl = remote::connect(&Spec::Local(l.clone())).unwrap();
         let mut fr = remote::connect(&Spec::Local(r.clone())).unwrap();
 
-        let e = super::compare_entry(&mut *fl, &mut *fr, Path::new("a.txt"), true, false, true)
-            .unwrap()
-            .unwrap();
+        let e = super::compare_entry(
+            &mut *fl,
+            &mut *fr,
+            Path::new("a.txt"),
+            true,
+            false,
+            true,
+            &HashSet::new(),
+            &HashSet::new(),
+            &[],
+            &[],
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(e.status, Status::Same);
 
         // Cambia solo un archivo: la entrada puntual lo detecta sin reescanear.
         std::fs::write(l.join("a.txt"), b"dos\n").unwrap();
-        let e = super::compare_entry(&mut *fl, &mut *fr, Path::new("a.txt"), true, false, true)
-            .unwrap()
-            .unwrap();
+        let e = super::compare_entry(
+            &mut *fl,
+            &mut *fr,
+            Path::new("a.txt"),
+            true,
+            false,
+            true,
+            &HashSet::new(),
+            &HashSet::new(),
+            &[],
+            &[],
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(e.status, Status::Different);
 
-        let e = super::compare_entry(&mut *fl, &mut *fr, Path::new("solo.txt"), true, false, true)
-            .unwrap()
-            .unwrap();
+        let e = super::compare_entry(
+            &mut *fl,
+            &mut *fr,
+            Path::new("solo.txt"),
+            true,
+            false,
+            true,
+            &HashSet::new(),
+            &HashSet::new(),
+            &[],
+            &[],
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(e.status, Status::LeftOnly);
         assert_eq!(e.left.as_ref().map(|m| m.size), Some(1));
         assert!(e.right.is_none());
@@ -974,6 +1574,9 @@ mod tests {
             status: Status::Same,
             has_diff: false,
             relocation: None,
+            text_diff: false,
+            pending: false,
+            excluded: false,
         };
         // Orden de entrada lexicográfico: los ocultos quedarían primero.
         let mut v = vec![
@@ -993,5 +1596,272 @@ mod tests {
             vec![".git", "src", "src/main.rs", ".env", "a.txt"],
             "carpetas primero en cada nivel; los ocultos no adelantan a las carpetas"
         );
+    }
+
+    #[test]
+    fn should_exclude_file_sin_diferencias() {
+        // No differences - should not be excluded
+        assert!(!super::should_exclude_file(
+            b"same content",
+            b"same content",
+            &[],
+            &[]
+        ));
+    }
+
+    #[test]
+    fn should_exclude_file_sin_exclusiones() {
+        // Has differences but no exclusions configured
+        assert!(!super::should_exclude_file(
+            b"left content",
+            b"right content",
+            &[],
+            &[]
+        ));
+    }
+
+    #[test]
+    fn should_exclude_file_insertion_literal() {
+        // Insertion on right side matches exclusion
+        let excl_l: Vec<super::DiffExclusion> = vec![];
+        let excl_r: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: "new line".to_string(),
+            kind: super::ExclusionKind::Literal,
+        }];
+        assert!(super::should_exclude_file(
+            b"old content",
+            b"old content\nnew line",
+            &excl_l,
+            &excl_r
+        ));
+    }
+
+    #[test]
+    fn should_exclude_file_deletion_literal() {
+        // Deletion on left side matches exclusion
+        let excl_l: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: "old line".to_string(),
+            kind: super::ExclusionKind::Literal,
+        }];
+        let excl_r: Vec<super::DiffExclusion> = vec![];
+        assert!(super::should_exclude_file(
+            b"old line\nother content",
+            b"other content",
+            &excl_l,
+            &excl_r
+        ));
+    }
+
+    #[test]
+    fn should_exclude_file_replacement_literal() {
+        // Replacement on both sides matches both exclusions
+        let excl_l: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: "old".to_string(),
+            kind: super::ExclusionKind::Literal,
+        }];
+        let excl_r: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: "new".to_string(),
+            kind: super::ExclusionKind::Literal,
+        }];
+        assert!(super::should_exclude_file(
+            b"old content",
+            b"new content",
+            &excl_l,
+            &excl_r
+        ));
+    }
+
+    #[test]
+    fn should_exclude_file_insertion_regex() {
+        // Insertion matches regex pattern
+        let excl_l: Vec<super::DiffExclusion> = vec![];
+        let excl_r: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: r"\d{4}-\d{2}-\d{2}".to_string(), // Date pattern YYYY-MM-DD
+            kind: super::ExclusionKind::Regex,
+        }];
+        assert!(super::should_exclude_file(
+            b"log entry",
+            b"log entry\n2024-01-15 event",
+            &excl_l,
+            &excl_r
+        ));
+    }
+
+    #[test]
+    fn should_exclude_file_falso_positivo_literal() {
+        // Text not in diff should not match - exclusion pattern is in file but not in diff
+        // Left side has "secret" but it's part of a line that's not being deleted/replaced
+        let excl_l: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: "secret".to_string(),
+            kind: super::ExclusionKind::Literal,
+        }];
+        let excl_r: Vec<super::DiffExclusion> = vec![];
+        // The difference is "content" vs "different" - "secret" appears in left but not in differing lines
+        assert!(!super::should_exclude_file(
+            b"line with secret\nline one",
+            b"line with secret\nline two",
+            &excl_l,
+            &excl_r
+        ));
+    }
+
+    #[test]
+    fn should_exclude_file_todos_los_blocks_deben_coincidir() {
+        // For exclusion, ALL diff blocks must match their respective criteria
+        // Multiple changes - only one matches exclusion, should NOT exclude
+        let excl_l: Vec<super::DiffExclusion> = vec![];
+        let excl_r: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: "change1".to_string(),
+            kind: super::ExclusionKind::Literal,
+        }];
+        // When block has multiple lines, each line must match:
+        // - "change1" matches, but "other" doesn't - should NOT exclude
+        assert!(!super::should_exclude_file(
+            b"base",
+            b"base\nchange1\nother",
+            &excl_l,
+            &excl_r
+        ));
+    }
+
+    #[test]
+    fn excluye_archivo_includes_both_lados() {
+        // Binary files should not be excluded
+        assert!(!super::should_exclude_file(
+            b"\x00\x01\x02\x03",  // Binary data
+            b"\x00\x01\x02\x03",
+            &[],
+            &[]
+        ));
+    }
+
+    #[test]
+    fn matches_block_vacio_no_coincide() {
+        // Empty exclusions should not match any block
+        let excl: Vec<super::DiffExclusion> = vec![];
+        assert!(!super::matches_block("any text", &excl));
+    }
+
+    #[test]
+    fn matches_block_literal_coincide() {
+        // Literal matching is case-sensitive
+        let excl: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: "Error".to_string(),  // Match exact case
+            kind: super::ExclusionKind::Literal,
+        }];
+        assert!(super::matches_block("Error: something went wrong", &excl));
+    }
+
+    #[test]
+    fn matches_block_literal_no_coincide() {
+        let excl: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: "error".to_string(),
+            kind: super::ExclusionKind::Literal,
+        }];
+        assert!(!super::matches_block("success message", &excl));
+    }
+
+    #[test]
+    fn matches_block_regex_valido() {
+        let excl: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: r"ERROR_\d{4}".to_string(),
+            kind: super::ExclusionKind::Regex,
+        }];
+        assert!(super::matches_block("ERROR_1234 occurred", &excl));
+        assert!(!super::matches_block("error_1234 occurred", &excl)); // Case sensitive
+    }
+
+    #[test]
+    fn matches_block_regex_invalido_no_crash() {
+        // Invalid regex should not crash, just not match
+        let excl: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: r"[invalid(regex".to_string(),
+            kind: super::ExclusionKind::Regex,
+        }];
+        assert!(!super::matches_block("any text", &excl));
+    }
+
+    #[test]
+    fn multiple_criteria_panel_l() {
+        // Multiple exclusion criteria in left panel - ANY matches
+        let excl_l: Vec<super::DiffExclusion> = vec![
+            super::DiffExclusion { pattern: "error".to_string(), kind: super::ExclusionKind::Literal },
+            super::DiffExclusion { pattern: "warning".to_string(), kind: super::ExclusionKind::Literal },
+        ];
+        let excl_r: Vec<super::DiffExclusion> = vec![];
+        // Deletion of "error message" matches first criterion
+        assert!(super::should_exclude_file(
+            b"error message\nother",
+            b"other",
+            &excl_l,
+            &excl_r
+        ));
+    }
+
+    #[test]
+    fn exclusion_requiere_ambos_lados_coincidir() {
+        // Exclusion works on each side independently: if a side has exclusions
+        // and all its changed lines match, the file is excluded (other side can be empty)
+        let excl_l: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: "old".to_string(),
+            kind: super::ExclusionKind::Literal,
+        }];
+        let excl_r: Vec<super::DiffExclusion> = vec![]; // Empty - no right-side filter
+        // With the fix: left-side exclusion matches, so file IS excluded
+        assert!(super::should_exclude_file(
+            b"old content",
+            b"new content",
+            &excl_l,
+            &excl_r
+        ));
+        
+        // Both sides must match if both have exclusions
+        let excl_r2: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: "new".to_string(),
+            kind: super::ExclusionKind::Literal,
+        }];
+        assert!(super::should_exclude_file(
+            b"old content",
+            b"new content",
+            &excl_l,
+            &excl_r2
+        ));
+        
+        // If right exclusions don't match, file should NOT be excluded
+        let excl_r3: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
+            pattern: "other".to_string(),
+            kind: super::ExclusionKind::Literal,
+        }];
+        assert!(!super::should_exclude_file(
+            b"old content",
+            b"new content",
+            &excl_l,
+            &excl_r3
+        ));
+    }
+
+    #[test]
+    fn clasificacion_con_exclusiones_mantiene_mismo_status() {
+        // classify_local_with_exclusions should return Same status for identical files
+        let temp_dir = tempfile::tempdir().unwrap();
+        let pa = temp_dir.path().join("a.txt");
+        let pb = temp_dir.path().join("b.txt");
+        std::fs::write(&pa, "test content\n").unwrap();
+        std::fs::write(&pb, "test content\n").unwrap();
+
+        let m1 = super::Meta { size: 14, modified: None, mode: None };
+        let m2 = super::Meta { size: 14, modified: None, mode: None };
+
+        let (status, excluded) = super::classify_local_with_exclusions(
+            &pa,
+            &pb,
+            &m1,
+            &m2,
+            false,
+            &[],
+            &[],
+        );
+        assert_eq!(status, super::Status::Same);
+        assert!(!excluded);
     }
 }

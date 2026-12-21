@@ -863,9 +863,11 @@ impl App {
                         p,
                         Rect::from_center_size(pos2(rect.right() - 12.0, cy), vec2(18.0, 16.0)),
                         e.status,
+                        e.text_diff,
                         e.has_diff,
                         palette,
                         false,
+                        e.pending,
                     );
                     let on_arrow = ui
                         .input(|inp| inp.pointer.interact_pos())

@@ -43,6 +43,8 @@ Compara carpetas de forma recursiva y archivos línea por línea, lado a lado. F
 - **Informes Database Compare**: exportación HTML, CSV y JSON con estadísticas, opciones, advertencias y diferencias por fila.
 - **Líneas y bloques**: selección por líneas (clic en margen), bloques (doble clic en margen) y paso bidireccional con botones centrales → / ←; las líneas pasadas se marcan en turquesa.
 - **Metadatos y saltos de línea**: tamaño, fecha, permisos, tipo de salto (LF/CRLF/CR/mixtos), salto final y codificación; conversión al guardar.
+- **Exclusiones de texto**: oculta archivos cuya única diferencia de contenido sea un texto literal configurado (por ejemplo, una línea de versión generada); si además cambia cualquier otra cosa, el archivo sigue visible.
+- **Exclusiones avanzadas (por diferencias)**: excluir archivos que coincidan con patrones específicos en el contenido. Puedes usar patrones literales o expresiones regulares para definir qué líneas deben omitirse al comparar (por ejemplo, ocultar diferencias en líneas de versión generadas o timestamps).
 - **Resaltado de sintaxis** diferido (Rust, Python, JS/TS, C/C++, Java, HTML, CSS, JSON, YAML, Markdown, SQL, shell…): abre al instante, colorea en pausa.
 - **Sesiones**: guarda la comparación completa (dos lados, ramas, opciones) y vuelve a abrirla con un clic; contraseñas en el llavero del sistema.
 - **Búsqueda e Ir a línea** por lado (Ctrl+F / Ctrl+G), con desplazamiento sincronizado.
@@ -216,7 +218,7 @@ Si la carpeta de instalación está protegida (por ejemplo `/usr/bin` o `Program
 
 ## 💾 Sesiones
 
-Una **sesión** guarda la comparación completa: los dos lados (carpetas locales o servidores SFTP/FTP), la rama de git abierta en cada uno, y las opciones «Solo diferencias» y «Verificar contenido remoto».
+Una **sesión** guarda la comparación completa: los dos lados (carpetas locales o servidores SFTP/FTP), la rama de git abierta en cada uno, y las opciones «Solo diferencias», «Verificar contenido remoto» y las exclusiones de texto.
 
 Para guardar una sesión, deja los dos lados como los quieres, escribe un nombre en el campo **Sesión** y pulsa **Guardar sesión**. Para usarla, elígela en la lista: se restauran las dos carpetas y se compara sola. Si guardas con el mismo nombre, se actualiza.
 
@@ -238,13 +240,15 @@ En SFTP, la primera conexión recuerda la clave del servidor en `~/.ssh/known_ho
 
 | Icono | Color | Significado |
 |---|---|---|
-| ≠ | ámbar | el contenido es distinto |
-| ≈ | violeta | contenido idéntico; difieren la fecha de modificación o los permisos |
-| ↵ | turquesa | el texto es igual; difieren los saltos de línea (LF, CRLF…) |
-| ◀ / ▶ | azul / verde | solo existe a la izquierda / a la derecha |
+| M! | ámbar | diferencia en el contenido de un archivo de texto |
+| M | ámbar | modificado: contenido binario, metadatos o saltos de línea |
+| + / - | verde / azul | solo existe a la derecha / a la izquierda |
+| ≠ | ámbar | carpeta con diferencias dentro |
 | = | sin color | iguales |
 
-La detección de metadatos se puede desactivar con la casilla **Detectar diferencias de metadatos**. Las fechas se comparan con una tolerancia de 2 segundos (2 minutos en FTP) y no se comparan con una rama de git. En servidores remotos, la comparación de saltos de línea necesita **Verificar contenido remoto**.
+La detección de metadatos se puede desactivar con la casilla **Detectar diferencias de metadatos**. Las fechas se comparan con una tolerancia de 2 segundos (2 minutos en FTP) y no se comparan con una rama de git. En servidores remotos, la comparación rápida no descarga archivos: muestra `M` cuando difiere el tamaño sin confirmar que sea texto. Al abrir un archivo en su pestaña, su contenido se verifica y la fila actualiza su insignia (por ejemplo, a `M!` si el texto difiere). Para distinguir `M!` de `M` y detectar saltos de línea en todos los archivos remotos, activa **Verificar contenido remoto**. Las diferencias que solo afectan a los saltos de línea (LF/CRLF/CR/mixtos o la presencia del salto final) no cuentan como diferencia de contenido: se muestran como `M`, no como `M!`.
+
+Con **Exclusiones de texto…** puedes indicar, una por línea, cadenas literales que se ignoran al comparar el contenido. Si dos archivos solo difieren en esas cadenas (por ejemplo, una línea de versión generada), el archivo se oculta de la comparación; si además cambia cualquier otra cosa, sigue visible. Solo se aplica cuando el contenido está verificado (archivos locales o **Verificar contenido remoto**) y en archivos de hasta 64 MB.
 
 Las carpetas se expanden y contraen con el icono de carpeta (cerrada/abierta) o con doble clic. Los archivos se distinguen con su propio icono de documento. En la tabla de comparación ambos lados se pliegan a la vez, porque las filas están alineadas; en el listado previo cada lado es independiente.
 

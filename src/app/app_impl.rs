@@ -81,6 +81,7 @@ impl eframe::App for App {
         self.delete_window(ctx);
         self.remote_browse_window(ctx);
         self.properties_window(ctx);
+        self.text_exclusions_window(ctx);
         self.sync_window(ctx);
         self.search_window(ctx);
         self.poll_sync_dryrun();

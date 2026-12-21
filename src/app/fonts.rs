@@ -37,20 +37,29 @@ pub(crate) fn install_fonts_with(
         egui::FontData::from_static(include_bytes!("../../assets/noto-sans-regular.ttf")),
     );
     */
-    // Familia de fuentes proporcional (usada por defecto): UI + Noto Sans fallback
-    defs.families.insert(
-        egui::FontFamily::Proportional,
-        vec!["ui".to_owned()],
-    );
+    // Conservar los fallbacks por defecto de egui (NotoEmoji/emoji-icon-font)
+    // para que los iconos Unicode del menú «Lugares» no se muestren como «?».
+    let default_fallbacks = defs
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    // Familia de fuentes proporcional (usada por defecto): UI + fallbacks Unicode
+    let mut proportional = Vec::with_capacity(default_fallbacks.len() + 1);
+    proportional.push("ui".to_owned());
+    proportional.extend(default_fallbacks.iter().cloned());
+    defs.families
+        .insert(egui::FontFamily::Proportional, proportional);
     // Fuente bold personalizada para metadatos y jerarquía
     defs.font_data.insert(
         "ui-bold".to_owned(),
         egui::FontData::from_static(include_bytes!("../../assets/ui-bold.ttf")),
     );
-    defs.families.insert(
-        egui::FontFamily::Name("ui-bold".into()),
-        vec!["ui-bold".to_owned(), "Ubuntu-Light".to_owned()],
-    );
+    let mut bold_family = Vec::with_capacity(default_fallbacks.len() + 1);
+    bold_family.push("ui-bold".to_owned());
+    bold_family.extend(default_fallbacks);
+    defs.families
+        .insert(egui::FontFamily::Name("ui-bold".into()), bold_family);
 
     pub(crate) fn add_custom(
         defs: &mut egui::FontDefinitions,

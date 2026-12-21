@@ -49,6 +49,133 @@ pub(crate) fn connect_sftp(c: &ConnInfo) -> Result<SftpFs, String> {
     })
 }
 
+/// Cita un argumento para el shell remoto entre comillas simples.
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn parse_find_time(s: &str) -> Option<SystemTime> {
+    let (secs, frac) = s.split_once('.').unwrap_or((s, ""));
+    let secs: i64 = secs.parse().ok()?;
+    let mut frac9: String = frac.chars().take(9).collect();
+    while frac9.len() < 9 {
+        frac9.push('0');
+    }
+    let nanos: u32 = if frac.is_empty() {
+        0
+    } else {
+        frac9.parse().ok()?
+    };
+    if secs >= 0 {
+        UNIX_EPOCH.checked_add(Duration::new(secs as u64, nanos))
+    } else {
+        let total = secs.unsigned_abs().checked_mul(1_000_000_000)?;
+        let total = total.checked_sub(nanos as u64)?;
+        UNIX_EPOCH.checked_sub(Duration::from_nanos(total))
+    }
+}
+
+/// Interpreta la salida NUL de `find -printf '%y\0%s\0%T@\0%m\0%P\0'`.
+pub(super) fn parse_find_listing(raw: &[u8]) -> Option<Listing> {
+    if raw.is_empty() {
+        return Some(Listing::new());
+    }
+    if raw.last() != Some(&0) {
+        return None;
+    }
+    let mut fields = raw[..raw.len() - 1].split(|&b| b == 0);
+    let mut out = Listing::new();
+    while let Some(kind) = fields.next() {
+        let size = fields.next()?;
+        let mtime = fields.next()?;
+        let mode = fields.next()?;
+        let path = fields.next()?;
+        if kind.len() != 1 {
+            return None;
+        }
+        let rel = PathBuf::from(String::from_utf8_lossy(path).into_owned());
+        if rel.as_os_str().is_empty()
+            || rel
+                .components()
+                .any(|c| c.as_os_str() == std::ffi::OsStr::new(".git"))
+        {
+            continue;
+        }
+        let size: u64 = std::str::from_utf8(size).ok()?.parse().ok()?;
+        let modified = parse_find_time(std::str::from_utf8(mtime).ok()?);
+        let mode = u32::from_str_radix(std::str::from_utf8(mode).ok()?, 8)
+            .ok()
+            .map(|m| m & 0o7777);
+        out.insert(
+            rel,
+            (
+                kind == b"d",
+                Meta {
+                    size,
+                    modified,
+                    mode,
+                },
+            ),
+        );
+    }
+    Some(out)
+}
+
+/// Listado recursivo en un solo comando remoto cuando el servidor tiene GNU
+/// `find`: evita un `readdir` SFTP por cada carpeta (uno o varios RTT de red).
+/// Devuelve `Ok(None)` si el servidor no permite `exec` o `find` no sirve,
+/// para caer al recorrido SFTP normal.
+fn list_sftp_fast(
+    sess: &Session,
+    root: &str,
+    cancel: &AtomicBool,
+) -> Result<Option<Listing>, String> {
+    let root = root.trim();
+    let start = if root.is_empty() {
+        "."
+    } else if root == "/" {
+        "/"
+    } else {
+        root.trim_end_matches('/')
+    };
+    let cmd = format!(
+        "LC_ALL=C find {} -mindepth 1 -name .git -prune -o -printf '%y\\0%s\\0%T@\\0%m\\0%P\\0' 2>/dev/null",
+        shell_quote(start)
+    );
+    let Ok(mut ch) = sess.channel_session() else {
+        return Ok(None);
+    };
+    if ch.exec(&cmd).is_err() {
+        let _ = ch.close();
+        return Ok(None);
+    }
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        if cancelled(cancel) {
+            let _ = ch.close();
+            return Err(CANCELLED.into());
+        }
+        match ch.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&buf[..n]),
+            Err(_) => {
+                let _ = ch.close();
+                return Ok(None);
+            }
+        }
+    }
+    let _ = ch.close();
+    if ch.wait_close().is_err() {
+        return Ok(None);
+    }
+    let status = ch.exit_status().unwrap_or(-1);
+    if status != 0 && (status != 1 || raw.is_empty()) {
+        return Ok(None);
+    }
+    Ok(parse_find_listing(&raw))
+}
+
 fn list_sftp(
     sftp: &Sftp,
     root: &str,
@@ -112,6 +239,9 @@ fn remove_dir_sftp(sftp: &Sftp, abs: &str) -> Result<(), String> {
 
 impl Fs for SftpFs {
     fn list(&mut self, cancel: &AtomicBool) -> Result<Listing, String> {
+        if let Some(out) = list_sftp_fast(&self._sess, &self.root, cancel)? {
+            return Ok(out);
+        }
         let mut out = Listing::new();
         list_sftp(
             &self.sftp,

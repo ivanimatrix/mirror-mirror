@@ -341,6 +341,9 @@ impl DiffView {
             return vec![];
         };
         let mut out = vec![];
+        if self.content_differs() {
+            out.push("contenido");
+        }
         if let (Some(x), Some(y)) = (self.eol_now(true), self.eol_now(false)) {
             if x.class() != y.class() {
                 out.push("saltos de línea");
@@ -368,6 +371,15 @@ impl DiffView {
             }
         }
         out
+    }
+
+    /// ¿El texto de ambos lados difiere más allá del estilo y el salto final de
+    /// línea? Los buffers del visor usan LF y conservan el salto final según
+    /// `trail_*`; se ignora un único salto final, pero no líneas vacías extra.
+    pub fn content_differs(&self) -> bool {
+        let a = self.buf_l.strip_suffix('\n').unwrap_or(&self.buf_l);
+        let b = self.buf_r.strip_suffix('\n').unwrap_or(&self.buf_r);
+        a != b
     }
 
     /// Convierte el lado indicado a otro estilo de saltos de línea (se aplica al guardar).

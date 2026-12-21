@@ -62,7 +62,12 @@ fn file_perf_arbol() {
     .expect("fs der");
     let started = Instant::now();
     let entries =
-        mirror_mirror::scan::compare(&mut *l, &mut *r, true, true, &AtomicBool::new(false))
+        mirror_mirror::scan::compare(&mut *l, &mut *r, true, true,
+            &std::collections::HashSet::new(),
+            &std::collections::HashSet::new(),
+            &[],
+            &[],
+            &AtomicBool::new(false))
             .expect("comparar árboles");
     let compare = started.elapsed();
     let differences = entries
@@ -99,7 +104,12 @@ fn file_perf_archivo_grande() {
     .expect("fs der");
     let started = Instant::now();
     let entries =
-        mirror_mirror::scan::compare(&mut *l, &mut *r, true, true, &AtomicBool::new(false))
+        mirror_mirror::scan::compare(&mut *l, &mut *r, true, true,
+            &std::collections::HashSet::new(),
+            &std::collections::HashSet::new(),
+            &[],
+            &[],
+            &AtomicBool::new(false))
             .expect("comparar archivo grande");
     let elapsed = started.elapsed();
     let status = entries

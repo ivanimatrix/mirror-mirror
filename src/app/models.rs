@@ -172,6 +172,8 @@ impl SourceCfg {
         }
         self.remote_path = p.remote_path.clone();
         self.secure = p.secure && self.kind == SrcKind::Ftp;
+        self.site_just_loaded = self.kind != SrcKind::Local;
+        self.site_name = p.name.clone();
         self.password.clear();
         self.passphrase.clear();
         self.remember_pw = p.remember_pw && self.kind != SrcKind::Local;
@@ -266,11 +268,9 @@ pub(crate) struct SavePrompt {
     pub(crate) error: Option<String>,
 }
 
-pub(crate) struct ScanResult {
-    pub(crate) entries: Vec<Entry>,
-    pub(crate) git_l: Option<GitInfo>,
-    pub(crate) git_r: Option<GitInfo>,
-}
+// Re-export ScanResult from scan module
+pub(crate) use crate::scan::ScanResult;
+
 /// Tamaño máximo de archivo que se copia (se carga entero en memoria).
 pub(crate) const COPY_MAX: u64 = 256 * 1024 * 1024;
 #[derive(Clone)]
@@ -708,8 +708,9 @@ pub(crate) enum OpOutcome {
 }
 /// Datos recalculados en segundo plano para un archivo recién guardado.
 pub(crate) enum EntryUpdate {
-    /// Fila de la comparación recalculada (o `None` si ya no existe).
-    Compared(Option<Entry>),
+    /// Fila de la comparación recalculada (o `None` si ya no existe o quedó
+    /// oculta por las exclusiones de texto).
+    Compared { rel: PathBuf, entry: Option<Entry> },
     /// Metadatos de la fila del listado de árbol de un lado.
     TreeRow { rel: PathBuf, meta: Option<Meta> },
 }

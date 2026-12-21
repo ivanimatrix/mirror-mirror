@@ -73,6 +73,42 @@ mod tests {
     }
 
     #[test]
+    fn parsea_listado_rapido_de_find() {
+        let mut raw = Vec::new();
+        for fields in [
+            ["d", "4096", "1700000000.5000000000", "755", "src"],
+            ["f", "12", "1700000001.0000000000", "644", "src/a.txt"],
+            ["f", "3", "1700000002.2500000000", "600", ".git/config"],
+        ] {
+            for f in fields {
+                raw.extend_from_slice(f.as_bytes());
+                raw.push(0);
+            }
+        }
+        let map = parse_find_listing(&raw).expect("salida válida");
+        assert_eq!(map.len(), 2);
+        let (is_dir, meta) = &map[Path::new("src")];
+        assert!(*is_dir);
+        assert_eq!(meta.size, 4096);
+        assert_eq!(meta.mode, Some(0o755));
+        let (is_dir, meta) = &map[Path::new("src/a.txt")];
+        assert!(!*is_dir);
+        assert_eq!(meta.size, 12);
+        assert_eq!(meta.mode, Some(0o644));
+        let diff = meta
+            .modified
+            .unwrap()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        assert_eq!(diff.as_secs(), 1_700_000_001);
+
+        // Salida truncada o sin el NUL final: se descarta para usar SFTP.
+        assert!(parse_find_listing(b"f\x0012\x001700000001.0\x00644").is_none());
+        // Vacío es un listado vacío válido (carpeta sin elementos).
+        assert!(parse_find_listing(b"").unwrap().is_empty());
+    }
+
+    #[test]
     fn listado_diferido_solo_carga_un_nivel() {
         let dir = tmpdir("lazy");
         fs::create_dir_all(dir.join("padre/hija")).unwrap();

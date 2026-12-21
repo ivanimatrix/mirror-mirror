@@ -1297,3 +1297,64 @@ fn diffview_bench_intralinea() {
     );
     assert!(spans > 0);
 }
+
+/// La cabecera del diff anuncia la diferencia de contenido junto a los metadatos.
+#[test]
+fn cabecera_incluye_contenido_cuando_el_texto_difiere() {
+    use crate::analysis::{FileInfo, FileStat};
+
+    let set_info = |d: &mut DiffView, a: &str, b: &str| {
+        d.info_l = Some(FileInfo::analyze(
+            a.as_bytes(),
+            FileStat {
+                size: a.len() as u64,
+                ..Default::default()
+            },
+        ));
+        d.info_r = Some(FileInfo::analyze(
+            b.as_bytes(),
+            FileStat {
+                size: b.len() as u64,
+                ..Default::default()
+            },
+        ));
+    };
+
+    let mut d = DiffView::from_texts("uno\n", "dos\n", true, true, true);
+    d.info_l = Some(FileInfo::analyze(
+        b"uno\n",
+        FileStat {
+            size: 4,
+            ..Default::default()
+        },
+    ));
+    d.info_r = Some(FileInfo::analyze(
+        b"dos\n",
+        FileStat {
+            size: 7,
+            ..Default::default()
+        },
+    ));
+    d.info_r.as_mut().unwrap().stat.size = 7;
+    let diffs = d.meta_diffs();
+    assert!(
+        diffs.contains(&"contenido"),
+        "debe anunciar contenido: {diffs:?}"
+    );
+    // El tamaño también difiere, pero no debe ser lo único anunciado.
+    assert!(diffs.contains(&"tamaño"));
+
+    // Solo cambiar el salto final no es una diferencia de contenido.
+    let mut fin = DiffView::from_texts("uno\ndos\n", "uno\ndos", true, true, true);
+    set_info(&mut fin, "uno\ndos\n", "uno\ndos");
+    let diffs = fin.meta_diffs();
+    assert!(!diffs.contains(&"contenido"), "solo salto final: {diffs:?}");
+    assert!(diffs.contains(&"salto de línea final"));
+
+    // Solo cambiar LF por CRLF tampoco es contenido.
+    let mut eol = DiffView::from_texts("uno\r\ndos\r\n", "uno\ndos\n", true, true, true);
+    set_info(&mut eol, "uno\r\ndos\r\n", "uno\ndos\n");
+    let diffs = eol.meta_diffs();
+    assert!(!diffs.contains(&"contenido"), "solo EOL: {diffs:?}");
+    assert!(diffs.contains(&"saltos de línea"));
+}

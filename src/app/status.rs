@@ -112,25 +112,35 @@ pub(crate) fn status_badge(ui: &mut Ui, status: Status, has_diff: bool, dark: bo
         });
 }
 /// Insignia de estado compacta (18x16 px) pintada con `Painter`:
-/// `[M]` modificado, `[+]` solo a la derecha, `[-]` solo a la izquierda,
-/// `[≠]` carpeta con diferencias dentro y `[=]` idéntico (opcional).
+/// `[M!]` diferencia de texto, `[M]` binario/metadatos/saltos/sin verificar,
+/// `[+]` solo a la derecha, `[-]` solo a la izquierda, `[≠]` carpeta con
+/// diferencias dentro y `[=]` idéntico (opcional).
+/// Si `pending=true`, muestra "…" atenuado.
 pub(crate) fn status_letter_badge(
     p: &Painter,
     rect: Rect,
     status: Status,
+    text_diff: bool,
     has_diff: bool,
     palette: &crate::ui::ThemePalette,
     show_equal: bool,
+    pending: bool,
 ) {
-    let (letter, bg, fg) = match status {
-        Status::Different | Status::MetaOnly | Status::EolOnly => {
-            ("M", palette.diff_mod_bg, palette.diff_mod_fg)
+    let Some(letter) = status_badge_text(status, text_diff, has_diff, show_equal, pending) else {
+        return;
+    };
+    let (bg, fg) = if pending {
+        (Color32::TRANSPARENT, palette.text_muted)
+    } else {
+        match status {
+            Status::Different | Status::MetaOnly | Status::EolOnly => {
+                (palette.diff_mod_bg, palette.diff_mod_fg)
+            }
+            Status::RightOnly => (palette.diff_add_bg, palette.diff_add_fg),
+            Status::LeftOnly => (palette.diff_del_bg, palette.diff_del_fg),
+            Status::Same if has_diff => (Color32::TRANSPARENT, palette.diff_del_fg),
+            Status::Same => (Color32::TRANSPARENT, palette.text_muted),
         }
-        Status::RightOnly => ("+", palette.diff_add_bg, palette.diff_add_fg),
-        Status::LeftOnly => ("-", palette.diff_del_bg, palette.diff_del_fg),
-        Status::Same if has_diff => ("≠", Color32::TRANSPARENT, palette.diff_del_fg),
-        Status::Same if show_equal => ("=", Color32::TRANSPARENT, palette.text_muted),
-        Status::Same => return,
     };
     p.rect(rect, Rounding::same(3.0), bg, Stroke::NONE);
     p.text(
@@ -140,6 +150,30 @@ pub(crate) fn status_letter_badge(
         FontId::proportional(10.0),
         fg,
     );
+}
+/// Texto de la insignia compacta según estado. Vacío (`None`) = no se pinta.
+/// `M!` se reserva para diferencias de texto verificadas; un binario, metadatos,
+/// saltos de línea o una diferencia remota sin verificar se muestran como `M`.
+/// Si `pending=true`, muestra "…" atenuado.
+pub(crate) fn status_badge_text(
+    status: Status,
+    text_diff: bool,
+    has_diff: bool,
+    show_equal: bool,
+    pending: bool,
+) -> Option<&'static str> {
+    if pending {
+        return Some("…");
+    }
+    match status {
+        Status::Different if text_diff => Some("M!"),
+        Status::Different | Status::MetaOnly | Status::EolOnly => Some("M"),
+        Status::RightOnly => Some("+"),
+        Status::LeftOnly => Some("-"),
+        Status::Same if has_diff => Some("≠"),
+        Status::Same if show_equal => Some("="),
+        Status::Same => None,
+    }
 }
 
 /// Diff compacto: solo bloques con cambios (sin líneas de contexto).

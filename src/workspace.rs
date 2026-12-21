@@ -160,6 +160,18 @@ pub struct DatabaseWorkspace {
     pub session: DatabaseSession,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExclusionKind {
+    Literal,
+    Regex,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffExclusion {
+    pub pattern: String,
+    pub kind: ExclusionKind,
+}
+
 /// Opciones y filtros activos que afectan a las vistas.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewOptions {
@@ -171,6 +183,15 @@ pub struct ViewOptions {
     pub deep: bool,
     #[serde(default = "default_true")]
     pub meta_check: bool,
+    /// Textos literales (uno por línea) cuya única diferencia se oculta al comparar contenido, por panel.
+    #[serde(default)]
+    pub text_exclusions_l: String,
+    #[serde(default)]
+    pub text_exclusions_r: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diff_exclusions_l: Vec<DiffExclusion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diff_exclusions_r: Vec<DiffExclusion>,
     #[serde(default)]
     pub hide_gitignore_l: bool,
     #[serde(default)]
@@ -198,6 +219,10 @@ impl Default for ViewOptions {
             content_only: false,
             deep: false,
             meta_check: true,
+            text_exclusions_l: String::new(),
+            text_exclusions_r: String::new(),
+            diff_exclusions_l: Vec::new(),
+            diff_exclusions_r: Vec::new(),
             hide_gitignore_l: false,
             hide_gitignore_r: false,
             tree_only_diff: false,

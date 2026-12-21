@@ -318,9 +318,11 @@ pub(crate) fn tree_side(
                         }
                     }
                     // Insignia de estado alineada a la derecha (18x16 px):
-                    // [M] modificado, [+] solo der., [-] solo izq., [≠] carpeta
-                    // con diferencias dentro.
+                    // [M!] modificado, [M] metadatos/saltos, [+] solo der.,
+                    // [-] solo izq., [≠] carpeta con diferencias dentro.
                     if let Some(s) = st {
+                        let text_diff = by_rel.get(r.rel.as_path()).is_some_and(|e| e.text_diff);
+                        let pending = by_rel.get(r.rel.as_path()).is_some_and(|e| e.pending);
                         crate::status_letter_badge(
                             &p,
                             egui::Rect::from_center_size(
@@ -328,9 +330,11 @@ pub(crate) fn tree_side(
                                 vec2(18.0, 16.0),
                             ),
                             s,
+                            text_diff,
                             has_diff,
                             &palette,
                             false,
+                            pending,
                         );
                     }
 

@@ -1,9 +1,11 @@
 #![allow(unused_imports)]
 use super::super::*;
 use super::common::*;
+use crate::diffview::DiffView;
 use crate::icons::Icon;
-use crate::scan::{Entry, Meta, Relocation, RelocationKind, Status};
+use crate::scan::{Entry, Meta, Relocation, RelocationKind, ScanMsg, ScanResult, Status};
 use std::path::PathBuf;
+use std::sync::mpsc::channel;
 
 #[test]
 fn rutas_del_explorador_remoto() {
@@ -49,6 +51,46 @@ fn carpeta_con_diferencias_muestra_no_igual() {
 }
 
 #[test]
+fn insignia_distingue_diferencia_de_texto() {
+    // M! solo para diferencias de texto verificadas.
+    assert_eq!(
+        status_badge_text(Status::Different, true, false, false, false),
+        Some("M!")
+    );
+    // Binario o remoto sin verificar: M, nunca M!.
+    assert_eq!(
+        status_badge_text(Status::Different, false, false, false, false),
+        Some("M")
+    );
+    // Metadatos y saltos de línea son diferencias distintas.
+    assert_eq!(
+        status_badge_text(Status::MetaOnly, false, false, false, false),
+        Some("M")
+    );
+    assert_eq!(
+        status_badge_text(Status::EolOnly, false, false, false, false),
+        Some("M")
+    );
+    assert_eq!(
+        status_badge_text(Status::RightOnly, false, false, false, false),
+        Some("+")
+    );
+    assert_eq!(
+        status_badge_text(Status::LeftOnly, false, false, false, false),
+        Some("-")
+    );
+    assert_eq!(
+        status_badge_text(Status::Same, false, true, false, false),
+        Some("≠")
+    );
+    assert_eq!(
+        status_badge_text(Status::Same, false, false, true, false),
+        Some("=")
+    );
+    assert_eq!(status_badge_text(Status::Same, false, false, false, false), None);
+}
+
+#[test]
 fn valida_nombres_de_archivos_y_carpetas() {
     assert!(validate_name("notas.txt").is_ok());
     assert!(validate_name("  carpeta  ").is_ok());
@@ -71,8 +113,11 @@ fn crea_sin_igualar_carpetas_del_otro_lado() {
         left: Some(meta.clone()),
         right: Some(meta.clone()),
         status: Status::Same,
+        text_diff: false,
         has_diff: false,
         relocation: None,
+        pending: false,
+        excluded: false,
     };
     let folder_right = Entry {
         rel: PathBuf::from("docs"),
@@ -81,8 +126,11 @@ fn crea_sin_igualar_carpetas_del_otro_lado() {
         left: None,
         right: Some(meta.clone()),
         status: Status::RightOnly,
+        text_diff: false,
         has_diff: true,
         relocation: None,
+        pending: false,
+        excluded: false,
     };
     let nested_right = Entry {
         rel: PathBuf::from("docs/sub"),
@@ -91,8 +139,11 @@ fn crea_sin_igualar_carpetas_del_otro_lado() {
         left: None,
         right: Some(meta.clone()),
         status: Status::RightOnly,
+        text_diff: false,
         has_diff: true,
         relocation: None,
+        pending: false,
+        excluded: false,
     };
     let file_in_right = Entry {
         rel: PathBuf::from("docs/nota.txt"),
@@ -101,18 +152,24 @@ fn crea_sin_igualar_carpetas_del_otro_lado() {
         left: None,
         right: Some(meta.clone()),
         status: Status::RightOnly,
+        text_diff: false,
         has_diff: true,
         relocation: None,
+        pending: false,
+        excluded: false,
     };
     let file_in_a = Entry {
         rel: PathBuf::from("a/nota2.txt"),
         is_dir: false,
         depth: 1,
-        left: None,
-        right: Some(meta.clone()),
-        status: Status::RightOnly,
+        left: Some(meta.clone()),
+        right: None,
+        status: Status::LeftOnly,
+        text_diff: false,
         has_diff: true,
         relocation: None,
+        pending: false,
+        excluded: false,
     };
     let file_both = Entry {
         rel: PathBuf::from("a/comun.txt"),
@@ -121,8 +178,11 @@ fn crea_sin_igualar_carpetas_del_otro_lado() {
         left: Some(meta.clone()),
         right: Some(meta.clone()),
         status: Status::Same,
+        text_diff: false,
         has_diff: false,
         relocation: None,
+        pending: false,
+        excluded: false,
     };
     let entries = vec![
         folder_both,
@@ -212,7 +272,7 @@ fn la_comparacion_abre_con_las_carpetas_plegadas() {
     let (tx, rx) = channel();
     app.rx = Some(rx);
     app.scanning = true;
-    tx.send(Ok(super::ScanResult {
+    tx.send(ScanMsg::Done(super::ScanResult {
         entries,
         git_l: None,
         git_r: None,
@@ -1033,4 +1093,153 @@ fn desde_la_comparacion_de_ramas_se_cambia_la_rama_de_la_carpeta_de_trabajo() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn abrir_un_diff_verificado_actualiza_la_insignia_de_la_fila() {
+    use super::egui;
+    use crate::remote::Spec;
+    use crate::tabs::{FileRef, FileTab};
+    use std::sync::mpsc::channel;
+
+    let spec_l = Spec::Local(PathBuf::from("/izq"));
+    let spec_r = Spec::Local(PathBuf::from("/der"));
+    let mut app = super::App::new();
+    app.spec_l = Some(spec_l.clone());
+    app.spec_r = Some(spec_r.clone());
+    // Como en la comparación rápida remota: distinto tamaño, sin verificar texto.
+    let mut fila = entry(
+        "zz_correos_competencias.php",
+        false,
+        Some(meta(9265)),
+        Some(meta(9279)),
+        Status::Different,
+    );
+    fila.text_diff = false;
+    app.entries = vec![
+        entry("html", true, Some(meta(0)), Some(meta(0)), Status::Same),
+        fila,
+    ];
+    app.entries[0].has_diff = true;
+    app.entries[1].rel = PathBuf::from("html/zz_correos_competencias.php");
+    app.entries[1].depth = 1;
+
+    let (tx, rx) = channel();
+    let f = |spec: &Spec| FileRef {
+        spec: spec.clone(),
+        rel: PathBuf::from("html/zz_correos_competencias.php"),
+        exists: true,
+    };
+    app.tabs.push(FileTab {
+        id: 1,
+        left: f(&spec_l),
+        right: f(&spec_r),
+        diff: None,
+        rx: Some(rx),
+        hl_rx: None,
+        hl_done: false,
+        hl_version: 0,
+        stamp_l: None,
+        stamp_r: None,
+        ext_l: false,
+        ext_r: false,
+    });
+    let dv = DiffView::from_texts(
+        "if ($x) { die(\"Correos ya enviados\"); }\n",
+        "if ($x) { die(\"Correos enviados\"); }\n",
+        true,
+        true,
+        true,
+    );
+    tx.send(dv).unwrap();
+    app.poll_tabs(&egui::Context::default());
+
+    assert_eq!(app.entries[1].status, Status::Different);
+    assert!(
+        app.entries[1].text_diff,
+        "el diff cargado verifica la diferencia de texto y debe mostrar M!"
+    );
+    assert_eq!(
+        status_badge_text(
+            app.entries[1].status,
+            app.entries[1].text_diff,
+            app.entries[1].has_diff,
+            false,
+            false
+        ),
+        Some("M!")
+    );
+    assert!(app.entries[0].has_diff);
+}
+
+#[test]
+fn abrir_un_diff_con_solo_cambios_de_eol_no_marca_texto() {
+    use super::egui;
+    use crate::remote::Spec;
+    use crate::tabs::{FileRef, FileTab};
+    use std::sync::mpsc::channel;
+
+    let spec_l = Spec::Local(PathBuf::from("/izq"));
+    let spec_r = Spec::Local(PathBuf::from("/der"));
+    let mut app = super::App::new();
+    app.spec_l = Some(spec_l.clone());
+    app.spec_r = Some(spec_r.clone());
+    let mut fila = entry(
+        "eol.txt",
+        false,
+        Some(meta(10)),
+        Some(meta(12)),
+        Status::Different,
+    );
+    fila.text_diff = false;
+    app.entries = vec![fila];
+
+    let (tx, rx) = channel();
+    let f = |spec: &Spec| FileRef {
+        spec: spec.clone(),
+        rel: PathBuf::from("eol.txt"),
+        exists: true,
+    };
+    app.tabs.push(FileTab {
+        id: 1,
+        left: f(&spec_l),
+        right: f(&spec_r),
+        diff: None,
+        rx: Some(rx),
+        hl_rx: None,
+        hl_done: false,
+        hl_version: 0,
+        stamp_l: None,
+        stamp_r: None,
+        ext_l: false,
+        ext_r: false,
+    });
+    // El visor normaliza a LF en los buffers, pero la info conserva el EOL.
+    let mut dv = DiffView::from_texts("uno\r\ndos\r\n", "uno\ndos\n", true, true, true);
+    let info = |text: &str| {
+        crate::analysis::FileInfo::analyze(
+            text.as_bytes(),
+            crate::analysis::FileStat {
+                size: text.len() as u64,
+                ..Default::default()
+            },
+        )
+    };
+    dv.info_l = Some(info("uno\r\ndos\r\n"));
+    dv.info_r = Some(info("uno\ndos\n"));
+    tx.send(dv).unwrap();
+    app.poll_tabs(&egui::Context::default());
+
+    assert_eq!(app.entries[0].status, Status::EolOnly);
+    assert!(!app.entries[0].text_diff, "solo EOL no debe mostrar M!");
+    assert_eq!(
+        status_badge_text(
+            app.entries[0].status,
+            app.entries[0].text_diff,
+            app.entries[0].has_diff,
+            false,
+            false
+        ),
+        Some("M")
+    );
 }

@@ -14,7 +14,7 @@ use ignore::gitignore::Gitignore;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::mpsc::Sender;
 use std::time::SystemTime;
 
 const TREE_INDENT: f32 = 16.0;
@@ -134,6 +134,21 @@ pub struct SideTree {
     pub hide_gitignored: bool,
     /// Elemento al que debe desplazarse el panel tras una búsqueda.
     pub scroll_to: Option<PathBuf>,
+    /// Cargador en segundo plano con conexión reutilizada para este lado.
+    pub(crate) loader: Option<TreeLoader>,
+}
+
+/// Conexión persistente de un lado para cargar carpetas al desplegarlas.
+/// Evita un handshake SSH/auth nuevo por cada carpeta expandida en remoto.
+pub(crate) struct TreeLoader {
+    pub(crate) spec: remote::Spec,
+    pub(crate) tx: Sender<TreeReq>,
+}
+
+/// Petición de listado de una carpeta para el cargador de un lado.
+pub(crate) struct TreeReq {
+    pub(crate) gen: u64,
+    pub(crate) dir: PathBuf,
 }
 
 /// Información compacta que se muestra en la cabecera de cada panel del árbol.
