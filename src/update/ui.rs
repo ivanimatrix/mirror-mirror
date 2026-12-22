@@ -174,7 +174,7 @@ impl UpdateUi {
         }
         let mut open = true;
         let mut install = false;
-        let mut retry = false;
+        let retry = false;
         let mut later = false;
         let mut open_release = false;
         let mut restart = false;
@@ -196,52 +196,68 @@ impl UpdateUi {
             egui::vec2(570.0, 440.0),
             &mut open,
             |ui| {
-                let dark = ui.visuals().dark_mode;
-                let accent = if dark {
-                    Color32::from_rgb(110, 168, 232)
-                } else {
-                    Color32::from_rgb(40, 102, 180)
-                };
+                // --- Rediseño UI para Modal Actualizaciones ---
+                ui.set_min_height(350.0);
 
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
-                    ui.painter()
-                        .rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
+                // Icono superior centrado
+                ui.vertical_centered(|ui| {
+                    ui.add_space(20.0);
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
+                    ui.painter().circle_filled(
+                        rect.center(),
+                        24.0,
+                        palette.accent.linear_multiply(0.1),
+                    );
                     ui.painter().text(
                         rect.center(),
-                        Align2::CENTER_CENTER,
-                        "M",
-                        egui::FontId::proportional(16.0),
-                        Color32::WHITE,
+                        egui::Align2::CENTER_CENTER,
+                        "↓",
+                        egui::FontId::proportional(24.0),
+                        palette.accent,
                     );
-                    ui.vertical(|ui| {
-                        let title = if release.is_some() {
-                            "Actualización disponible"
-                        } else if restart_path.is_some() {
-                            "Actualización instalada"
-                        } else if checking {
-                            "Buscando actualizaciones"
-                        } else {
-                            "Actualizaciones"
-                        };
-                        ui.label(RichText::new(title).strong().size(16.0));
-                        ui.label(
-                            RichText::new(format!("Versión actual: v{APP_VERSION}"))
+
+                    ui.add_space(16.0);
+                    ui.label(
+                        RichText::new("Actualización disponible")
+                            .strong()
+                            .size(20.0)
+                            .color(palette.text_primary),
+                    );
+
+                        if let Some(release) = release.as_ref() {
+                            ui.label(
+                                RichText::new(format!("v{}", release.version))
+                                    .strong()
+                                    .size(14.0)
+                                    .color(palette.accent),
+                            );
+                            ui.add_space(8.0);
+                            let date_str = if release.published_at.len() >= 10 {
+                                &release.published_at[..10]
+                            } else {
+                                "recientemente"
+                            };
+                            ui.label(
+                                RichText::new(format!(
+                                    "Tienes la versión v{} · Publicada el {}",
+                                    APP_VERSION, date_str
+                                ))
                                 .weak()
-                                .size(10.5),
-                        );
-                    });
+                                .size(12.0),
+                            );
+                        }
                 });
-                ui.add_space(8.0);
 
+                ui.add_space(24.0);
+
+                // Contenido central (Checking, Downloading o Release Notes)
                 if checking {
-                    ui.horizontal(|ui| {
+                    ui.vertical_centered(|ui| {
                         ui.spinner();
-                        ui.label("Consultando los releases de GitHub…");
+                        ui.label("Buscando actualizaciones…");
                     });
-                }
-
-                if downloading {
+                } else if downloading {
                     let (done, total) = progress;
                     ui.label(RichText::new("Descargando la actualización…").strong());
                     if total > 0 {
@@ -266,58 +282,42 @@ impl UpdateUi {
                             ui.label(format!("{} descargados", format_size(done)));
                         });
                     }
-                    ui.add_space(6.0);
+                } else if let Some(release) = release.as_ref() {
                     ui.label(
-                        RichText::new(
-                            "No cierres la aplicación mientras se descarga. Al terminar se instalará sola.",
-                        )
-                        .weak()
-                        .size(10.5),
-                    );
-                }
-
-                if let Some(release) = release.as_ref() {
-                    ui.label(
-                        RichText::new(format!("Nueva versión disponible: v{}", release.version))
+                        RichText::new("NOVEDADES")
                             .strong()
-                            .size(13.0)
-                            .color(accent),
+                            .size(11.0)
+                            .color(palette.text_muted),
                     );
-                    ui.add_space(3.0);
-                    if !release.notes.trim().is_empty() {
-                        ui.label(RichText::new("Novedades").strong().size(11.0));
-                        ui.add_space(2.0);
-                        ScrollArea::vertical()
-                            .id_salt("update-notes")
-                            .max_height(190.0)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.label(RichText::new(release.notes.trim()).size(11.0));
-                            });
-                    }
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
+
+                    egui::Frame::none()
+                        .fill(palette.bg_base)
+                        .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
+                        .rounding(4.0)
+                        .inner_margin(12.0)
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(150.0)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new(release.notes.trim()).size(12.0));
+                                });
+                        });
+
+                    ui.add_space(16.0);
                     ui.label(
                         RichText::new(
-                            "Se descargará la versión para este sistema y se instalará automáticamente cuando sea posible. Si el programa está instalado en una carpeta protegida, se te indicará cómo completar la instalación.",
+                            "La actualización se descarga e instala automáticamente.\nReinicia la aplicación para aplicar los cambios.",
                         )
-                        .weak()
-                        .size(10.5),
+                        .size(12.0)
+                        .color(palette.text_secondary),
                     );
                 }
 
                 if let Some(message) = message.as_ref() {
                     ui.add_space(6.0);
-                    egui::Frame::none()
-                        .fill(ui.visuals().extreme_bg_color)
-                        .stroke(Stroke::new(
-                            1.0_f32,
-                            ui.visuals().widgets.noninteractive.bg_stroke.color,
-                        ))
-                        .rounding(4.0)
-                        .inner_margin(egui::Margin::symmetric(8.0, 6.0))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(message).size(11.0));
-                        });
+                    ui.label(RichText::new(message).size(11.0).color(palette.accent));
                 }
 
                 if let Some(error) = error.as_ref() {
@@ -325,23 +325,27 @@ impl UpdateUi {
                     ui.colored_label(ui.visuals().error_fg_color, RichText::new(error).size(11.0));
                 }
 
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(2.0);
-                ui.horizontal_wrapped(|ui| {
+                ui.add_space(20.0);
+
+                // Footer con botones estilizados (usando el layout del mockup)
+                ui.horizontal(|ui| {
                     if release.is_some() && !downloading {
-                        if ui
-                            .add(egui::Button::new(
-                                RichText::new("Actualizar ahora").strong(),
-                            ))
-                            .clicked()
-                        {
+                        let btn_rect = ui
+                            .add(
+                                egui::Button::new(RichText::new("Actualizar ahora").strong())
+                                    .fill(palette.accent)
+                                    .stroke(egui::Stroke::NONE),
+                            )
+                            .clicked();
+                        if btn_rect {
                             install = true;
                         }
+
                         if ui.button("Más tarde").clicked() {
                             later = true;
                         }
                     }
+
                     if restart_path.is_some() {
                         if ui
                             .add(egui::Button::new(RichText::new("Reiniciar ahora").strong()))
@@ -353,23 +357,15 @@ impl UpdateUi {
                             later = true;
                         }
                     }
-                    if error.is_some()
-                        && !downloading
-                        && !checking
-                        && ui.button("Reintentar").clicked()
-                    {
-                        retry = true;
-                    }
-                    if ui.button("Ver en GitHub").clicked() {
-                        open_release = true;
-                    }
-                    if release.is_none()
-                        && restart_path.is_none()
-                        && error.is_none()
-                        && ui.button("Cerrar").clicked()
-                    {
-                        later = true;
-                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button(RichText::new(" Ver en GitHub").color(palette.text_secondary))
+                            .clicked()
+                        {
+                            open_release = true;
+                        }
+                    });
                 });
             },
         );

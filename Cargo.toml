@@ -1,6 +1,6 @@
 [package]
 name = "mirror-mirror"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 rust-version = "1.88"
 description = "Comparador open source de carpetas, archivos, ramas Git, servidores SFTP/FTP y bases de datos (PostgreSQL, MySQL/MariaDB y SQLite)"
@@ -71,6 +71,7 @@ keyring = { version = "3", features = ["apple-native"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+winreg = "0.11"
 
 [features]
 # Compila OpenSSL junto con el programa (binarios portables en los releases).
@@ -86,7 +87,7 @@ strip = true
 [package.metadata.bundle]
 name = "Mirror Mirror"
 identifier = "org.mirror_mirror.MirrorMirror"
-version = "1.0.0"
+version = "1.0.1"
 authors = ["Ivan Imatrix <ivan@example.com>"]
 description = "Comparador de carpetas, archivos, Git, SFTP/FTP y bases de datos (PostgreSQL, MySQL/MariaDB y SQLite)"
 license = "MIT"

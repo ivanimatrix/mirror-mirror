@@ -1,55 +1,36 @@
-//! Ventana de ayuda: dos pestañas (atajos y acerca de), pensada para caber
-//! dentro de la ventana principal sin sobrepasarla.
+//! Ventana de información general: pestañas de atajos de teclado y acerca de la app.
 //!
-//! Sigue la propuesta minimalista 07 pero en formato compacto: superficies
-//! planas, tipografía sobria y sin ventanas encadenadas.
+//! Diseñada acorde a la vista de especificación (`InformacionGeneral.png`):
+//! cabecera limpia, navegación por pestañas con indicador subrayado, badges de
+//! teclas redondeados con bordes y tarjeta de consejos.
 
 use crate::App;
-use eframe::egui::{self, vec2, Align, Color32, Frame, Layout, Margin, RichText, Stroke, Ui};
+use eframe::egui::{self, vec2, Align, Frame, Layout, Margin, RichText, Stroke, Ui};
 
-const CARD_BG_DARK: Color32 = Color32::from_rgb(32, 35, 41);
-const CARD_BG_LIGHT: Color32 = Color32::from_rgb(236, 238, 242);
-
-/// Atajos de la tabla de comparación de carpetas.
+/// Atajos de la tabla de comparación de carpetas y gestión de sesiones.
 const TABLE_KEYS: &[(&str, &str)] = &[
-    ("F5", "Refrescar la comparación"),
-    ("Ctrl+A", "Seleccionar todas las filas visibles"),
-    ("Supr", "Borrar la selección"),
-    ("Ctrl+D", "Diferencias de ambos lados"),
-    ("Ctrl+Mayús+D", "Solo lo que existe en la izquierda"),
-    ("Ctrl+Alt+D", "Solo lo que existe en la derecha"),
-    ("Ctrl+Mayús+S", "Simular y aplicar sincronización"),
-    ("Ctrl+F", "Buscar en ambos paneles"),
-    (
-        "Clic / Ctrl+clic / Mayús+clic",
-        "Seleccionar / añadir / rango",
-    ),
-    ("Doble clic", "Abrir el archivo en otra pestaña"),
-    ("Clic derecho", "Acciones del lado pulsado"),
-    ("Enter", "Aceptar en los diálogos"),
-    ("Escape", "Cerrar los diálogos"),
+    ("F5", "Volver a comparar"),
+    ("F6", "Intercambiar lados"),
+    ("F2", "Renombrar sesión"),
+    ("Ctrl+F", "Buscar en los archivos"),
+    ("Ctrl+H", "Abrir exclusiones"),
+    ("Ctrl+,", "Abrir preferencias"),
+    ("Ctrl+O", "Abrir sesión"),
+    ("Ctrl+S", "Guardar sesión"),
+    ("Supr", "Eliminar elemento seleccionado"),
 ];
 
 /// Atajos del editor de archivos y de la vista de diferencias.
 const EDITOR_KEYS: &[(&str, &str)] = &[
-    ("Ctrl+Z", "Deshacer la última edición o fusión"),
-    ("Ctrl+Y / Ctrl+Mayús+Z", "Rehacer"),
-    ("Ctrl+C / Ctrl+X / Ctrl+V", "Copiar, cortar y pegar texto"),
-    ("Ctrl+A", "Seleccionar todo el texto del panel"),
-    ("Intro / Retroceso", "Editar el texto como en un editor"),
-    ("F4 / Alt+↑", "Siguiente diferencia"),
-    ("Mayús+F4 / Alt+↓", "Diferencia anterior"),
-    ("Ctrl+F", "Buscar texto"),
-    ("F3 / Mayús+F3", "Siguiente / anterior coincidencia"),
-    ("Ctrl+G", "Ir a una línea"),
-    ("Ctrl+S", "Guardar cambios del lado activo"),
-    ("Flechas / Inicio / Fin", "Mover el cursor de texto"),
-    ("Ctrl+Inicio / Ctrl+Fin", "Al principio / final del archivo"),
-    ("Ctrl+Flechas", "Mover el cursor por palabras"),
-    ("Mayús+Flechas", "Seleccionar texto"),
-    ("RePág / AvPág", "Desplazar el texto una página"),
-    ("Doble clic", "Seleccionar la palabra bajo el cursor"),
-    ("Escape", "Contraer la selección de texto"),
+    ("F7", "Siguiente diferencia"),
+    ("Shift+F7", "Diferencia anterior"),
+    ("F8", "Sincronizar desplazamiento"),
+    ("Ctrl+Space", "Alternar ajuste de línea"),
+    ("Ctrl+Shift+C", "Copiar ruta relativa"),
+    ("Alt+← / →", "Navegar por el historial"),
+    ("Ctrl+E", "Exportar informe"),
+    ("F1", "Abrir esta ayuda"),
+    ("Esc", "Cerrar ventana o diálogo"),
 ];
 
 impl App {
@@ -58,30 +39,27 @@ impl App {
         if !self.show_help {
             return;
         }
-        // Tamaño contenido dentro de la ventana principal.
-        let screen = ctx.screen_rect().size();
-        let w = (screen.x * 0.72).clamp(560.0, 780.0);
-        let h = (screen.y * 0.80).clamp(380.0, 600.0);
 
         let mut open = true;
         let mut closed = false;
         let mut tab = self.help_tab.min(1);
         let palette = crate::ui::palette_for(ctx);
+
         crate::app::show_ide_modal(
             ctx,
             &palette,
             "help-window",
             "Información General",
-            egui::vec2(w, h),
+            egui::vec2(760.0, 520.0),
             &mut open,
             |ui| {
-                if draw_help(ui, &mut tab) {
+                if draw_help(ui, &palette, &mut tab) {
                     closed = true;
                 }
             },
         );
         self.help_tab = tab;
-        // Escape cierra la ayuda y devuelve el foco a la tabla.
+
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if !open || esc || closed {
             self.show_help = false;
@@ -89,238 +67,270 @@ impl App {
     }
 }
 
-fn draw_help(ui: &mut Ui, tab: &mut usize) -> bool {
-    let dark = ui.visuals().dark_mode;
+fn draw_help(ui: &mut Ui, palette: &crate::ui::ThemePalette, tab: &mut usize) -> bool {
     let mut close = false;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Información General").strong().size(18.0));
-        ui.label(
-            RichText::new("atajos de teclado, versión y datos de la aplicación")
-                .weak()
-                .size(11.5),
-        );
-    });
-    ui.add_space(4.0);
-    // Pestañas.
-    ui.horizontal(|ui| {
-        ui.selectable_value(tab, 0, "Atajos de teclado");
-        ui.selectable_value(tab, 1, "Sobre la aplicación");
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let count = if *tab == 0 {
-                TABLE_KEYS.len() + EDITOR_KEYS.len()
-            } else {
-                0
-            };
-            if count > 0 {
-                ui.label(RichText::new(format!("{count} atajos")).weak().size(10.5));
-            }
-        });
-    });
-    ui.separator();
-    ui.add_space(4.0);
 
+    // --- Pestañas superiores (Atajos | Sobre la app) ---
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 24.0;
+
+        let atajos_active = *tab == 0;
+        let atajos_resp = ui.add(
+            egui::Button::new(
+                RichText::new("Atajos")
+                    .strong()
+                    .size(13.0)
+                    .color(if atajos_active {
+                        palette.accent
+                    } else {
+                        palette.text_secondary
+                    }),
+            )
+            .frame(false),
+        );
+        if atajos_resp.clicked() {
+            *tab = 0;
+        }
+        if atajos_active {
+            let rect = atajos_resp.rect;
+            let line_y = rect.bottom() + 4.0;
+            ui.painter()
+                .hline(rect.x_range(), line_y, Stroke::new(2.5_f32, palette.accent));
+        }
+
+        let about_active = *tab == 1;
+        let about_resp = ui.add(
+            egui::Button::new(
+                RichText::new("Sobre la app")
+                    .size(13.0)
+                    .color(if about_active {
+                        palette.accent
+                    } else {
+                        palette.text_secondary
+                    }),
+            )
+            .frame(false),
+        );
+        if about_resp.clicked() {
+            *tab = 1;
+        }
+        if about_active {
+            let rect = about_resp.rect;
+            let line_y = rect.bottom() + 4.0;
+            ui.painter()
+                .hline(rect.x_range(), line_y, Stroke::new(2.5_f32, palette.accent));
+        }
+    });
+
+    let tab_sep_y = ui.cursor().top() + 4.0;
+    ui.painter().hline(
+        ui.max_rect().x_range(),
+        tab_sep_y,
+        Stroke::new(1.0_f32, palette.border_subtle),
+    );
+    ui.add_space(14.0);
+
+    // --- Contenido de la pestaña ---
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
+        .max_height(350.0)
         .show(ui, |ui| {
             if *tab == 0 {
                 ui.columns(2, |cols| {
-                    keys_section(
+                    shortcuts_column(
                         &mut cols[0],
-                        "CARPETAS Y TABLA",
+                        palette,
+                        "Carpetas y tabla",
+                        "Navegación y gestión de sesiones",
                         TABLE_KEYS,
-                        dark,
-                        "keys_tabla",
+                        "table_keys_grid",
                     );
-                    keys_section(
+                    shortcuts_column(
                         &mut cols[1],
-                        "ARCHIVOS Y EDITOR",
+                        palette,
+                        "Archivos y editor",
+                        "Visor de diferencias y navegación",
                         EDITOR_KEYS,
-                        dark,
-                        "keys_editor",
+                        "editor_keys_grid",
                     );
                 });
             } else {
-                about_tab(ui, dark);
+                about_content(ui, palette);
             }
         });
 
-    ui.add_space(4.0);
-    ui.separator();
+    ui.add_space(12.0);
+
+    // --- Tarjeta de Consejo Inferior ---
+    egui::Frame::none()
+        .fill(palette.bg_chrome)
+        .stroke(Stroke::new(1.0_f32, palette.border_subtle))
+        .rounding(egui::Rounding::same(6.0))
+        .inner_margin(Margin::symmetric(14.0, 10.0))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (icon_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                crate::icons::paint_icon(
+                    ui.painter(),
+                    icon_rect,
+                    crate::icons::Icon::Info,
+                    palette.accent,
+                );
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Consejo: pulsa F1 en cualquier ventana para abrir esta ayuda.")
+                            .size(11.5)
+                            .color(palette.text_secondary),
+                    );
+                    ui.label(
+                        RichText::new("Los atajos también están disponibles desde el menú Ayuda.")
+                            .size(11.5)
+                            .color(palette.text_muted),
+                    );
+                });
+            });
+        });
+
+    ui.add_space(14.0);
+
+    // --- Botón Cerrar (Esc) ---
     ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(
-                "Puedes consultar esta información sin cerrar la comparación: el foco vuelve a la tabla al cerrar.",
-            )
-            .weak()
-            .size(10.5),
-        );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("Cerrar  Esc").clicked() {
+            let btn = egui::Button::new(
+                RichText::new("Cerrar (Esc)")
+                    .size(12.0)
+                    .color(palette.text_primary),
+            )
+            .fill(palette.bg_modal)
+            .stroke(Stroke::new(1.0_f32, palette.border_strong))
+            .rounding(egui::Rounding::same(4.0));
+            if ui.add(btn).clicked() {
                 close = true;
             }
         });
     });
+
     close
 }
 
-fn keys_section(ui: &mut Ui, title: &str, keys: &[(&str, &str)], dark: bool, id: &str) {
-    let card_bg = if dark { CARD_BG_DARK } else { CARD_BG_LIGHT };
-    frame_card(ui, card_bg, |ui| {
-        section_header(ui, title, keys.len());
-        ui.add_space(4.0);
-        egui::Grid::new(id)
-            .num_columns(2)
-            .spacing([14.0, 5.0])
-            .show(ui, |ui| {
-                for (k, v) in keys {
-                    key_cell(ui, k, dark);
-                    ui.label(RichText::new(*v).size(11.5));
-                    ui.end_row();
-                }
-            });
-    });
-}
-
-fn about_tab(ui: &mut Ui, dark: bool) {
-    section_header(ui, "ACERCA DE", 0);
-    ui.add_space(3.0);
-    let card_bg = if dark { CARD_BG_DARK } else { CARD_BG_LIGHT };
-    frame_card(ui, card_bg, |ui| {
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(26.0, 26.0), egui::Sense::hover());
-            ui.painter()
-                .rect_filled(rect, 0.0, ui.visuals().selection.bg_fill);
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "M",
-                egui::FontId::proportional(14.0),
-                Color32::WHITE,
-            );
-            ui.vertical(|ui| {
-                ui.label(RichText::new("Mirror Mirror").strong().size(13.5));
-                ui.label(
-                    RichText::new(format!(
-                        "Versión {} · Licencia MIT",
-                        env!("CARGO_PKG_VERSION")
-                    ))
-                    .weak()
-                    .size(10.5),
-                );
-            });
-        });
-        ui.add_space(5.0);
-        ui.label(
-            RichText::new(
-                "Comparador de carpetas, archivos y servidores remotos (SFTP/FTP), con ramas de git, sesiones guardadas y fusión de diferencias.",
-            )
-            .size(11.5),
-        );
-        ui.add_space(5.0);
-        ui.label(
-            RichText::new("Datos  sessions.json · sites.json · llavero del sistema")
-                .weak()
-                .size(10.5),
-        );
-        ui.label(
-            RichText::new("Los datos se guardan en la carpeta de configuración de Mirror Mirror.")
-                .weak()
-                .size(10.5),
-        );
-        ui.add_space(3.0);
-        ui.label(
-            RichText::new("No se recopila nada: todo queda en tu equipo.")
-                .weak()
-                .size(10.5),
-        );
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Repositorio").weak().size(10.5));
-            ui.hyperlink_to(
-                "github.com/ivanimatrix/mirror-mirror",
-                "https://github.com/ivanimatrix/mirror-mirror",
-            );
-        });
-    });
-
-    ui.add_space(12.0);
-    ui.columns(2, |cols| {
-        section_header(&mut cols[0], "FLUJO RECOMENDADO", 0);
-        cols[0].add_space(3.0);
-        for (n, txt) in [
-            "Elige carpeta o sitio a cada lado",
-            "Compara y revisa la tabla",
-            "Abre las diferencias que importen",
-            "Sincroniza con la simulación previa",
-        ]
-        .iter()
-        .enumerate()
-        {
-            cols[0].horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("{}", n + 1))
-                        .strong()
-                        .size(10.5)
-                        .color(ui.visuals().selection.bg_fill),
-                );
-                ui.label(RichText::new(*txt).size(11.5));
-            });
-        }
-
-        section_header(&mut cols[1], "CONSEJOS", 0);
-        cols[1].add_space(3.0);
-        for (k, v) in [
-            ("Ctrl+F", "filtra la tabla y el árbol a la vez"),
-            ("Ctrl+Mayús+S", "siempre simula antes de escribir"),
-            ("Doble clic", "abre el archivo en su propia pestaña"),
-        ] {
-            cols[1].horizontal(|ui| {
-                key_cell(ui, k, dark);
-                ui.label(RichText::new(v).size(11.5));
-            });
-        }
-    });
-}
-
-fn key_cell(ui: &mut Ui, key: &str, dark: bool) {
-    let col = if dark {
-        Color32::from_rgb(146, 176, 216)
-    } else {
-        Color32::from_rgb(44, 92, 146)
-    };
-    ui.add_sized(
-        [164.0, 16.0],
-        egui::Label::new(RichText::new(key).monospace().size(10.5).color(col)).truncate(),
+fn shortcuts_column(
+    ui: &mut Ui,
+    palette: &crate::ui::ThemePalette,
+    title: &str,
+    subtitle: &str,
+    keys: &[(&str, &str)],
+    grid_id: &str,
+) {
+    ui.label(
+        RichText::new(title)
+            .strong()
+            .size(13.5)
+            .color(palette.text_primary),
     );
-}
+    ui.label(
+        RichText::new(subtitle)
+            .size(11.0)
+            .color(palette.text_muted),
+    );
+    ui.add_space(10.0);
 
-fn section_header(ui: &mut Ui, title: &str, count: usize) {
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(title)
-                .strong()
-                .size(9.5)
-                .color(ui.visuals().weak_text_color()),
-        );
-        if count > 0 {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(format!("{count}")).weak().size(10.0));
-            });
-        }
-    });
-}
-
-fn frame_card(ui: &mut Ui, fill: Color32, add: impl FnOnce(&mut Ui)) {
-    Frame::none()
-        .fill(fill)
-        .stroke(Stroke::new(
-            1.0_f32,
-            ui.visuals().widgets.noninteractive.bg_stroke.color,
-        ))
-        .rounding(0.0)
-        .inner_margin(Margin::symmetric(10.0, 8.0))
+    egui::Grid::new(grid_id)
+        .num_columns(2)
+        .spacing([14.0, 8.0])
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
+            for (key, desc) in keys {
+                key_badge(ui, palette, key);
+                ui.horizontal(|ui| {
+                    ui.set_min_height(22.0);
+                    ui.label(
+                        RichText::new(*desc)
+                            .size(12.0)
+                            .color(palette.text_primary),
+                    );
+                });
+                ui.end_row();
+            }
+        });
+}
+
+fn key_badge(ui: &mut Ui, palette: &crate::ui::ThemePalette, key: &str) {
+    Frame::none()
+        .fill(palette.bg_chrome)
+        .stroke(Stroke::new(1.0_f32, palette.border_strong))
+        .rounding(egui::Rounding::same(4.0))
+        .inner_margin(Margin::symmetric(8.0, 3.5))
+        .show(ui, |ui| {
+            ui.set_min_width(34.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new(key)
+                        .size(11.5)
+                        .color(palette.text_primary),
+                );
+            });
+        });
+}
+
+fn about_content(ui: &mut Ui, palette: &crate::ui::ThemePalette) {
+    Frame::none()
+        .fill(palette.bg_chrome)
+        .stroke(Stroke::new(1.0_f32, palette.border_subtle))
+        .rounding(egui::Rounding::same(6.0))
+        .inner_margin(Margin::symmetric(14.0, 12.0))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::hover());
+                ui.painter().rect_filled(
+                    rect,
+                    egui::Rounding::same(4.0),
+                    palette.accent,
+                );
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "M",
+                    egui::FontId::proportional(15.0),
+                    palette.accent_text,
+                );
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Mirror Mirror")
+                            .strong()
+                            .size(14.0)
+                            .color(palette.text_primary),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "Versión {} · Licencia MIT",
+                            env!("CARGO_PKG_VERSION")
+                        ))
+                        .size(11.0)
+                        .color(palette.text_muted),
+                    );
+                });
+            });
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(
+                    "Comparador open-source de carpetas, archivos, ramas Git, servidores SFTP/FTP y bases de datos relacionales.",
+                )
+                .size(12.0)
+                .color(palette.text_secondary),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Repositorio: ")
+                        .size(11.5)
+                        .color(palette.text_muted),
+                );
+                ui.hyperlink_to(
+                    "github.com/ivanimatrix/mirror-mirror",
+                    "https://github.com/ivanimatrix/mirror-mirror",
+                );
+            });
         });
 }

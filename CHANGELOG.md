@@ -7,6 +7,30 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
 ## [Sin publicar]
 
+## [1.0.1] - 2026-12-22
+
+### Añadido
+
+- **Instalación por usuario en Windows (LOCALAPPDATA)**:
+  - El instalador Inno Setup ahora instala en `%LOCALAPPDATA%\Programs\MirrorMirror` en lugar de `Program Files`, eliminando la necesidad de privilegios de administrador.
+  - Nuevo instalador con `PrivilegesRequired=lowest`: nunca pide UAC.
+  - Accesos directos creados en el Menú Inicio y Escritorio del usuario actual.
+- **Migración automática desde Program Files**:
+  - Si la aplicación detecta que está instalada en `Program Files` (instalación antigua), la actualización migra automáticamente la instalación a `%LOCALAPPDATA%\Programs\MirrorMirror`.
+  - Copia el nuevo ejecutable y archivos auxiliares (icono, etc.).
+  - Crea/actualiza accesos directos en Menú Inicio y Escritorio.
+  - Registra entrada en **Apps & features** (HKCU\Uninstall) para desinstalación limpia.
+  - Lanza la nueva versión y cierra la antigua de forma transparente.
+
+### Cambiado
+
+- La versión pasa a `1.0.1` en `Cargo.toml`, `Cargo.lock` y la metadata de empaquetado.
+- Actualizaciones en Windows: ahora son silenciosas y sin permisos de admin para instalaciones nuevas y migradas.
+
+### Corregido
+
+- Error "Acceso denegado" al actualizar en Windows cuando la app estaba instalada en `Program Files` vía instalador anterior.
+
 ## [1.0.0] - 2026-12-22
 
 ### Añadido

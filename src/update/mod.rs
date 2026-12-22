@@ -5,7 +5,7 @@
 //! espera a que la aplicación termine en Windows. Los errores de permisos se
 //! muestran al usuario con el enlace de descarga del release.
 
-use eframe::egui::{self, vec2, Align2, Color32, ProgressBar, RichText, ScrollArea, Stroke};
+use eframe::egui::{self, ProgressBar, RichText};
 use serde::Deserialize;
 use std::ffi::OsStr;
 use std::fs;
@@ -22,6 +22,8 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 struct GithubRelease {
     tag_name: String,
     html_url: String,
+    #[serde(default)]
+    published_at: String,
     #[serde(default)]
     body: String,
     #[serde(default)]
@@ -43,6 +45,7 @@ pub struct Release {
     pub version: String,
     pub html_url: String,
     pub notes: String,
+    pub published_at: String,
     pub assets: Vec<Asset>,
 }
 
@@ -134,6 +137,7 @@ fn parse_release(json: &str) -> Result<Release, String> {
         version,
         html_url: raw.html_url,
         notes: raw.body,
+        published_at: raw.published_at,
         assets: raw
             .assets
             .into_iter()
@@ -382,6 +386,123 @@ fn install_windows(data: &[u8], release: &Release) -> Result<InstallOutcome, Str
     let folder = exe
         .parent()
         .ok_or_else(|| format!("No se pudo determinar la carpeta de {}", exe.display()))?;
+
+    // Detección de carpetas protegidas en Windows (Program Files)
+    let program_files = std::env::var("ProgramFiles").unwrap_or_default();
+    let program_files_x86 = std::env::var("ProgramFiles(x86)").unwrap_or_default();
+    
+    let folder_str = folder.to_string_lossy().to_lowercase();
+    let in_program_files = folder_str.starts_with(&program_files.to_lowercase()) || 
+        (!program_files_x86.is_empty() && folder_str.starts_with(&program_files_x86.to_lowercase()));
+
+    if in_program_files {
+        // Migrar a LOCALAPPDATA\Programs\MirrorMirror
+        return migrate_and_install(data, release, &exe, &folder);
+    }
+
+    // Instalación normal (ya estamos en LOCALAPPDATA u otra carpeta con permisos)
+    normal_windows_install(data, release, &exe, &folder)
+}
+
+#[cfg(windows)]
+fn migrate_and_install(
+    data: &[u8],
+    release: &Release,
+    current_exe: &Path,
+    current_folder: &Path,
+) -> Result<InstallOutcome, String> {
+    use std::os::windows::process::CommandExt;
+
+    // Directorio destino: %LOCALAPPDATA%\Programs\MirrorMirror
+    let local_appdata = std::env::var("LOCALAPPDATA")
+        .map_err(|_| "No se pudo obtener LOCALAPPDATA".to_string())?;
+    let target_dir = Path::new(&local_appdata).join("Programs").join("MirrorMirror");
+    let target_exe = target_dir.join("mirror-mirror.exe");
+
+    // Crear directorio destino
+    fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("No se pudo crear {}: {}", target_dir.display(), e))?;
+
+    // Escribir el nuevo ejecutable en el destino
+    fs::write(&target_exe, data)
+        .map_err(|e| format!("No se pudo escribir la actualización en {}: {}", target_exe.display(), e))?;
+
+    // Copiar archivos auxiliares (icono, etc.) si existen
+    for entry in fs::read_dir(current_folder).unwrap_or_default().flatten() {
+        let src = entry.path();
+        let dst = target_dir.join(entry.file_name());
+        if src.is_file() && src != current_exe && !dst.exists() {
+            let _ = fs::copy(&src, &dst);
+        }
+    }
+
+    // Actualizar/crear accesos directos en Start Menu y Desktop
+    if let Err(e) = create_shortcuts(&target_exe) {
+        eprintln!("Advertencia: no se pudieron crear accesos directos: {e}");
+    }
+
+    // Registrar en "Apps & features" (opcional, para desinstalador limpio)
+    if let Err(e) = register_uninstaller(&target_dir, &target_exe, release) {
+        eprintln!("Advertencia: no se pudo registrar desinstalador: {e}");
+    }
+
+    // Preparar script de migración: cerrar app actual, lanzar nueva desde LOCALAPPDATA
+    let script = std::env::temp_dir().join(format!("mirror-mirror-migrate-{}.ps1", std::process::id()));
+    let script_body = format!(
+        r#"$ErrorActionPreference = 'SilentlyContinue'
+Wait-Process -Id {pid}
+Start-Sleep -Milliseconds 500
+# Lanzar la nueva versión desde LOCALAPPDATA
+Start-Process -FilePath {new_exe} -WindowStyle Hidden
+# Opcional: intentar limpiar la instalación antigua (requiere admin, ignorar errores)
+# Remove-Item -LiteralPath {old_folder} -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $PSCommandPath -Force
+"#,
+        pid = std::process::id(),
+        new_exe = ps_literal(&target_exe),
+        old_folder = ps_literal(current_folder),
+    );
+    fs::write(&script, script_body)
+        .map_err(|e| format!("No se pudo crear script de migración: {e}"))?;
+
+    let mut command = std::process::Command::new("powershell.exe");
+    command
+        .arg("-NoProfile")
+        .arg("-ExecutionPolicy")
+        .arg("Bypass")
+        .arg("-File")
+        .arg(&script)
+        .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+
+    match command.spawn() {
+        Ok(_) => Ok(InstallOutcome::Restarting {
+            message: format!(
+                "Actualización {} descargada. Se ha migrado la instalación a tu perfil de usuario.\nLa aplicación se cerrará y se reiniciará desde la nueva ubicación.",
+                release.version
+            ),
+        }),
+        Err(error) => {
+            let _ = fs::remove_file(&script);
+            Ok(InstallOutcome::Manual {
+                url: release.html_url.clone(),
+                message: format!(
+                    "No se pudo iniciar la migración: {error}. La nueva versión está en {}.",
+                    target_dir.display()
+                ),
+            })
+        }
+    }
+}
+
+#[cfg(windows)]
+fn normal_windows_install(
+    data: &[u8],
+    release: &Release,
+    exe: &Path,
+    folder: &Path,
+) -> Result<InstallOutcome, String> {
+    use std::os::windows::process::CommandExt;
+
     let new_exe = folder.join(format!(".mirror-mirror-update-{}.exe", std::process::id()));
     if let Err(error) = fs::write(&new_exe, data) {
         return Ok(InstallOutcome::Manual {
@@ -412,7 +533,7 @@ Remove-Item -LiteralPath $PSCommandPath -Force
 "#,
         pid = std::process::id(),
         new_exe = ps_literal(&new_exe),
-        old_exe = ps_literal(&exe),
+        old_exe = ps_literal(exe),
     );
     if let Err(error) = fs::write(&script, script_body) {
         let _ = fs::remove_file(&new_exe);
@@ -450,6 +571,66 @@ Remove-Item -LiteralPath $PSCommandPath -Force
             })
         }
     }
+}
+
+#[cfg(windows)]
+fn create_shortcuts(target_exe: &Path) -> Result<(), String> {
+    // Usar PowerShell para crear shortcuts (más simple que COM desde Rust)
+    let script = format!(
+        r#"$ErrorActionPreference = 'SilentlyContinue'
+$ws = New-Object -ComObject WScript.Shell
+# Start Menu
+$sm = [Environment]::GetFolderPath('StartMenu')
+$lnk = $ws.CreateShortcut("$sm\Programs\Mirror Mirror.lnk")
+$lnk.TargetPath = '{target}'
+$lnk.IconLocation = '{target},0'
+$lnk.Save()
+# Desktop
+$dt = [Environment]::GetFolderPath('Desktop')
+$lnk = $ws.CreateShortcut("$dt\Mirror Mirror.lnk")
+$lnk.TargetPath = '{target}'
+$lnk.IconLocation = '{target},0'
+$lnk.Save()
+"#,
+        target = target_exe.to_string_lossy().replace('\\', "\\\\")
+    );
+    
+    let ps_script = std::env::temp_dir().join(format!("mirror-mirror-shortcuts-{}.ps1", std::process::id()));
+    fs::write(&ps_script, script).map_err(|e| e.to_string())?;
+    
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.arg("-NoProfile")
+        .arg("-ExecutionPolicy")
+        .arg("Bypass")
+        .arg("-File")
+        .arg(&ps_script)
+        .creation_flags(0x0800_0000);
+    let _ = cmd.spawn();
+    let _ = fs::remove_file(&ps_script);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn register_uninstaller(target_dir: &Path, target_exe: &Path, release: &Release) -> Result<(), String> {
+    use winreg::enums::*;
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let uninstall_key = hkcu.create_subkey(&format!(
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MirrorMirror_{}",
+        std::process::id()
+    )).map_err(|e| e.to_string())?.0;
+
+    uninstall_key.set_value("DisplayName", &"Mirror Mirror").map_err(|e| e.to_string())?;
+    uninstall_key.set_value("DisplayVersion", &release.version).map_err(|e| e.to_string())?;
+    uninstall_key.set_value("Publisher", &"Ivan Imatrix").map_err(|e| e.to_string())?;
+    uninstall_key.set_value("InstallLocation", &target_dir.to_string_lossy().to_string()).map_err(|e| e.to_string())?;
+    uninstall_key.set_value("UninstallString", &format!(r#""{}" --uninstall"#, target_exe.to_string_lossy())).map_err(|e| e.to_string())?;
+    uninstall_key.set_value("DisplayIcon", &target_exe.to_string_lossy().to_string()).map_err(|e| e.to_string())?;
+    uninstall_key.set_value("NoModify", &1u32).map_err(|e| e.to_string())?;
+    uninstall_key.set_value("NoRepair", &1u32).map_err(|e| e.to_string())?;
+    
+    Ok(())
 }
 
 #[cfg(windows)]

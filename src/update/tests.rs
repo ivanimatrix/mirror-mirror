@@ -108,6 +108,7 @@ mod tests {
             version: "9.9.9".into(),
             html_url: "https://example.test".into(),
             notes: String::new(),
+            published_at: "2026-12-18T10:00:00Z".into(),
             assets: Vec::new(),
         };
 

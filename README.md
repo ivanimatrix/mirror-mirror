@@ -129,7 +129,9 @@ Descarga el `.dmg` (o el `.zip`) y arrastra **Mirror Mirror** a Aplicaciones. Si
 
 ### Windows
 
-Descarga y ejecuta el instalador `MirrorMirror-<versión>-windows-setup.exe`. El ejecutable portable también funciona sin instalador. Si la release está firmada, ambos llevan Authenticode y sello de tiempo; si no, Windows mostrará un editor desconocido.
+Descarga y ejecuta el instalador `MirrorMirror-<versión>-windows-setup.exe`. El instalador **no requiere permisos de administrador** y coloca la aplicación en `%LOCALAPPDATA%\Programs\MirrorMirror` (carpeta de tu usuario), lo que permite actualizaciones automáticas silenciosas sin UAC. El ejecutable portable también funciona sin instalador. Si la release está firmada, ambos llevan Authenticode y sello de tiempo; si no, Windows mostrará un editor desconocido.
+
+**Si tenías una versión anterior instalada en `Program Files`**: la primera actualización detectará la ubicación protegida y **migrará automáticamente** la instalación a tu perfil de usuario, creando accesos directos en el Menú Inicio y el Escritorio. Las siguientes actualizaciones serán completamente automáticas.
 
 #### Si aparece SmartScreen
 
