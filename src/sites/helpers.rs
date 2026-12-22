@@ -43,6 +43,52 @@ pub(crate) fn proto_name(kind: &str) -> &'static str {
     }
 }
 
+/// ¿El perfil guardado apunta a un servidor remoto?
+pub(crate) fn profile_is_remote(p: &Profile) -> bool {
+    matches!(p.kind.as_str(), "sftp" | "ftp")
+}
+
+/// Etiqueta legible del tipo de origen de una sesión.
+pub(crate) fn profile_kind_label(p: &Profile) -> String {
+    match p.kind.as_str() {
+        "local" | "" => "Local".to_string(),
+        "sftp" => "Remoto · SFTP".to_string(),
+        "ftp" if p.secure => "Remoto · FTPS".to_string(),
+        "ftp" => "Remoto · FTP".to_string(),
+        other => format!("Remoto · {}", other.to_uppercase()),
+    }
+}
+
+/// Ruta visible de un lado de la sesión (carpeta local o carpeta remota).
+pub(crate) fn profile_path_label(p: &Profile) -> String {
+    if profile_is_remote(p) {
+        if p.remote_path.trim().is_empty() {
+            "/".to_string()
+        } else {
+            p.remote_path.clone()
+        }
+    } else {
+        p.path.clone()
+    }
+}
+
+/// Nombre legible del método de autenticación guardado.
+pub(crate) fn profile_auth_label(auth: &str) -> &'static str {
+    match auth {
+        "key" => "Clave privada",
+        "agent" => "Agente SSH",
+        _ => "Contraseña",
+    }
+}
+
+/// ¿La sesión coincide con el texto de búsqueda?
+pub(crate) fn session_matches_query(s: &Session, q: &str) -> bool {
+    q.is_empty()
+        || s.name.to_lowercase().contains(q)
+        || profile_path_label(&s.left).to_lowercase().contains(q)
+        || profile_path_label(&s.right).to_lowercase().contains(q)
+}
+
 /// Color sobrio por protocolo.
 pub(crate) fn proto_color(kind: &str, dark: bool) -> Color32 {
     match kind {

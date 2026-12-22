@@ -1,9 +1,7 @@
 #![allow(unused_imports)]
-use crate::*;
-use eframe::egui::{
-    self, vec2, Align, Align2, Layout, RichText, Ui,
-};
 use crate::workspace::{DiffExclusion, ExclusionKind};
+use crate::*;
+use eframe::egui::{self, vec2, Align, Align2, Layout, RichText, Ui};
 
 impl App {
     /// Ventana unificada para editar exclusiones de texto y exclusiones basadas en diferencias.
@@ -228,7 +226,10 @@ impl App {
                     });
 
                 // ── Pie: acción principal y total de exclusiones ──
-                let total_excl = excl_l.len() + excl_r.len() + self.diff_exclusions_l.len() + self.diff_exclusions_r.len();
+                let total_excl = excl_l.len()
+                    + excl_r.len()
+                    + self.diff_exclusions_l.len()
+                    + self.diff_exclusions_r.len();
                 ide_modal_footer(ui_container, &palette, |ui| {
                     ui.label(match total_excl {
                         0 => "Total: 0 exclusiones activas".to_string(),

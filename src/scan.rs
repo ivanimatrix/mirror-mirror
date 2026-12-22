@@ -74,6 +74,7 @@ pub struct ScanResult {
 
 /// Mensaje para comunicación progresiva durante la comparación.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum ScanMsg {
     /// Listado inicial de entradas (sin verificar contenido).
     Listed(Vec<Entry>),
@@ -417,11 +418,14 @@ fn classify_local_with_exclusions(
     if max <= LOCAL_READ {
         if let (Ok(x), Ok(y)) = (std::fs::read(pa), std::fs::read(pb)) {
             if x == y {
-                return (if meta_check && local_meta_differs(m1, m2) {
-                    Status::MetaOnly
-                } else {
-                    Status::Same
-                }, false);
+                return (
+                    if meta_check && local_meta_differs(m1, m2) {
+                        Status::MetaOnly
+                    } else {
+                        Status::Same
+                    },
+                    false,
+                );
             }
             // Aunque el tamaño difiera (CRLF vs LF), puede ser el mismo texto.
             if looks_text(&x) && looks_text(&y) && eol_equal(&x, &y) {
@@ -439,11 +443,14 @@ fn classify_local_with_exclusions(
 
     // Archivos grandes: igualdad por streaming.
     if m1.size == m2.size && files_equal(pa, pb) {
-        return (if meta_check && local_meta_differs(m1, m2) {
-            Status::MetaOnly
-        } else {
-            Status::Same
-        }, false);
+        return (
+            if meta_check && local_meta_differs(m1, m2) {
+                Status::MetaOnly
+            } else {
+                Status::Same
+            },
+            false,
+        );
     }
 
     // El tamaño difiere o el contenido no es idéntico: ¿solo cambian los saltos
@@ -505,6 +512,7 @@ fn classify_file(
 ///   archivos de igual tamaño (hasta 64 MB) para comparar su contenido.
 /// - Con `meta_check`, un archivo de contenido idéntico pero distinta fecha o permisos se
 ///   marca como `MetaOnly`; si solo cambian los saltos de línea, como `EolOnly`.
+#[allow(clippy::too_many_arguments)]
 pub fn compare(
     left: &mut dyn Fs,
     right: &mut dyn Fs,
@@ -607,13 +615,7 @@ pub fn compare(
                     part.iter()
                         .map(|p| {
                             let (status, excluded) = classify_local_with_exclusions(
-                                &p.pa,
-                                &p.pb,
-                                &p.m1,
-                                &p.m2,
-                                meta_check,
-                                &excl_l,
-                                &excl_r,
+                                &p.pa, &p.pb, &p.m1, &p.m2, meta_check, &excl_l, &excl_r,
                             );
                             (p.idx, status, excluded)
                         })
@@ -837,6 +839,7 @@ fn hash_entry(fs: &mut dyn Fs, rel: &Path, size: u64, cancel: &AtomicBool) -> Op
 /// Solo lista la carpeta contenedora de `rel` en cada lado y clasifica ese
 /// archivo. Se usa tras guardar una comparación de archivos para refrescar
 /// únicamente el elemento afectado en la comparación de carpetas.
+#[allow(clippy::too_many_arguments)]
 pub fn compare_entry(
     left: &mut dyn Fs,
     right: &mut dyn Fs,
@@ -919,7 +922,10 @@ pub fn compare_entry(
                     }
                 }
             } else {
-                (classify_file(left, right, rel, m1, m2, deep, meta_check), false)
+                (
+                    classify_file(left, right, rel, m1, m2, deep, meta_check),
+                    false,
+                )
             };
             (*d1, status, excluded)
         }
@@ -983,7 +989,6 @@ pub fn decode(bytes: Vec<u8>) -> Result<(String, bool), String> {
         Err(e) => Ok((String::from_utf8_lossy(e.as_bytes()).into_owned(), false)),
     }
 }
-
 
 fn matches_block(block: &str, exclusions: &[DiffExclusion]) -> bool {
     if exclusions.is_empty() {
@@ -1098,6 +1103,7 @@ pub fn should_exclude_file(
 /// - Si alguno de los orígenes es remoto: lista inmediatamente sin badges, luego verifica
 ///   cada archivo secuencialmente enviando mensajes de progreso.
 /// - Ambos locales: usa la comparación de contenido directa sin mensajes.
+#[allow(clippy::too_many_arguments)]
 pub fn compare_with_progressive(
     left: &mut dyn Fs,
     right: &mut dyn Fs,
@@ -1258,7 +1264,7 @@ pub fn compare_with_progressive(
 
                         let has_diff = result != Status::Same;
                         let text_diff = !entry.is_dir && matches!(result, Status::Different);
-                        
+
                         // Verificar exclusiones por diferencias
                         let excluded = if result != Status::Different {
                             false
@@ -1267,7 +1273,12 @@ pub fn compare_with_progressive(
                                 left.read(&entry.rel, DEEP_MAX),
                                 right.read(&entry.rel, DEEP_MAX),
                             ) {
-                                (Ok(l), Ok(r)) => should_exclude_file(&l, &r, diff_exclusions_l, diff_exclusions_r),
+                                (Ok(l), Ok(r)) => should_exclude_file(
+                                    &l,
+                                    &r,
+                                    diff_exclusions_l,
+                                    diff_exclusions_r,
+                                ),
                                 _ => false,
                             }
                         };
@@ -1312,7 +1323,7 @@ pub fn compare_with_progressive(
         Ok(out)
     } else {
         // Modo no progresivo (ambos locales): usar comparación directa
-        return compare(
+        compare(
             &mut *left,
             &mut *right,
             deep,
@@ -1322,13 +1333,13 @@ pub fn compare_with_progressive(
             diff_exclusions_l,
             diff_exclusions_r,
             cancel,
-        );
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{classify_local, compare, eol_equal, Meta, RelocationKind, Status, DiffExclusion, ExclusionKind};
+    use super::{classify_local, compare, eol_equal, Meta, RelocationKind, Status};
     use std::io::Write;
     use std::path::Path;
     use std::path::PathBuf;
@@ -1728,7 +1739,7 @@ mod tests {
     fn excluye_archivo_includes_both_lados() {
         // Binary files should not be excluded
         assert!(!super::should_exclude_file(
-            b"\x00\x01\x02\x03",  // Binary data
+            b"\x00\x01\x02\x03", // Binary data
             b"\x00\x01\x02\x03",
             &[],
             &[]
@@ -1746,7 +1757,7 @@ mod tests {
     fn matches_block_literal_coincide() {
         // Literal matching is case-sensitive
         let excl: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
-            pattern: "Error".to_string(),  // Match exact case
+            pattern: "Error".to_string(), // Match exact case
             kind: super::ExclusionKind::Literal,
         }];
         assert!(super::matches_block("Error: something went wrong", &excl));
@@ -1785,8 +1796,14 @@ mod tests {
     fn multiple_criteria_panel_l() {
         // Multiple exclusion criteria in left panel - ANY matches
         let excl_l: Vec<super::DiffExclusion> = vec![
-            super::DiffExclusion { pattern: "error".to_string(), kind: super::ExclusionKind::Literal },
-            super::DiffExclusion { pattern: "warning".to_string(), kind: super::ExclusionKind::Literal },
+            super::DiffExclusion {
+                pattern: "error".to_string(),
+                kind: super::ExclusionKind::Literal,
+            },
+            super::DiffExclusion {
+                pattern: "warning".to_string(),
+                kind: super::ExclusionKind::Literal,
+            },
         ];
         let excl_r: Vec<super::DiffExclusion> = vec![];
         // Deletion of "error message" matches first criterion
@@ -1807,14 +1824,14 @@ mod tests {
             kind: super::ExclusionKind::Literal,
         }];
         let excl_r: Vec<super::DiffExclusion> = vec![]; // Empty - no right-side filter
-        // With the fix: left-side exclusion matches, so file IS excluded
+                                                        // With the fix: left-side exclusion matches, so file IS excluded
         assert!(super::should_exclude_file(
             b"old content",
             b"new content",
             &excl_l,
             &excl_r
         ));
-        
+
         // Both sides must match if both have exclusions
         let excl_r2: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
             pattern: "new".to_string(),
@@ -1826,7 +1843,7 @@ mod tests {
             &excl_l,
             &excl_r2
         ));
-        
+
         // If right exclusions don't match, file should NOT be excluded
         let excl_r3: Vec<super::DiffExclusion> = vec![super::DiffExclusion {
             pattern: "other".to_string(),
@@ -1849,18 +1866,19 @@ mod tests {
         std::fs::write(&pa, "test content\n").unwrap();
         std::fs::write(&pb, "test content\n").unwrap();
 
-        let m1 = super::Meta { size: 14, modified: None, mode: None };
-        let m2 = super::Meta { size: 14, modified: None, mode: None };
+        let m1 = super::Meta {
+            size: 14,
+            modified: None,
+            mode: None,
+        };
+        let m2 = super::Meta {
+            size: 14,
+            modified: None,
+            mode: None,
+        };
 
-        let (status, excluded) = super::classify_local_with_exclusions(
-            &pa,
-            &pb,
-            &m1,
-            &m2,
-            false,
-            &[],
-            &[],
-        );
+        let (status, excluded) =
+            super::classify_local_with_exclusions(&pa, &pb, &m1, &m2, false, &[], &[]);
         assert_eq!(status, super::Status::Same);
         assert!(!excluded);
     }

@@ -182,14 +182,13 @@ impl App {
         });
     }
 
-    pub(super) fn save_session_editor(&mut self) {
-        let Some(ed) = self.session_editor.as_mut() else {
-            return;
-        };
+    /// Valida el editor de sesión y devuelve `(índice, nombre)` si es correcto.
+    fn validate_session_editor(&mut self) -> Option<(Option<usize>, String)> {
+        let ed = self.session_editor.as_mut()?;
         let name = ed.name.trim().to_string();
         if name.is_empty() {
             ed.error = Some("Escribe un nombre para la sesión".into());
-            return;
+            return None;
         }
         if self
             .sessions
@@ -198,36 +197,24 @@ impl App {
             .any(|(i, s)| s.name == name && Some(i) != ed.index)
         {
             ed.error = Some("Ya existe una sesión con ese nombre".into());
-            return;
+            return None;
         }
         if !Self::is_filled(&self.cfg_l) || !Self::is_filled(&self.cfg_r) {
             ed.error = Some("Completa los dos lados antes de guardar la sesión".into());
-            return;
+            return None;
         }
+        Some((ed.index, name))
+    }
 
-        let mut warnings: Vec<String> = Vec::new();
-        let left = Self::persist_side(&self.cfg_l, &name, "izq", "Izquierda", &mut warnings);
-        let right = Self::persist_side(&self.cfg_r, &name, "der", "Derecha", &mut warnings);
-        let session = Session {
-            name: name.clone(),
-            left,
-            right,
-            left_branch: branch_of(&self.cfg_l, &self.spec_l),
-            right_branch: branch_of(&self.cfg_r, &self.spec_r),
-            only_diff: self.only_diff,
-            content_only: self.content_only,
-            deep: self.deep,
-            meta_check: self.meta_check,
-            text_exclusions_l: self.text_exclusions_l.clone(),
-            text_exclusions_r: self.text_exclusions_r.clone(),
-            diff_exclusions_l: self.diff_exclusions_l.clone(),
-            diff_exclusions_r: self.diff_exclusions_r.clone(),
-            hide_gitignore_l: self.tree_l.hide_gitignored,
-            hide_gitignore_r: self.tree_r.hide_gitignored,
-            saved_at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+    pub(super) fn save_session_editor(&mut self) {
+        let Some((index, name)) = self.validate_session_editor() else {
+            return;
         };
+        let mut warnings: Vec<String> = Vec::new();
+        let existing = index.and_then(|i| self.sessions.get(i));
+        let session = self.build_current_session(name.clone(), existing, &mut warnings);
 
-        match ed.index {
+        match index {
             Some(i) if i < self.sessions.len() => self.sessions[i] = session,
             _ => self.sessions.push(session),
         }

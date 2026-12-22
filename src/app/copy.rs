@@ -55,7 +55,6 @@ impl App {
             bytes: 0,
             src: src.describe(),
             dst: dst.describe(),
-            remote: src.is_remote() || dst.is_remote(),
             commit_branch,
             commit_message,
         };

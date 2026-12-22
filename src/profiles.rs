@@ -89,8 +89,31 @@ pub struct Session {
     pub hide_gitignore_l: bool,
     #[serde(default)]
     pub hide_gitignore_r: bool,
+    /// Última modificación de la sesión, como "AAAA-MM-DD HH:MM".
     #[serde(default)]
     pub saved_at: String,
+    /// Fecha de creación de la sesión, como "AAAA-MM-DD HH:MM".
+    #[serde(default)]
+    pub created_at: String,
+}
+
+impl Session {
+    /// Fecha de creación visible; las sesiones antiguas usan su última modificación.
+    pub fn created_at_label(&self) -> String {
+        if self.created_at.trim().is_empty() {
+            self.saved_at.clone()
+        } else {
+            self.created_at.clone()
+        }
+    }
+
+    /// Fecha de creación que debe conservar una sesión al volver a guardarse.
+    pub fn preserving_created_at(existing: Option<&Self>, now: &str) -> String {
+        existing
+            .map(Self::created_at_label)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| now.to_string())
+    }
 }
 
 fn default_true() -> bool {
@@ -187,6 +210,20 @@ mod tests {
         assert_eq!(profile.name, "web");
         assert!(profile.group.is_empty());
         assert!(profile.color.is_none());
+    }
+
+    #[test]
+    fn las_sesiones_antiguas_sin_created_at_siguen_cargando() {
+        let json = r#"{
+            "name": "proyecto",
+            "left": { "name": "izq", "kind": "local", "path": "/tmp/a" },
+            "right": { "name": "der", "kind": "local", "path": "/tmp/b" },
+            "saved_at": "2026-01-01 10:00"
+        }"#;
+        let session: Session = serde_json::from_str(json).expect("sesión antigua");
+        assert_eq!(session.name, "proyecto");
+        assert_eq!(session.saved_at, "2026-01-01 10:00");
+        assert!(session.created_at.is_empty());
     }
 
     #[test]

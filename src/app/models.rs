@@ -289,7 +289,6 @@ pub(crate) struct CopyPlan {
     pub(crate) bytes: u64,
     pub(crate) src: String,
     pub(crate) dst: String,
-    pub(crate) remote: bool,
     /// Rama de git del destino, si se va a crear un commit.
     pub(crate) commit_branch: Option<String>,
     pub(crate) commit_message: String,

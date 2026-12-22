@@ -12,21 +12,20 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 impl App {
-    pub(crate) fn save_session(&mut self) {
-        let name = self.session_name.trim().to_string();
-        if name.is_empty() {
-            self.msg = "Escribe un nombre para la sesión".into();
-            return;
-        }
-        if !Self::is_filled(&self.cfg_l) || !Self::is_filled(&self.cfg_r) {
-            self.msg = "Completa los dos lados antes de guardar la sesión".into();
-            return;
-        }
-        let mut warnings: Vec<String> = Vec::new();
-        let left = Self::persist_side(&self.cfg_l, &name, "izq", "Izquierda", &mut warnings);
-        let right = Self::persist_side(&self.cfg_r, &name, "der", "Derecha", &mut warnings);
-        let session = Session {
-            name: name.clone(),
+    /// Construye la sesión con la configuración actual, conservando la fecha
+    /// de creación de la sesión existente si la hay.
+    pub(crate) fn build_current_session(
+        &self,
+        name: String,
+        existing: Option<&Session>,
+        warnings: &mut Vec<String>,
+    ) -> Session {
+        let left = Self::persist_side(&self.cfg_l, &name, "izq", "Izquierda", warnings);
+        let right = Self::persist_side(&self.cfg_r, &name, "der", "Derecha", warnings);
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+        let created_at = Session::preserving_created_at(existing, &now);
+        Session {
+            name,
             left,
             right,
             left_branch: branch_of(&self.cfg_l, &self.spec_l),
@@ -41,8 +40,24 @@ impl App {
             diff_exclusions_r: self.diff_exclusions_r.clone(),
             hide_gitignore_l: self.tree_l.hide_gitignored,
             hide_gitignore_r: self.tree_r.hide_gitignored,
-            saved_at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
-        };
+            saved_at: now,
+            created_at,
+        }
+    }
+
+    pub(crate) fn save_session(&mut self) {
+        let name = self.session_name.trim().to_string();
+        if name.is_empty() {
+            self.msg = "Escribe un nombre para la sesión".into();
+            return;
+        }
+        if !Self::is_filled(&self.cfg_l) || !Self::is_filled(&self.cfg_r) {
+            self.msg = "Completa los dos lados antes de guardar la sesión".into();
+            return;
+        }
+        let mut warnings: Vec<String> = Vec::new();
+        let existing = self.sessions.iter().find(|s| s.name == name);
+        let session = self.build_current_session(name.clone(), existing, &mut warnings);
         if let Some(x) = self.sessions.iter_mut().find(|s| s.name == name) {
             *x = session;
         } else {

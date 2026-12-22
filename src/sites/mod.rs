@@ -5,7 +5,7 @@
 
 use crate::profiles::{self, Profile, Session};
 use crate::remote::Auth;
-use crate::{branch_of, warn_color, App, SourceCfg, SrcKind};
+use crate::{warn_color, App, SourceCfg, SrcKind};
 use eframe::egui::{
     self, vec2, Align, Align2, Color32, Frame, Layout, Margin, RichText, Stroke, Ui,
 };

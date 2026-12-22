@@ -116,6 +116,7 @@ pub(crate) fn status_badge(ui: &mut Ui, status: Status, has_diff: bool, dark: bo
 /// `[+]` solo a la derecha, `[-]` solo a la izquierda, `[≠]` carpeta con
 /// diferencias dentro y `[=]` idéntico (opcional).
 /// Si `pending=true`, muestra "…" atenuado.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn status_letter_badge(
     p: &Painter,
     rect: Rect,

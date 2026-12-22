@@ -7,8 +7,22 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
 ## [Sin publicar]
 
+## [1.0.0] - 2026-12-22
+
 ### Añadido
 
+- **Administrar sesiones**:
+  - al hacer **clic en una sesión guardada** se muestra un panel de detalles
+    con las rutas de ambos lados, si son carpetas **locales o remotas**
+    (SFTP/FTP/FTPS), servidor y método de autenticación en conexiones
+    remotas, y las ramas de git asociadas;
+  - se muestran la **fecha de creación** y la **fecha de última modificación**
+    de la sesión, además del resumen de opciones activas y exclusiones de
+    texto y por diferencias;
+  - la fecha de creación se conserva al actualizar o renombrar una sesión;
+    las sesiones antiguas sin ese dato muestran su última modificación;
+  - las tarjetas de la lista y la búsqueda usan la ruta remota real de las
+    sesiones con servidores SFTP/FTP.
 - En la comparación de ramas de git, la tarjeta de cada lado ofrece
   **Checkout de «rama» en la carpeta de trabajo** para cambiar la rama activa
   sin abandonar la comparación. Si hay cambios sin confirmar que se
@@ -24,11 +38,20 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
   - ventana de exclusiones reordenada con mejor alineación, distancia entre
     elementos y botones consistentes con el resto de la interfaz.
 
+### Cambiado
+
+- La versión pasa a `1.0.0` en `Cargo.toml`, `Cargo.lock` y la metadata de
+  empaquetado.
+- La ventana de administración de sesiones se dividió en componentes más
+  pequeños y se optimizó el listado para evitar clones innecesarios.
+
 ### Corregido
 
 - Alineación y espaciado del panel de exclusiones: los botones, campos y
   contadores ahora están correctamente alineados sin solapamientos,
   y el diseño respeta el patrón modal estándar de la aplicación.
+- Las sesiones con servidores remotos muestran su carpeta remota en la lista
+  y en los detalles, en lugar de una ruta local vacía.
 
 ## [0.9.7] - 2026-12-14
 

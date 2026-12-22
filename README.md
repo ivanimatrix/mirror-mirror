@@ -46,7 +46,7 @@ Compara carpetas de forma recursiva y archivos línea por línea, lado a lado. F
 - **Exclusiones de texto**: oculta archivos cuya única diferencia de contenido sea un texto literal configurado (por ejemplo, una línea de versión generada); si además cambia cualquier otra cosa, el archivo sigue visible.
 - **Exclusiones avanzadas (por diferencias)**: excluir archivos que coincidan con patrones específicos en el contenido. Puedes usar patrones literales o expresiones regulares para definir qué líneas deben omitirse al comparar (por ejemplo, ocultar diferencias en líneas de versión generadas o timestamps).
 - **Resaltado de sintaxis** diferido (Rust, Python, JS/TS, C/C++, Java, HTML, CSS, JSON, YAML, Markdown, SQL, shell…): abre al instante, colorea en pausa.
-- **Sesiones**: guarda la comparación completa (dos lados, ramas, opciones) y vuelve a abrirla con un clic; contraseñas en el llavero del sistema.
+- **Sesiones**: guarda la comparación completa (dos lados, ramas, opciones) y vuelve a abrirla con un clic; **Administrar sesiones** muestra al instante los detalles de cada una (carpetas locales o remotas, servidor, ramas, fechas de creación y última modificación, opciones y exclusiones); contraseñas en el llavero del sistema.
 - **Búsqueda e Ir a línea** por lado (Ctrl+F / Ctrl+G), con desplazamiento sincronizado.
 - **Navegación entre diferencias**: ↑/↓ (F4 / Mayús+F4, Alt+↓/↑), contador «Diferencia 3 de 12», enmarcado naranja.
 - **Tema claro/oscuro** configurable en *Archivo → Preferencias*.
@@ -223,6 +223,16 @@ Una **sesión** guarda la comparación completa: los dos lados (carpetas locales
 Para guardar una sesión, deja los dos lados como los quieres, escribe un nombre en el campo **Sesión** y pulsa **Guardar sesión**. Para usarla, elígela en la lista: se restauran las dos carpetas y se compara sola. Si guardas con el mismo nombre, se actualiza.
 
 Si un lado es remoto y marcaste «Recordar contraseña», esta se guarda en el llavero del sistema al guardar la sesión y se rellena al cargarla; si no, hay que escribirla.
+
+### Administrar sesiones
+
+En **Archivo → Administrar sesiones…** puedes buscar, cargar, renombrar, borrar y crear sesiones nuevas. Al hacer **clic en una sesión guardada**, el panel derecho muestra sus detalles sin abrirla:
+
+- **Lado izquierdo y derecho**: indica si cada carpeta es **local** o **remota** (SFTP, FTP o FTPS), muestra la ruta local o la carpeta remota y, en conexiones remotas, el servidor (`usuario@host:puerto`) y el método de autenticación. Si había una rama de git abierta en ese lado, también aparece.
+- **Fechas**: muestra la **fecha de creación** de la sesión y la **fecha de su última modificación**.
+- **Configuración**: resume las opciones activas (solo diferencias, solo contenido, comparación profunda, metadatos, ignorar `.gitignore`) y las exclusiones de texto y por diferencias configuradas.
+
+La fecha de creación se conserva al actualizar o renombrar una sesión. En sesiones antiguas que no tenían ese dato se muestra la fecha de su última modificación. Para abrir una sesión, haz **doble clic** sobre ella o pulsa **Cargar sesión**.
 
 Los datos están en `~/.config/mirror-mirror/sessions.json` (en Windows, `%APPDATA%\mirror-mirror`; en macOS, `~/Library/Application Support/mirror-mirror`) y no contienen contraseñas.
 

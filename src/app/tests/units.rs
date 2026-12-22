@@ -87,7 +87,10 @@ fn insignia_distingue_diferencia_de_texto() {
         status_badge_text(Status::Same, false, false, true, false),
         Some("=")
     );
-    assert_eq!(status_badge_text(Status::Same, false, false, false, false), None);
+    assert_eq!(
+        status_badge_text(Status::Same, false, false, false, false),
+        None
+    );
 }
 
 #[test]
