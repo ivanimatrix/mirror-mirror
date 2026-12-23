@@ -189,6 +189,26 @@ impl DbProfile {
     pub fn timeout(&self) -> std::time::Duration {
         std::time::Duration::from_secs(self.connect_timeout_secs.clamp(1, 300))
     }
+
+    /// Resumen corto para la lista del administrador (`Motor · destino`).
+    pub fn summary_subtitle(&self) -> String {
+        match self.engine {
+            DbEngine::Sqlite => {
+                format!(
+                    "SQLite · {}",
+                    self.path.as_deref().unwrap_or("archivo desconocido")
+                )
+            }
+            DbEngine::Postgres | DbEngine::MySql => {
+                let host = if self.host.is_empty() {
+                    "localhost"
+                } else {
+                    &self.host
+                };
+                format!("{} · {}", self.engine.name(), host)
+            }
+        }
+    }
 }
 
 /// Tipo de secreto guardado en el llavero.

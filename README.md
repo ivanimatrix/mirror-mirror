@@ -289,6 +289,14 @@ El comparador de bases de datos se abre desde la barra superior y permite:
 
 Los esquemas, tablas, filtros, reglas por tabla y resultados recientes se guardan en los workspaces; las contraseñas nunca se escriben en ellos.
 
+### Administrar conexiones
+
+El botón **Administrar conexiones** abre una ventana modal con el diseño estándar de la aplicación, dividida en dos paneles:
+
+- **Panel izquierdo**: buscador y lista de conexiones guardadas. Cada fila muestra el nombre y un subtítulo con el motor y el destino (la ruta del archivo en SQLite o el host en PostgreSQL/MySQL/MariaDB). Al abrir la ventana se selecciona automáticamente la primera conexión.
+- **Panel derecho**: ficha de la conexión seleccionada con su nombre y una insignia del motor. La sección **CONEXIÓN** muestra los datos del perfil (archivo y tiempo de espera en SQLite; host, puerto, base de datos, usuario, SSL, tiempo de espera, charset si está configurado y túnel SSH en PostgreSQL/MySQL/MariaDB). La sección **ESTADO** indica si la conexión está **Sin verificar**, **Probando**, **Conexión verificada** (con la versión del servidor) o con **Error de conexión**.
+- **Acciones**: **Probar conexión**, **Editar…** y **Eliminar** (con confirmación en línea). En **Usar en:**, **Izquierda** y **Derecha** cargan el perfil en el lado correspondiente para comparar esquema y datos. El pie muestra el contador de conexiones, **Nueva conexión…** y **Cerrar**.
+
 ## 🔬 Herramientas de comparación
 
 - **Herramientas → Comparar binarios (hexadecimal)**: offsets, hex y ASCII, lectura por bloques, navegación entre diferencias y tamaños.

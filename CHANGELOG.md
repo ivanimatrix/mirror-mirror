@@ -7,6 +7,18 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
 ## [Sin publicar]
 
+## [1.0.2] - 2026-12-23
+
+### Cambiado
+
+- **Administrar conexiones**: rediseño completo de la ventana modal para seguir el sistema de diseño de la aplicación (`show_ide_modal` y `ThemePalette`):
+  - panel izquierdo con buscador y lista de conexiones que muestra el nombre, el motor y el destino; la primera conexión se selecciona automáticamente;
+  - panel derecho con cabecera (nombre e insignia del motor), sección **CONEXIÓN** en dos columnas (archivo y tiempo de espera en SQLite; host, puerto, base de datos, usuario, SSL, tiempo de espera, charset y túnel SSH en PostgreSQL/MySQL/MariaDB) y sección **ESTADO** con indicadores visuales para conexión sin verificar, en prueba, verificada o con error;
+  - acciones **Probar conexión**, **Editar…** y **Eliminar** con confirmación en línea, selector **Usar en: Izquierda / Derecha** y nota informativa;
+  - pie fijo con contador de conexiones, **Nueva conexión…** y **Cerrar**.
+- Nuevo método `DbProfile::summary_subtitle()` para generar el subtítulo «Motor · destino» de la lista de conexiones.
+- La versión pasa a `1.0.2` en `Cargo.toml`, `Cargo.lock` y la metadata de empaquetado.
+
 ## [1.0.1] - 2026-12-22
 
 ### Añadido
