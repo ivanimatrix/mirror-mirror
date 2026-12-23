@@ -29,7 +29,7 @@ Compara carpetas de forma recursiva y archivos línea por línea, lado a lado. F
 
 ## ✨ Características principales
 
-- **Comparación de carpetas**: lista instantánea, expansión/contracción de carpetas, resaltado ámbar en carpetas con diferencias.
+- **Comparación de carpetas**: lista instantánea, expansión/contracción de carpetas, resaltado ámbar en carpetas con diferencias y apertura de archivos con doble clic incluso mientras la verificación general sigue en curso.
 - **Comparación de archivos**: vista alineada con números de línea, edición directa en ambos lados, deshacer/rehacer y **deshacer guardado** (Ctrl+Z tras guardar).
 - **Dos modos de vista**: *Todo el código* o *Solo diferencias* (con líneas de contexto configurables y barras desplegables «⋯ N líneas iguales»).
 - **Pestañas**: la comparación de carpetas es la pestaña base; cada archivo se abre en su propia pestaña sin perder la lista.
@@ -161,7 +161,7 @@ mirror-mirror                         # abre la ventana
 mirror-mirror carpeta_izq carpeta_der # compara dos carpetas al abrir
 ```
 
-- **Clic** selecciona, **Ctrl+clic** suma, **doble clic** abre las diferencias de un archivo, **clic derecho** copia al otro lado o gestiona cada lado.
+- **Clic** selecciona, **Ctrl+clic** suma, **doble clic** abre las diferencias de un archivo, **clic derecho** copia al otro lado o gestiona cada lado. La lista aparece en cuanto se listan las dos carpetas y puedes abrir un archivo con doble clic aunque la verificación del contenido siga en curso; la fila se actualiza cuando termina la revisión general.
 - En la tabla de comparación, el **clic derecho** abre «Lado izquierdo» y «Lado derecho» con **Nueva carpeta**, **Nuevo archivo**, **Renombrar** y **Borrar**. Cada acción afecta solo al lado elegido, aunque el elemento exista en los dos. Al crear sobre una carpeta se crea dentro de ella; sobre un archivo, a su mismo nivel. El menú **Nuevo** de la barra crea en la raíz de un lado. Borrar una carpeta elimina también todo su contenido y no se puede deshacer.
 - Cuando los dos lados tienen una carpeta válida, la comparación **se inicia automáticamente**. Si cambias la carpeta de cualquiera de los lados (ruta local, sitio remoto o **Cargar** desde el explorador), se vuelve a comparar al instante.
 - **F5** repite la comparación.
@@ -266,7 +266,7 @@ Las carpetas se expanden y contraen con el icono de carpeta (cerrada/abierta) o 
 
 ## 📑 Pestañas de archivos
 
-- **Doble clic** en un archivo de la lista abre su comparación en una pestaña nueva; la pestaña **Carpetas** siempre queda disponible para seguir abriendo más. Cierra una pestaña con la **×** o con clic central. Si tiene cambios sin guardar, te avisa.
+- **Doble clic** en un archivo de la lista abre su comparación en una pestaña nueva, también mientras la comparación de carpetas sigue verificando el contenido; la pestaña **Carpetas** siempre queda disponible para seguir abriendo más. Cierra una pestaña con la **×** o con clic central. Si tiene cambios sin guardar, te avisa.
 - **Comparar archivos…** (junto a «Comparar») abre dos archivos cualesquiera sin comparar carpetas.
 - **Cambiar archivo** (arriba de cada lado) carga otro archivo en ese lado. Para un servidor, también puedes escribir una ruta relativa a la carpeta remota de la conexión.
 - **Buscar** (Ctrl+F) e **Ir a línea** (Ctrl+G) están en el panel de cada lado y actúan sobre ese archivo. Como las filas de los dos archivos están alineadas, al saltar a una coincidencia o a una línea el otro archivo se desplaza a la fila asociada. **F3** y **Mayús+F3** recorren las coincidencias; Ctrl+F, Ctrl+G y F3 actúan sobre el último lado en el que hiciste clic.

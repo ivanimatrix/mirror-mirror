@@ -388,10 +388,11 @@ fn install_windows(data: &[u8], release: &Release) -> Result<InstallOutcome, Str
     // Detección de carpetas protegidas en Windows (Program Files)
     let program_files = std::env::var("ProgramFiles").unwrap_or_default();
     let program_files_x86 = std::env::var("ProgramFiles(x86)").unwrap_or_default();
-    
+
     let folder_str = folder.to_string_lossy().to_lowercase();
-    let in_program_files = folder_str.starts_with(&program_files.to_lowercase()) || 
-        (!program_files_x86.is_empty() && folder_str.starts_with(&program_files_x86.to_lowercase()));
+    let in_program_files = folder_str.starts_with(&program_files.to_lowercase())
+        || (!program_files_x86.is_empty()
+            && folder_str.starts_with(&program_files_x86.to_lowercase()));
 
     if in_program_files {
         // Migrar a LOCALAPPDATA\Programs\MirrorMirror
@@ -412,9 +413,11 @@ fn migrate_and_install(
     use std::os::windows::process::CommandExt;
 
     // Directorio destino: %LOCALAPPDATA%\Programs\MirrorMirror
-    let local_appdata = std::env::var("LOCALAPPDATA")
-        .map_err(|_| "No se pudo obtener LOCALAPPDATA".to_string())?;
-    let target_dir = Path::new(&local_appdata).join("Programs").join("MirrorMirror");
+    let local_appdata =
+        std::env::var("LOCALAPPDATA").map_err(|_| "No se pudo obtener LOCALAPPDATA".to_string())?;
+    let target_dir = Path::new(&local_appdata)
+        .join("Programs")
+        .join("MirrorMirror");
     let target_exe = target_dir.join("mirror-mirror.exe");
 
     // Crear directorio destino
@@ -422,8 +425,13 @@ fn migrate_and_install(
         .map_err(|e| format!("No se pudo crear {}: {}", target_dir.display(), e))?;
 
     // Escribir el nuevo ejecutable en el destino
-    fs::write(&target_exe, data)
-        .map_err(|e| format!("No se pudo escribir la actualización en {}: {}", target_exe.display(), e))?;
+    fs::write(&target_exe, data).map_err(|e| {
+        format!(
+            "No se pudo escribir la actualización en {}: {}",
+            target_exe.display(),
+            e
+        )
+    })?;
 
     // Copiar archivos auxiliares (icono, etc.) si existen
     if let Ok(read_dir) = fs::read_dir(current_folder) {
@@ -447,7 +455,8 @@ fn migrate_and_install(
     }
 
     // Preparar script de migración: cerrar app actual, lanzar nueva desde LOCALAPPDATA
-    let script = std::env::temp_dir().join(format!("mirror-mirror-migrate-{}.ps1", std::process::id()));
+    let script =
+        std::env::temp_dir().join(format!("mirror-mirror-migrate-{}.ps1", std::process::id()));
     let script_body = format!(
         r#"$ErrorActionPreference = 'SilentlyContinue'
 Wait-Process -Id {pid}
@@ -595,10 +604,13 @@ $lnk.Save()
 "#,
         target = target_exe.to_string_lossy().replace('\\', "\\\\")
     );
-    
-    let ps_script = std::env::temp_dir().join(format!("mirror-mirror-shortcuts-{}.ps1", std::process::id()));
+
+    let ps_script = std::env::temp_dir().join(format!(
+        "mirror-mirror-shortcuts-{}.ps1",
+        std::process::id()
+    ));
     fs::write(&ps_script, script).map_err(|e| e.to_string())?;
-    
+
     let mut cmd = std::process::Command::new("powershell.exe");
     cmd.arg("-NoProfile")
         .arg("-ExecutionPolicy")
@@ -612,25 +624,51 @@ $lnk.Save()
 }
 
 #[cfg(windows)]
-fn register_uninstaller(target_dir: &Path, target_exe: &Path, release: &Release) -> Result<(), String> {
+fn register_uninstaller(
+    target_dir: &Path,
+    target_exe: &Path,
+    release: &Release,
+) -> Result<(), String> {
     use winreg::enums::*;
     use winreg::RegKey;
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let uninstall_key = hkcu.create_subkey(&format!(
-        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MirrorMirror_{}",
-        std::process::id()
-    )).map_err(|e| e.to_string())?.0;
+    let uninstall_key = hkcu
+        .create_subkey(&format!(
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MirrorMirror_{}",
+            std::process::id()
+        ))
+        .map_err(|e| e.to_string())?
+        .0;
 
-    uninstall_key.set_value("DisplayName", &"Mirror Mirror").map_err(|e| e.to_string())?;
-    uninstall_key.set_value("DisplayVersion", &release.version).map_err(|e| e.to_string())?;
-    uninstall_key.set_value("Publisher", &"Ivan Imatrix").map_err(|e| e.to_string())?;
-    uninstall_key.set_value("InstallLocation", &target_dir.to_string_lossy().to_string()).map_err(|e| e.to_string())?;
-    uninstall_key.set_value("UninstallString", &format!(r#""{}" --uninstall"#, target_exe.to_string_lossy())).map_err(|e| e.to_string())?;
-    uninstall_key.set_value("DisplayIcon", &target_exe.to_string_lossy().to_string()).map_err(|e| e.to_string())?;
-    uninstall_key.set_value("NoModify", &1u32).map_err(|e| e.to_string())?;
-    uninstall_key.set_value("NoRepair", &1u32).map_err(|e| e.to_string())?;
-    
+    uninstall_key
+        .set_value("DisplayName", &"Mirror Mirror")
+        .map_err(|e| e.to_string())?;
+    uninstall_key
+        .set_value("DisplayVersion", &release.version)
+        .map_err(|e| e.to_string())?;
+    uninstall_key
+        .set_value("Publisher", &"Ivan Imatrix")
+        .map_err(|e| e.to_string())?;
+    uninstall_key
+        .set_value("InstallLocation", &target_dir.to_string_lossy().to_string())
+        .map_err(|e| e.to_string())?;
+    uninstall_key
+        .set_value(
+            "UninstallString",
+            &format!(r#""{}" --uninstall"#, target_exe.to_string_lossy()),
+        )
+        .map_err(|e| e.to_string())?;
+    uninstall_key
+        .set_value("DisplayIcon", &target_exe.to_string_lossy().to_string())
+        .map_err(|e| e.to_string())?;
+    uninstall_key
+        .set_value("NoModify", &1u32)
+        .map_err(|e| e.to_string())?;
+    uninstall_key
+        .set_value("NoRepair", &1u32)
+        .map_err(|e| e.to_string())?;
+
     Ok(())
 }
 

@@ -104,6 +104,13 @@ impl App {
                     match msg {
                         ScanMsg::Listed(entries) => {
                             // Initial listing received - show immediately without badges
+                            // Los orígenes ya están confirmados: fijarlos antes de que
+                            // termine la verificación para poder abrir archivos mientras
+                            // la comparación sigue en curso.
+                            if let Some((l, r)) = self.pending.clone() {
+                                self.spec_l = Some(l);
+                                self.spec_r = Some(r);
+                            }
                             self.scanning = true;
                             self.entries = entries;
                             self.entries_version = self.entries_version.wrapping_add(1);

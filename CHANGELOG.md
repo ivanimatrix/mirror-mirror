@@ -7,6 +7,16 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
 ## [Sin publicar]
 
+## [1.0.3] - 2026-12-23
+
+### Añadido
+
+- **Abrir archivos durante la comparación de carpetas**: tras mostrarse el listado inicial, ya se puede hacer **doble clic** en un archivo (o usar **Enter** / **Ver diferencias**) para abrir su pestaña de comparación aunque la verificación progresiva del contenido siga en curso. Los orígenes de la comparación se fijan al recibir el listado, sin esperar a que termine la revisión general, y la fila se actualiza cuando finaliza.
+
+### Cambiado
+
+- La versión pasa a `1.0.3` en `Cargo.toml`, `Cargo.lock` y la metadata de empaquetado.
+
 ## [1.0.2] - 2026-12-23
 
 ### Cambiado

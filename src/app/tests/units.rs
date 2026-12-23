@@ -290,6 +290,60 @@ fn la_comparacion_abre_con_las_carpetas_plegadas() {
 }
 
 #[test]
+fn abre_un_archivo_mientras_la_comparacion_sigue_en_curso() {
+    use super::egui;
+    use crate::remote::Spec;
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().expect("carpeta temporal");
+    let (l, r) = (dir.path().join("l"), dir.path().join("r"));
+    std::fs::create_dir_all(&l).unwrap();
+    std::fs::create_dir_all(&r).unwrap();
+    std::fs::write(l.join("a.txt"), b"uno\n").unwrap();
+    std::fs::write(r.join("a.txt"), b"dos\n").unwrap();
+
+    let sl = Spec::Local(l);
+    let sr = Spec::Local(r);
+    let mut app = super::App::new();
+    // Simula la comparación en curso: ya llegó el listado (pendiente de verificar),
+    // pero el escaneo general todavía no envía Done.
+    let (tx, rx) = channel();
+    app.rx = Some(rx);
+    app.scanning = true;
+    app.pending = Some((sl.clone(), sr.clone()));
+    let m = || Some(Meta::default());
+    let mut listed = entry("a.txt", false, m(), m(), Status::Same);
+    listed.pending = true;
+    tx.send(ScanMsg::Listed(vec![listed])).unwrap();
+    let _keep_tx_alive = tx;
+
+    let ctx = egui::Context::default();
+    app.poll(&ctx);
+    assert!(app.scanning, "la verificación general aún no ha terminado");
+    assert!(app.spec_l.as_ref() == Some(&sl));
+    assert!(app.spec_r.as_ref() == Some(&sr));
+
+    app.open_entry_tab(0, &ctx);
+    assert_eq!(
+        app.tabs.len(),
+        1,
+        "debe poder abrirse el archivo aunque la comparación siga en curso"
+    );
+    assert!(app.tabs[0].left.spec == sl);
+    assert!(app.tabs[0].right.spec == sr);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.tabs[0].diff.is_none() && Instant::now() < deadline {
+        app.poll_tabs(&ctx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        app.tabs[0].diff.is_some(),
+        "la pestaña debe cargar el contenido durante la comparación"
+    );
+}
+
+#[test]
 fn actualizar_una_entrada_recalcula_solo_su_fila_y_sus_padres() {
     let m = || Some(Meta::default());
     let mut app = super::App::new();

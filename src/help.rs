@@ -77,16 +77,13 @@ fn draw_help(ui: &mut Ui, palette: &crate::ui::ThemePalette, tab: &mut usize) ->
 
         let atajos_active = *tab == 0;
         let atajos_resp = ui.add(
-            egui::Button::new(
-                RichText::new("Atajos")
-                    .strong()
-                    .size(13.0)
-                    .color(if atajos_active {
-                        palette.accent
-                    } else {
-                        palette.text_secondary
-                    }),
-            )
+            egui::Button::new(RichText::new("Atajos").strong().size(13.0).color(
+                if atajos_active {
+                    palette.accent
+                } else {
+                    palette.text_secondary
+                },
+            ))
             .frame(false),
         );
         if atajos_resp.clicked() {
@@ -100,18 +97,17 @@ fn draw_help(ui: &mut Ui, palette: &crate::ui::ThemePalette, tab: &mut usize) ->
         }
 
         let about_active = *tab == 1;
-        let about_resp = ui.add(
-            egui::Button::new(
-                RichText::new("Sobre la app")
-                    .size(13.0)
-                    .color(if about_active {
+        let about_resp =
+            ui.add(
+                egui::Button::new(RichText::new("Sobre la app").size(13.0).color(
+                    if about_active {
                         palette.accent
                     } else {
                         palette.text_secondary
-                    }),
-            )
-            .frame(false),
-        );
+                    },
+                ))
+                .frame(false),
+            );
         if about_resp.clicked() {
             *tab = 1;
         }
@@ -181,9 +177,11 @@ fn draw_help(ui: &mut Ui, palette: &crate::ui::ThemePalette, tab: &mut usize) ->
                 ui.add_space(4.0);
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new("Consejo: pulsa F1 en cualquier ventana para abrir esta ayuda.")
-                            .size(11.5)
-                            .color(palette.text_secondary),
+                        RichText::new(
+                            "Consejo: pulsa F1 en cualquier ventana para abrir esta ayuda.",
+                        )
+                        .size(11.5)
+                        .color(palette.text_secondary),
                     );
                     ui.label(
                         RichText::new("Los atajos también están disponibles desde el menú Ayuda.")
@@ -230,11 +228,7 @@ fn shortcuts_column(
             .size(13.5)
             .color(palette.text_primary),
     );
-    ui.label(
-        RichText::new(subtitle)
-            .size(11.0)
-            .color(palette.text_muted),
-    );
+    ui.label(RichText::new(subtitle).size(11.0).color(palette.text_muted));
     ui.add_space(10.0);
 
     egui::Grid::new(grid_id)
@@ -245,11 +239,7 @@ fn shortcuts_column(
                 key_badge(ui, palette, key);
                 ui.horizontal(|ui| {
                     ui.set_min_height(22.0);
-                    ui.label(
-                        RichText::new(*desc)
-                            .size(12.0)
-                            .color(palette.text_primary),
-                    );
+                    ui.label(RichText::new(*desc).size(12.0).color(palette.text_primary));
                 });
                 ui.end_row();
             }
@@ -265,11 +255,7 @@ fn key_badge(ui: &mut Ui, palette: &crate::ui::ThemePalette, key: &str) {
         .show(ui, |ui| {
             ui.set_min_width(34.0);
             ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new(key)
-                        .size(11.5)
-                        .color(palette.text_primary),
-                );
+                ui.label(RichText::new(key).size(11.5).color(palette.text_primary));
             });
         });
 }

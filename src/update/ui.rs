@@ -225,28 +225,28 @@ impl UpdateUi {
                             .color(palette.text_primary),
                     );
 
-                        if let Some(release) = release.as_ref() {
-                            ui.label(
-                                RichText::new(format!("v{}", release.version))
-                                    .strong()
-                                    .size(14.0)
-                                    .color(palette.accent),
-                            );
-                            ui.add_space(8.0);
-                            let date_str = if release.published_at.len() >= 10 {
-                                &release.published_at[..10]
-                            } else {
-                                "recientemente"
-                            };
-                            ui.label(
-                                RichText::new(format!(
-                                    "Tienes la versión v{} · Publicada el {}",
-                                    APP_VERSION, date_str
-                                ))
-                                .weak()
-                                .size(12.0),
-                            );
-                        }
+                    if let Some(release) = release.as_ref() {
+                        ui.label(
+                            RichText::new(format!("v{}", release.version))
+                                .strong()
+                                .size(14.0)
+                                .color(palette.accent),
+                        );
+                        ui.add_space(8.0);
+                        let date_str = if release.published_at.len() >= 10 {
+                            &release.published_at[..10]
+                        } else {
+                            "recientemente"
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "Tienes la versión v{} · Publicada el {}",
+                                APP_VERSION, date_str
+                            ))
+                            .weak()
+                            .size(12.0),
+                        );
+                    }
                 });
 
                 ui.add_space(24.0);
