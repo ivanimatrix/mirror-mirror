@@ -379,8 +379,6 @@ fn install_windows(_data: &[u8], release: &Release) -> Result<InstallOutcome, St
 
 #[cfg(windows)]
 fn install_windows(data: &[u8], release: &Release) -> Result<InstallOutcome, String> {
-    use std::os::windows::process::CommandExt;
-
     let exe =
         std::env::current_exe().map_err(|e| format!("No se pudo localizar la aplicación: {e}"))?;
     let folder = exe
@@ -428,11 +426,13 @@ fn migrate_and_install(
         .map_err(|e| format!("No se pudo escribir la actualización en {}: {}", target_exe.display(), e))?;
 
     // Copiar archivos auxiliares (icono, etc.) si existen
-    for entry in fs::read_dir(current_folder).unwrap_or_default().flatten() {
-        let src = entry.path();
-        let dst = target_dir.join(entry.file_name());
-        if src.is_file() && src != current_exe && !dst.exists() {
-            let _ = fs::copy(&src, &dst);
+    if let Ok(read_dir) = fs::read_dir(current_folder) {
+        for entry in read_dir.flatten() {
+            let src = entry.path();
+            let dst = target_dir.join(entry.file_name());
+            if src.is_file() && src != current_exe && !dst.exists() {
+                let _ = fs::copy(&src, &dst);
+            }
         }
     }
 
@@ -575,6 +575,7 @@ Remove-Item -LiteralPath $PSCommandPath -Force
 
 #[cfg(windows)]
 fn create_shortcuts(target_exe: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
     // Usar PowerShell para crear shortcuts (más simple que COM desde Rust)
     let script = format!(
         r#"$ErrorActionPreference = 'SilentlyContinue'
