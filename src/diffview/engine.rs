@@ -1,5 +1,5 @@
 use super::align::align_changed;
-use super::moved::{clear_moved, detect_moved_blocks};
+use super::moved::{clear_moved, collect_moved_pairs, detect_moved_blocks};
 use super::{
     line_cells, Caret, DiffAlgorithm, DiffView, DiffViewMode, Item, Kind, Row, Search, Snap,
     HISTORY_MAX, HISTORY_MAX_BYTES,
@@ -27,6 +27,7 @@ impl DiffView {
             lines_l: vec![],
             lines_r: vec![],
             rows: vec![],
+            moved_pairs: vec![],
             hunks: vec![],
             added: 0,
             removed: 0,
@@ -345,6 +346,7 @@ impl DiffView {
             hunks.push((s, rows.len()));
         }
         self.rows = rows;
+        self.moved_pairs = collect_moved_pairs(&self.rows);
         self.hunks = hunks;
         self.added = added;
         self.removed = removed;
@@ -382,6 +384,7 @@ impl DiffView {
         if self.detect_moved {
             detect_moved_blocks(&mut self.rows, &self.lines_l, &self.lines_r);
         }
+        self.moved_pairs = collect_moved_pairs(&self.rows);
         self.rebuild_view();
         if let Some(t) = top {
             self.scroll_to = Some(t);

@@ -269,6 +269,8 @@ pub struct DiffView {
     pub lines_l: Vec<String>,
     pub lines_r: Vec<String>,
     pub rows: Vec<Row>,
+    /// Pares de rangos (izquierdo, derecho) de cada bloque movido detectado.
+    pub(in crate::diffview) moved_pairs: Vec<moved::MovedPair>,
     /// Bloques de diferencias: rango de filas `[inicio, fin)`.
     pub hunks: Vec<(usize, usize)>,
     pub added: usize,

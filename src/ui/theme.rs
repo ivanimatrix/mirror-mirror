@@ -133,19 +133,24 @@ impl ThemePalette {
                 accent: Color32::from_rgb(122, 162, 247),         // #7AA2F7
                 accent_hover: Color32::from_rgb(137, 180, 250),   // #89B4FA
                 accent_text: Color32::from_rgb(22, 22, 30),
-                diff_add_bg: Color32::from_rgba_unmultiplied(46, 160, 67, 68),
-                diff_add_word: Color32::from_rgba_unmultiplied(46, 160, 67, 155),
+                // Tintes suaves para no competir con el resaltado de sintaxis:
+                // el fondo marca la fila y la palabra modificada destaca sin
+                // saturar el bloque completo. En modo oscuro, las filas
+                // modificadas usan azul frío: el ámbar translúcido se veía
+                // marrón apagado sobre este fondo.
+                diff_add_bg: Color32::from_rgba_unmultiplied(46, 160, 67, 34),
+                diff_add_word: Color32::from_rgba_unmultiplied(46, 160, 67, 68),
                 diff_add_fg: Color32::from_rgb(63, 185, 80),
-                diff_del_bg: Color32::from_rgba_unmultiplied(248, 81, 73, 68),
-                diff_del_word: Color32::from_rgba_unmultiplied(248, 81, 73, 155),
+                diff_del_bg: Color32::from_rgba_unmultiplied(248, 81, 73, 34),
+                diff_del_word: Color32::from_rgba_unmultiplied(248, 81, 73, 68),
                 diff_del_fg: Color32::from_rgb(248, 81, 73),
-                diff_mod_bg: Color32::from_rgba_unmultiplied(210, 153, 34, 58),
-                diff_mod_word: Color32::from_rgba_unmultiplied(210, 153, 34, 140),
-                diff_mod_fg: Color32::from_rgb(227, 179, 65),
-                diff_moved_bg: Color32::from_rgba_unmultiplied(163, 113, 247, 48),
+                diff_mod_bg: Color32::from_rgba_unmultiplied(88, 166, 255, 30),
+                diff_mod_word: Color32::from_rgba_unmultiplied(88, 166, 255, 68),
+                diff_mod_fg: Color32::from_rgb(121, 192, 255),
+                diff_moved_bg: Color32::from_rgba_unmultiplied(163, 113, 247, 26),
                 diff_moved_stroke: Color32::from_rgb(163, 113, 247),
                 whitespace_glyph: Color32::TRANSPARENT,
-                diff_empty_hatch: Color32::from_rgba_unmultiplied(126, 130, 153, 25),
+                diff_empty_hatch: Color32::from_rgba_unmultiplied(126, 130, 153, 16),
             },
             ThemeMode::Light => Self {
                 bg_base: Color32::WHITE,                       // #FFFFFF

@@ -3,6 +3,99 @@ use super::{expand_tabs, DiffView, Kind};
 use crate::highlight::Line;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui};
 
+/// Contraste mínimo del código sobre fondos teñidos de diff (WCAG AA).
+const DIFF_TEXT_CONTRAST: f32 = 4.5;
+/// Contraste mínimo de números de línea y signos sobre fondos de diff.
+const DIFF_UI_CONTRAST: f32 = 4.0;
+
+fn srgb_to_linear(v: u8) -> f32 {
+    let c = v as f32 / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(v: f32) -> u8 {
+    let v = v.clamp(0.0, 1.0);
+    let c = if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    };
+    (c * 255.0).round() as u8
+}
+
+/// Compone `top` (posiblemente translúcido) sobre un `bottom` opaco en espacio
+/// lineal, igual que el mezclado de `Color32` en `egui`.
+pub(super) fn composite_over(top: Color32, bottom: Color32) -> Color32 {
+    if top.a() == 0 {
+        return bottom;
+    }
+    if top.a() == 255 {
+        return top;
+    }
+    let [tr, tg, tb, ta] = top.to_srgba_unmultiplied();
+    let [br, bg, bb, _] = bottom.to_srgba_unmultiplied();
+    let a = ta as f32 / 255.0;
+    let mix = |t: u8, b: u8| linear_to_srgb(srgb_to_linear(t) * a + srgb_to_linear(b) * (1.0 - a));
+    Color32::from_rgb(mix(tr, br), mix(tg, bg), mix(tb, bb))
+}
+
+/// Luminancia relativa WCAG de un color opaco.
+pub(super) fn relative_luminance(c: Color32) -> f32 {
+    let [r, g, b, _] = c.to_srgba_unmultiplied();
+    0.2126 * srgb_to_linear(r) + 0.7152 * srgb_to_linear(g) + 0.0722 * srgb_to_linear(b)
+}
+
+/// Relación de contraste WCAG entre dos colores (1:1 a 21:1).
+pub(super) fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Aclara u oscurece `fg` lo justo (preservando su tono) para alcanzar el
+/// contraste mínimo sobre `bg`. Si ya cumple, devuelve `fg` sin cambios.
+pub(super) fn ensure_contrast(fg: Color32, bg: Color32, min_ratio: f32) -> Color32 {
+    if fg.a() < 255 || contrast_ratio(fg, bg) >= min_ratio {
+        return fg;
+    }
+    // El extremo con mayor contraste posible marca la dirección del ajuste.
+    let toward_white = contrast_ratio(Color32::WHITE, bg) >= contrast_ratio(Color32::BLACK, bg);
+    let target = if toward_white { 255.0 } else { 0.0 };
+    let [fr, fg_, fb, _] = fg.to_srgba_unmultiplied();
+    let mix = |t: f32| {
+        Color32::from_rgb(
+            (fr as f32 + (target - fr as f32) * t).round() as u8,
+            (fg_ as f32 + (target - fg_ as f32) * t).round() as u8,
+            (fb as f32 + (target - fb as f32) * t).round() as u8,
+        )
+    };
+    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+    for _ in 0..16 {
+        let mid = (lo + hi) * 0.5;
+        if contrast_ratio(mix(mid), bg) >= min_ratio {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    mix(hi)
+}
+
+/// De dos fondos candidatos devuelve el más desfavorable para el texto del
+/// tema: el más claro en oscuro (texto claro) y el más oscuro en claro.
+fn worst_bg(dark: bool, a: Color32, b: Color32) -> Color32 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    if dark == (la >= lb) {
+        a
+    } else {
+        b
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum DisplayRow {
     DiffRow(usize),
@@ -219,6 +312,7 @@ fn wrapped_diff_job(
     font: &FontId,
     fg: Color32,
     dark: bool,
+    row_bg: Color32,
     ww: f32,
 ) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
@@ -270,6 +364,13 @@ fn wrapped_diff_job(
         } else {
             Color32::TRANSPARENT
         };
+        // El color de sintaxis debe leerse tanto sobre la fila como sobre la
+        // palabra resaltada; se ajusta solo la luminosidad, no el tono.
+        let f = if b.a() == 0 {
+            ensure_contrast(f, row_bg, DIFF_TEXT_CONTRAST)
+        } else {
+            ensure_contrast(f, composite_over(b, row_bg), DIFF_TEXT_CONTRAST)
+        };
         if cur_fmt != Some((f, b)) {
             if let Some((cf, cb)) = cur_fmt {
                 append_seg(&mut job, &cur, font, cf, cb);
@@ -289,31 +390,17 @@ fn wrapped_diff_job(
     job
 }
 
-/// Padding de alineación: patrón diagonal sutil con borde punteado para el
-/// lado donde no existe la línea (sin insertar líneas falsas en el buffer).
+/// Padding de alineación: trama diagonal muy sutil en el lado donde no existe
+/// la línea (sin insertar líneas falsas en el buffer y sin bordes repetidos que
+/// ensucien los bloques largos).
 pub(super) fn paint_empty_hatch(p: &Painter, r: Rect, color: Color32) {
     let pc = p.with_clip_rect(r);
     let stroke = Stroke::new(1.0_f32, color);
-    let step = 8.0;
+    let step = 10.0;
     let mut x = r.left() - r.height();
     while x < r.right() {
         pc.line_segment([pos2(x, r.bottom()), pos2(x + r.height(), r.top())], stroke);
         x += step;
-    }
-    let dash = 4.0;
-    let mut x = r.left();
-    while x < r.right() {
-        let x1 = (x + dash).min(r.right());
-        pc.line_segment([pos2(x, r.top()), pos2(x1, r.top())], stroke);
-        pc.line_segment([pos2(x, r.bottom()), pos2(x1, r.bottom())], stroke);
-        x += dash * 2.0;
-    }
-    let mut y = r.top();
-    while y < r.bottom() {
-        let y1 = (y + dash).min(r.bottom());
-        pc.line_segment([pos2(r.left(), y), pos2(r.left(), y1)], stroke);
-        pc.line_segment([pos2(r.right(), y), pos2(r.right(), y1)], stroke);
-        y += dash * 2.0;
     }
 }
 
@@ -419,11 +506,16 @@ fn paint_ribbon(
 /// se pintan sobre el fondo de fila y bajo el texto (sin word wrap).
 /// `wrap_diff`: segmentos intralínea en caracteres + color de fondo, para
 /// integrarlos en el texto ajustado (con word wrap).
+/// `bg`: fondo que pinta esta función (puede ser transparente si la fila ya se
+/// pintó fuera); `row_tint`: tinte real ya presente bajo `r`, usado junto a
+/// `base_bg` (fondo opaco del panel) para calcular el contraste real del texto.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_line(
     p: &Painter,
     r: Rect,
     bg: Color32,
+    base_bg: Color32,
+    row_tint: Color32,
     line: Option<(usize, &str)>,
     show_number: bool,
     applied: bool,
@@ -443,6 +535,23 @@ pub(super) fn paint_line(
     char_width: f32,
 ) {
     p.rect_filled(r, 0.0, bg);
+    let applied_fill = Color32::from_rgba_unmultiplied(0, 190, 200, 36);
+    let base_row = composite_over(row_tint, base_bg);
+    let has_applied = applied && line.is_some();
+    let row_bg = if has_applied {
+        composite_over(applied_fill, base_row)
+    } else {
+        base_row
+    };
+    // Las líneas idénticas conservan el resaltado de sintaxis original. En las
+    // filas teñidas se ajusta la luminosidad del texto para mantener el
+    // contraste sobre rojo/verde/ámbar (el tono se conserva).
+    let tinted = row_tint.a() != 0 || has_applied;
+    let dim = if tinted {
+        ensure_contrast(dim, row_bg, DIFF_UI_CONTRAST)
+    } else {
+        dim
+    };
     if wrap.is_none() && !words.is_empty() {
         let clip = Rect::from_min_max(pos2(r.left() + text_off, r.top()), r.right_bottom());
         let pc = p.with_clip_rect(clip);
@@ -458,6 +567,11 @@ pub(super) fn paint_line(
         }
     }
     if let Some((ch, col)) = sign {
+        let col = if tinted {
+            ensure_contrast(col, row_bg, DIFF_UI_CONTRAST)
+        } else {
+            col
+        };
         p.text(
             pos2(r.left() + text_off - 2.0, r.center().y),
             Align2::RIGHT_CENTER,
@@ -466,8 +580,8 @@ pub(super) fn paint_line(
             col,
         );
     }
-    if applied && line.is_some() {
-        p.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(0, 190, 200, 36));
+    if has_applied {
+        p.rect_filled(r, 0.0, applied_fill);
         p.rect_filled(
             Rect::from_min_size(r.min, vec2(3.0, r.height())),
             0.0,
@@ -487,12 +601,30 @@ pub(super) fn paint_line(
         let text_x = r.left() + text_off - x_off;
         let clip = Rect::from_min_max(pos2(r.left() + text_off, r.top()), r.right_bottom());
         let pc = p.with_clip_rect(clip);
+        // Peor fondo entre la fila y las palabras resaltadas, para el texto sin
+        // spans de sintaxis o para el fallback de la galera.
+        let mut worst_text_bg = row_bg;
+        if tinted {
+            for &(_, _, wcol) in words {
+                worst_text_bg = worst_bg(dark, worst_text_bg, composite_over(wcol, row_bg));
+            }
+            if let Some((d, wcol)) = wrap_diff {
+                if d.iter().any(|sp| sp.kind != SpanKind::Unchanged) {
+                    worst_text_bg = worst_bg(dark, worst_text_bg, composite_over(wcol, row_bg));
+                }
+            }
+        }
+        let fg_eff = if tinted {
+            ensure_contrast(fg, worst_text_bg, DIFF_TEXT_CONTRAST)
+        } else {
+            fg
+        };
         if let Some(ww) = wrap {
             let has_diff =
                 wrap_diff.is_some_and(|(d, _)| d.iter().any(|s| s.kind != SpanKind::Unchanged));
             let job = if has_diff {
                 let (d, dcol) = wrap_diff.unwrap();
-                wrapped_diff_job(s, spans, d, dcol, font, fg, dark, ww)
+                wrapped_diff_job(s, spans, d, dcol, font, fg, dark, row_bg, ww)
             } else {
                 let mut job = egui::text::LayoutJob::default();
                 job.wrap.max_width = ww;
@@ -500,7 +632,12 @@ pub(super) fn paint_line(
                 match spans {
                     Some(sp) if !sp.is_empty() => {
                         for span in sp.iter() {
-                            let col = if dark { span.dark } else { span.light };
+                            let base_col = if dark { span.dark } else { span.light };
+                            let col = if tinted {
+                                ensure_contrast(base_col, row_bg, DIFF_TEXT_CONTRAST)
+                            } else {
+                                base_col
+                            };
                             job.append(
                                 &expand_tabs(&span.text),
                                 0.0,
@@ -518,7 +655,7 @@ pub(super) fn paint_line(
                             0.0,
                             egui::TextFormat {
                                 font_id: font.clone(),
-                                color: fg,
+                                color: fg_eff,
                                 ..Default::default()
                             },
                         );
@@ -527,16 +664,36 @@ pub(super) fn paint_line(
                 job
             };
             let galley = pc.layout_job(job);
-            pc.galley(pos2(text_x, r.top() + 2.0), galley, fg);
+            pc.galley(pos2(text_x, r.top() + 2.0), galley, fg_eff);
             return;
         }
         match spans {
             Some(sp) if !sp.is_empty() => {
                 let mut x = text_x;
                 for span in sp.iter() {
-                    let col = if dark { span.dark } else { span.light };
-                    let galley =
-                        pc.layout_no_wrap(expand_tabs(&span.text).into_owned(), font.clone(), col);
+                    let base_col = if dark { span.dark } else { span.light };
+                    let expanded = expand_tabs(&span.text).into_owned();
+                    let span_bg = if tinted && !words.is_empty() {
+                        // Misma rejilla monoespaceada que `span_rects`, sin
+                        // necesidad de maquetar dos veces por el color.
+                        let x0 = x - text_x;
+                        let x1 = x0 + expanded.chars().count() as f32 * char_width;
+                        let mut bg = row_bg;
+                        for &(wx0, wx1, wcol) in words {
+                            if x1 > wx0 && x0 < wx1 {
+                                bg = worst_bg(dark, bg, composite_over(wcol, row_bg));
+                            }
+                        }
+                        bg
+                    } else {
+                        row_bg
+                    };
+                    let col = if tinted {
+                        ensure_contrast(base_col, span_bg, DIFF_TEXT_CONTRAST)
+                    } else {
+                        base_col
+                    };
+                    let galley = pc.layout_no_wrap(expanded, font.clone(), col);
                     let w = galley.size().x;
                     let h = galley.size().y;
                     pc.galley(pos2(x, r.center().y - h / 2.0), galley, col);
@@ -552,7 +709,7 @@ pub(super) fn paint_line(
                     Align2::LEFT_CENTER,
                     expand_tabs(s),
                     font.clone(),
-                    fg,
+                    fg_eff,
                 );
             }
         }

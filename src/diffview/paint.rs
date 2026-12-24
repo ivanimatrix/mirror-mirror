@@ -64,6 +64,78 @@ fn diff_pill(
     resp
 }
 
+/// Fila del lado opuesto que contiene la línea emparejada de un movimiento.
+/// Buscar siempre en el lado contrario evita enlazar con una fila homónima del
+/// mismo panel cuando ambos archivos comparten numeración.
+pub(super) fn moved_peer_row(dv: &DiffView, row: usize, peer_line: usize) -> Option<usize> {
+    let line0 = peer_line.saturating_sub(1);
+    let r = dv.rows.get(row)?;
+    match (r.l.is_some(), r.r.is_some()) {
+        (true, false) => dv.row_for_line(false, line0),
+        (false, true) => dv.row_for_line(true, line0),
+        _ => dv
+            .row_for_line(true, line0)
+            .or_else(|| dv.row_for_line(false, line0)),
+    }
+}
+
+/// Rango vertical en pantalla de una fila del modelo. Si la fila está fuera
+/// del viewport se deduce del prefijo de alturas usando una fila visible como
+/// ancla, para poder dibujar conectores que continúan fuera de pantalla.
+pub(super) fn row_screen_span(
+    row: usize,
+    row_geo: &[(usize, f32, f32)],
+    row_map: &[usize],
+    offset_at: impl Fn(usize) -> f32,
+) -> Option<(f32, f32)> {
+    if let Ok(pos) = row_geo.binary_search_by_key(&row, |(r, _, _)| *r) {
+        let (_, top, bottom) = row_geo[pos];
+        return Some((top, bottom));
+    }
+    let &(anchor_row, anchor_top, _) = row_geo.first()?;
+    let anchor_idx = *row_map.get(anchor_row)?;
+    let idx = *row_map.get(row)?;
+    let top = anchor_top + offset_at(idx) - offset_at(anchor_idx);
+    let height = (offset_at(idx + 1) - offset_at(idx)).max(1.0);
+    Some((top, top + height))
+}
+
+fn clip_span_to_viewport(
+    top: f32,
+    bottom: f32,
+    viewport_top: f32,
+    viewport_bottom: f32,
+) -> Option<(f32, f32)> {
+    let top = top.max(viewport_top);
+    let bottom = bottom.min(viewport_bottom);
+    (bottom - top > 0.5).then_some((top, bottom))
+}
+
+/// Geometría visible de la cinta de un bloque movido. Cada bloque se recorta
+/// de forma independiente al viewport: si el bloque sigue fuera de pantalla
+/// por arriba o por abajo, la cinta nace o termina en el borde visible de ese
+/// mismo lado, en lugar de proyectar curvas gigantes hacia filas lejanas.
+pub(super) fn moved_ribbon_spans(
+    left: std::ops::Range<usize>,
+    right: std::ops::Range<usize>,
+    row_geo: &[(usize, f32, f32)],
+    row_map: &[usize],
+    offset_at: impl Fn(usize) -> f32,
+    viewport_top: f32,
+    viewport_bottom: f32,
+) -> Option<((f32, f32), (f32, f32))> {
+    if left.is_empty() || right.is_empty() {
+        return None;
+    }
+    let (left_top, _) = row_screen_span(left.start, row_geo, row_map, &offset_at)?;
+    let (_, left_bottom) = row_screen_span(left.end - 1, row_geo, row_map, &offset_at)?;
+    let (right_top, _) = row_screen_span(right.start, row_geo, row_map, &offset_at)?;
+    let (_, right_bottom) = row_screen_span(right.end - 1, row_geo, row_map, &offset_at)?;
+    let left = clip_span_to_viewport(left_top, left_bottom, viewport_top, viewport_bottom)?;
+    let right = clip_span_to_viewport(right_top, right_bottom, viewport_top, viewport_bottom)?;
+    Some((left, right))
+}
+
 /// Dibuja la vista alineada editable con la fuente predeterminada.
 #[cfg(test)]
 pub fn paint_diff(ui: &mut Ui, d: &mut DiffView, can_l: bool, can_r: bool) -> DiffAction {
@@ -417,7 +489,6 @@ pub fn paint_diff_with_font(
                     let mut chan_x: Option<f32> = None;
                     let mut hunk_geo: Vec<(usize, f32, f32, Color32)> = Vec::new();
                     let mut row_geo: Vec<(usize, f32, f32)> = Vec::new();
-                    let mut moved_rows: Vec<usize> = Vec::new();
                     let mut prev_moved = false;
                     for vi in range {
                         // Altura real de la fila (con word wrap puede ocupar
@@ -467,9 +538,6 @@ pub fn paint_diff_with_font(
                         };
                         let (rect, resp) = ui.allocate_exact_size(vec2(row_w, h), sense);
                         row_geo.push((i, rect.top(), rect.bottom()));
-                        if moved {
-                            moved_rows.push(i);
-                        }
                         let p = ui.painter().clone();
                         let w = (rect.width() - gut) / 2.0;
                         let lr = Rect::from_min_size(rect.min, vec2(w, h));
@@ -477,6 +545,7 @@ pub fn paint_diff_with_font(
                             Rect::from_min_size(pos2(rect.min.x + w, rect.min.y), vec2(gut, h));
                         let rr =
                             Rect::from_min_size(pos2(rect.min.x + w + gut, rect.min.y), vec2(w, h));
+                        chan_x.get_or_insert(gr.left());
                         let (mut lbg, mut rbg) = match row.kind {
                             Kind::Same => (Color32::TRANSPARENT, Color32::TRANSPARENT),
                             Kind::Changed => (modbg, modbg),
@@ -656,6 +725,8 @@ pub fn paint_diff_with_font(
                             &p,
                             lr,
                             lbg,
+                            palette.bg_base,
+                            lbg,
                             lno.zip(ltxt),
                             true,
                             app_l,
@@ -677,6 +748,8 @@ pub fn paint_diff_with_font(
                         paint_line(
                             &p,
                             rr,
+                            rbg,
+                            palette.bg_base,
                             rbg,
                             rno.zip(rtxt),
                             true,
@@ -734,10 +807,7 @@ pub fn paint_diff_with_font(
                                 let bresp = bresp.on_hover_cursor(egui::CursorIcon::PointingHand);
                                 if bresp.clicked() {
                                     jump_to = Some(
-                                        dv.row_for_line(true, peer.saturating_sub(1))
-                                            .or_else(|| {
-                                                dv.row_for_line(false, peer.saturating_sub(1))
-                                            })
+                                        moved_peer_row(dv, i, peer)
                                             .unwrap_or(peer.saturating_sub(1)),
                                     );
                                 }
@@ -958,7 +1028,6 @@ pub fn paint_diff_with_font(
                         }
 
                         p.rect_filled(gr, 0.0, palette.bg_chrome);
-                        chan_x = Some(gr.left());
                         let h = dv.hunks.partition_point(|&(s, _)| s <= i).saturating_sub(1);
                         if let Some(&(s, e)) = dv.hunks.get(h) {
                             if i >= s && i < e {
@@ -1102,6 +1171,7 @@ pub fn paint_diff_with_font(
                     // tapar la comparación; en ese caso mandan los botones.
                     if let Some(cx) = chan_x {
                         let p = ui.painter();
+                        let clipped = p.with_clip_rect(viewport);
                         for (_, top_y, bot_y, col) in &hunk_geo {
                             if (*bot_y - *top_y) <= row_h * 8.0 {
                                 paint_merge_ribbon(
@@ -1115,6 +1185,42 @@ pub fn paint_diff_with_font(
                                     *col,
                                 );
                             }
+                        }
+                        // Una sola cinta por bloque movido, conectando la parte
+                        // visible del origen en el panel izquierdo con la parte
+                        // visible del destino en el derecho.
+                        let first_vis = row_geo.first().map_or(usize::MAX, |r| r.0);
+                        let last_vis = row_geo.last().map_or(0, |r| r.0);
+                        for pair in &dv.moved_pairs {
+                            let left_near =
+                                pair.left.end > first_vis && pair.left.start <= last_vis;
+                            let right_near =
+                                pair.right.end > first_vis && pair.right.start <= last_vis;
+                            if !left_near && !right_near {
+                                continue;
+                            }
+                            let Some((left, right)) = moved_ribbon_spans(
+                                pair.left.clone(),
+                                pair.right.clone(),
+                                &row_geo,
+                                &row_map,
+                                offset_at,
+                                viewport.min.y,
+                                viewport.max.y,
+                            ) else {
+                                continue;
+                            };
+                            paint_moved_ribbon(
+                                &clipped,
+                                cx,
+                                cx + gut,
+                                left.0,
+                                left.1,
+                                right.0,
+                                right.1,
+                                palette.diff_moved_bg,
+                                Stroke::new(1.2_f32, palette.diff_moved_stroke),
+                            );
                         }
                         if editable {
                             for (h, top_y, bot_y, _) in &hunk_geo {
@@ -1186,71 +1292,6 @@ pub fn paint_diff_with_font(
                                     }
                                 }
                             }
-                        }
-                    }
-                    if let Some(cx) = chan_x {
-                        let p = ui.painter();
-                        let peer_row = |line: usize| -> Option<usize> {
-                            dv.row_for_line(true, line.saturating_sub(1))
-                                .or_else(|| dv.row_for_line(false, line.saturating_sub(1)))
-                        };
-                        let mut k = 0usize;
-                        while k < moved_rows.len() {
-                            let start = k;
-                            while k + 1 < moved_rows.len() && moved_rows[k + 1] == moved_rows[k] + 1
-                            {
-                                k += 1;
-                            }
-                            let group = &moved_rows[start..=k];
-                            k += 1;
-                            // Los bloques movidos muy altos se indican con la
-                            // insignia de cabecera; una cinta gigante los taparía.
-                            if group.len() > 10 {
-                                continue;
-                            }
-                            let first = group[0];
-                            let last = *group.last().unwrap();
-                            let Some(pf) = dv.rows[first].moved_peer_line else {
-                                continue;
-                            };
-                            let Some(pl) = dv.rows[last].moved_peer_line else {
-                                continue;
-                            };
-                            let (Some(pf), Some(pl)) = (peer_row(pf), peer_row(pl)) else {
-                                continue;
-                            };
-                            let Some(&(_, t1, _)) = row_geo.iter().find(|(r, _, _)| *r == first)
-                            else {
-                                continue;
-                            };
-                            let Some(&(_, _, b1)) = row_geo.iter().find(|(r, _, _)| *r == last)
-                            else {
-                                continue;
-                            };
-                            let Some(&(_, pt1, _)) = row_geo.iter().find(|(r, _, _)| *r == pf)
-                            else {
-                                continue;
-                            };
-                            let Some(&(_, _, pb1)) = row_geo.iter().find(|(r, _, _)| *r == pl)
-                            else {
-                                continue;
-                            };
-                            let t2 = pt1.min(pb1);
-                            let b2 = pt1.max(pb1);
-                            if (b1 - t1) > row_h * 8.0 || (b2 - t2) > row_h * 8.0 {
-                                continue;
-                            }
-                            paint_moved_ribbon(
-                                p,
-                                cx,
-                                cx + gut,
-                                t1,
-                                b1,
-                                t2,
-                                b2,
-                                palette.diff_moved_bg,
-                                Stroke::new(1.2_f32, palette.diff_moved_stroke),
-                            );
                         }
                     }
                     seen_first = first_seen.unwrap_or(0);
@@ -1904,6 +1945,8 @@ fn paint_column(
                             &p,
                             text_rect,
                             Color32::TRANSPARENT,
+                            palette.bg_base,
+                            bg,
                             line_no.zip(text),
                             false,
                             applied,
@@ -2039,10 +2082,7 @@ fn paint_column(
                                 );
                                 if bresp.clicked() {
                                     jump_to = Some(
-                                        dv.row_for_line(true, peer.saturating_sub(1))
-                                            .or_else(|| {
-                                                dv.row_for_line(false, peer.saturating_sub(1))
-                                            })
+                                        moved_peer_row(dv, row, peer)
                                             .unwrap_or(peer.saturating_sub(1)),
                                     );
                                 }

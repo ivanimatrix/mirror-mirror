@@ -1358,3 +1358,266 @@ fn cabecera_incluye_contenido_cuando_el_texto_difiere() {
     assert!(!diffs.contains(&"contenido"), "solo EOL: {diffs:?}");
     assert!(diffs.contains(&"saltos de línea"));
 }
+
+/// El ajuste de contraste garantiza lectura AA sobre los tintes de diff y
+/// conserva intactos los colores que ya cumplen el mínimo.
+#[test]
+fn contraste_de_texto_sobre_fondos_diff() {
+    use super::paint_helpers::{composite_over, contrast_ratio, ensure_contrast};
+    use crate::ui::{ThemeMode, ThemePalette};
+
+    let p = ThemePalette::from_mode(ThemeMode::Dark);
+    // Colores representativos de `base16-ocean.dark` (sintaxis PHP/código).
+    let syntax = [
+        Color32::from_rgb(191, 97, 106),
+        Color32::from_rgb(208, 135, 112),
+        Color32::from_rgb(235, 203, 139),
+        Color32::from_rgb(163, 190, 140),
+        Color32::from_rgb(150, 181, 180),
+        Color32::from_rgb(143, 161, 179),
+        Color32::from_rgb(180, 142, 173),
+        Color32::from_rgb(192, 197, 206),
+        p.text_muted,
+    ];
+    for (bg_token, word_token) in [
+        (p.diff_add_bg, p.diff_add_word),
+        (p.diff_del_bg, p.diff_del_word),
+        (p.diff_mod_bg, p.diff_mod_word),
+    ] {
+        let row = composite_over(bg_token, p.bg_base);
+        let word = composite_over(word_token, row);
+        for c in syntax {
+            assert!(
+                contrast_ratio(ensure_contrast(c, row, 4.5), row) >= 4.5,
+                "texto {c:?} sobre fila de diff"
+            );
+            assert!(
+                contrast_ratio(ensure_contrast(c, word, 4.5), word) >= 4.5,
+                "texto {c:?} sobre palabra resaltada"
+            );
+        }
+        assert!(contrast_ratio(ensure_contrast(p.text_muted, row, 4.0), row) >= 4.0);
+    }
+    // Un color que ya contrasta no se altera.
+    let fg = p.text_primary;
+    assert_eq!(ensure_contrast(fg, p.bg_base, 4.5), fg);
+}
+
+/// El conector de un bloque movido debe apuntar a la fila del lado opuesto
+/// (no a la fila homónima del mismo panel) y cubrir todo el bloque si tiene
+/// varias líneas.
+#[test]
+fn conector_movido_apunta_al_lado_y_bloque_correctos() {
+    use super::paint::moved_peer_row;
+
+    let left = "fn main() {\n    let a = 1;\n    let b = 2;\n    println!(\"{a} {b}\");\n    // bloque que se mueve\n\n    let x = \"ALFA\";\n    let y = \"BETA\";\n    let z = \"GAMMA\";\n    println!(\"{x} {y} {z}\");\n}\n";
+    let right = "fn main() {\n    let a = 1;\n    let b = 2;\n    println!(\"{a} {b}\");\n    // bloque que se mueve\n\n    let z = \"GAMMA\";\n    let x = \"ALFA\";\n    let y = \"BETA\";\n    println!(\"{x} {y} {z}\");\n    println!(\"nueva línea\");\n}\n";
+    let d = DiffView::from_texts(left, right, true, true, true);
+    let src = d
+        .rows
+        .iter()
+        .position(|r| r.is_moved && r.l.is_some() && r.r.is_none())
+        .expect("la línea movida debe detectarse");
+    let peer_line = d.rows[src].moved_peer_line.unwrap();
+    let peer = moved_peer_row(&d, src, peer_line).expect("fila destino visible en el modelo");
+    assert_eq!(d.rows[peer].r, Some(peer_line));
+    assert!(d.rows[peer].is_moved && d.rows[peer].l.is_none());
+    // La fila homónima del panel izquierdo no debe ser el destino del enlace.
+    let same_number_on_left = d.row_for_line(true, peer_line - 1).unwrap();
+    assert_ne!(peer, same_number_on_left);
+
+    // Bloque exacto de tres líneas movido en conjunto: cada fila conserva su
+    // offset dentro del bloque destino.
+    let a = "alpha\nbeta\ngamma\nuno\ndos\ntres\n";
+    let b = "uno\ndos\ntres\nalpha\nbeta\ngamma\n";
+    let d = DiffView::from_texts(a, b, true, true, true);
+    let srcs: Vec<usize> = d
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.is_moved && r.l.is_some() && r.r.is_none())
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(srcs.len(), 3, "las tres líneas deben quedar como origen");
+    let first_line = d.rows[srcs[0]].moved_peer_line.unwrap();
+    let last_line = d.rows[srcs[2]].moved_peer_line.unwrap();
+    assert_eq!(last_line, first_line + 2);
+    let p_first = moved_peer_row(&d, srcs[0], first_line).unwrap();
+    let p_last = moved_peer_row(&d, srcs[2], last_line).unwrap();
+    assert_eq!(p_last, p_first + 2);
+    assert_eq!(d.rows[p_last].r, Some(last_line));
+}
+
+/// La geometría del conector se calcula también para filas fuera del viewport
+/// usando el prefijo de alturas, para que bloques largos no pierdan su cinta.
+#[test]
+fn conector_movido_calcula_filas_fuera_del_viewport() {
+    use super::paint::row_screen_span;
+
+    let row_h = 12.0_f32;
+    let row_map: Vec<usize> = (0..40).collect();
+    let offset_at = |i: usize| i as f32 * row_h;
+    // Única fila visible como ancla: fila 10 en y=120 (desplazamiento 0).
+    let row_geo = vec![(10usize, 120.0_f32, 132.0_f32)];
+
+    let (top, bottom) = row_screen_span(10, &row_geo, &row_map, offset_at).unwrap();
+    assert_eq!((top, bottom), (120.0, 132.0));
+
+    // Fila muy posterior (fuera del viewport).
+    let (top, bottom) = row_screen_span(35, &row_geo, &row_map, offset_at).unwrap();
+    assert_eq!(top, 120.0 + 25.0 * row_h);
+    assert_eq!(bottom, top + row_h);
+
+    // Fila anterior al ancla (también fuera del viewport).
+    let (top, bottom) = row_screen_span(3, &row_geo, &row_map, offset_at).unwrap();
+    assert_eq!(top, 120.0 - 7.0 * row_h);
+    assert_eq!(bottom, top + row_h);
+}
+
+/// Un bloque movido grande que solo deja ver el final del origen arriba a la
+/// izquierda y el comienzo del destino abajo a la derecha debe dibujar una
+/// única cinta entre esas dos porciones visibles, no curvas gigantes hacia
+/// filas fuera de pantalla.
+#[test]
+fn conector_movido_grande_termina_en_las_porciones_visibles() {
+    use super::paint::moved_ribbon_spans;
+
+    let mut a = String::new();
+    let mut b = String::new();
+    for i in 1..=30 {
+        a.push_str(&format!(
+            "BLOQUE-B {i:02} texto del segundo bloque extenso\n"
+        ));
+    }
+    for i in 1..=30 {
+        a.push_str(&format!(
+            "BLOQUE-A {i:02} texto del primer bloque extenso\n"
+        ));
+        b.push_str(&format!(
+            "BLOQUE-A {i:02} texto del primer bloque extenso\n"
+        ));
+    }
+    for i in 1..=30 {
+        b.push_str(&format!(
+            "BLOQUE-B {i:02} texto del segundo bloque extenso\n"
+        ));
+    }
+    for i in 1..=10 {
+        let line = format!("BLOQUE-C {i:02} texto estable al final\n");
+        a.push_str(&line);
+        b.push_str(&line);
+    }
+
+    let d = DiffView::from_texts(&a, &b, true, true, true);
+    assert_eq!(d.moved_pairs.len(), 1);
+    let pair = &d.moved_pairs[0];
+    assert_eq!(pair.left, 0..30);
+    assert_eq!(pair.right, 60..90);
+
+    let row_h = 19.0_f32;
+    let row_map: Vec<usize> = (0..d.rows.len()).collect();
+    let offset_at = |i: usize| i as f32 * row_h;
+
+    // Viewport con las filas 27..62 visibles (cola del origen y cabeza del
+    // destino), igual que al hacer scroll en el archivo de prueba.
+    let first_visible = 27usize;
+    let row_geo: Vec<(usize, f32, f32)> = (first_visible..62)
+        .map(|r| {
+            let top = (r - first_visible) as f32 * row_h;
+            (r, top, top + row_h)
+        })
+        .collect();
+    let viewport_bottom = (62 - first_visible) as f32 * row_h;
+    let (left, right) = moved_ribbon_spans(
+        pair.left.clone(),
+        pair.right.clone(),
+        &row_geo,
+        &row_map,
+        offset_at,
+        0.0,
+        viewport_bottom,
+    )
+    .expect("ambos extremos tienen una porción visible");
+
+    // El extremo izquierdo se recorta al inicio del viewport y termina en la
+    // última fila visible del bloque origen; el derecho empieza en la primera
+    // fila visible del destino y se recorta al borde inferior del viewport.
+    assert_eq!(left, (0.0, (30 - first_visible) as f32 * row_h));
+    assert_eq!(right.0, (60 - first_visible) as f32 * row_h);
+    assert_eq!(right.1, viewport_bottom);
+
+    // Si el destino queda completamente fuera del viewport no se inventa una
+    // cinta que salga de pantalla: solo queda la insignia para saltar a él.
+    let row_geo = vec![
+        (27, 0.0, row_h),
+        (28, row_h, 2.0 * row_h),
+        (29, 2.0 * row_h, 3.0 * row_h),
+    ];
+    assert!(moved_ribbon_spans(
+        pair.left.clone(),
+        pair.right.clone(),
+        &row_geo,
+        &row_map,
+        offset_at,
+        0.0,
+        3.0 * row_h,
+    )
+    .is_none());
+}
+
+/// La cinta también funciona si el destino quedó por encima del origen: cada
+/// lado se recorta de forma independiente y conserva su orientación.
+#[test]
+fn conector_movido_grande_con_destino_arriba() {
+    use super::paint::moved_ribbon_spans;
+
+    let mut left = String::new();
+    for i in 1..=10 {
+        left.push_str(&format!("contexto estable numero {i:02}\n"));
+    }
+    left.push_str("BLOQUE-B 01 texto movido\nBLOQUE-B 02 texto movido\nBLOQUE-B 03 texto movido\n");
+    let mut right = String::from(
+        "BLOQUE-B 01 texto movido\nBLOQUE-B 02 texto movido\nBLOQUE-B 03 texto movido\n",
+    );
+    for i in 1..=10 {
+        right.push_str(&format!("contexto estable numero {i:02}\n"));
+    }
+    let d = DiffView::from_texts(&left, &right, true, true, true);
+    assert_eq!(d.moved_pairs.len(), 1);
+    let pair = &d.moved_pairs[0];
+    assert!(
+        pair.right.start < pair.left.start,
+        "el destino está antes que el origen en las filas alineadas: {pair:?}"
+    );
+    let row_h = 10.0_f32;
+    let row_map: Vec<usize> = (0..d.rows.len()).collect();
+    let offset_at = |i: usize| i as f32 * row_h;
+    let row_geo: Vec<(usize, f32, f32)> = (0..d.rows.len())
+        .map(|r| (r, r as f32 * row_h, (r + 1) as f32 * row_h))
+        .collect();
+    let (left, right) = moved_ribbon_spans(
+        pair.left.clone(),
+        pair.right.clone(),
+        &row_geo,
+        &row_map,
+        offset_at,
+        0.0,
+        d.rows.len() as f32 * row_h,
+    )
+    .unwrap();
+    assert_eq!(
+        left,
+        (pair.left.start as f32 * row_h, pair.left.end as f32 * row_h)
+    );
+    assert_eq!(
+        right,
+        (
+            pair.right.start as f32 * row_h,
+            pair.right.end as f32 * row_h
+        )
+    );
+    assert!(
+        right.0 < left.0,
+        "el destino puede estar por encima del origen"
+    );
+}

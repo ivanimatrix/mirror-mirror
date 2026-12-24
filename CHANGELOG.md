@@ -7,6 +7,28 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
 ## [Sin publicar]
 
+## [1.0.4] - 2026-12-24
+
+### Añadido
+
+- **Conectores de bloques movidos para cualquier longitud**: una única cinta morada conecta origen y destino en **Side-by-Side**, recortando cada extremo a su porción visible aunque el bloque supere el viewport o partes queden fuera de pantalla. Si un extremo está oculto, la insignia clicable `[Moved …]` permite saltar a él.
+- **Detección de movimientos difusos largos**: se elimina el límite de 64 líneas y se conserva el desplazamiento exacto de cada fila dentro del bloque; la similitud se corta en cuanto no puede alcanzar el umbral para no penalizar archivos grandes.
+- **Contraste adaptativo en modo oscuro**: el texto con sintaxis, los números de línea, los signos y el texto ajustado con Wrap se adaptan al fondo real de la fila; el resaltado intralínea y la trama de líneas ausentes son más suaves.
+- **Pruebas**: cobertura de contraste oscuro, bloques movidos largos y difusos, cintas parcialmente visibles y movimientos donde el destino queda por encima del origen.
+
+### Cambiado
+
+- **Colores del diff oscuro**: las filas modificadas pasan del ámbar/marrón a un azul frío más agradable; fondos de altas, bajas y modificaciones, resaltado de palabra y marcadores de diferencia se ajustan para no competir con el código.
+- **Geometría de las cintas moradas**: se dibuja una sola cinta por bloque movido y se optimiza su cálculo usando la geometría visible y búsquedas sobre filas ordenadas.
+- La versión pasa a `1.0.4` en `Cargo.toml`, `Cargo.lock` y la metadata de empaquetado.
+
+### Corregido
+
+- Las cintas moradas de bloques movidos grandes ya no se duplican ni dibujan curvas gigantes hacia filas lejanas; terminan en el panel que corresponde y quedan bien definidas al hacer scroll o activar Wrap.
+- Los bloques movidos multilínea enlazan cada fila con su homóloga del bloque opuesto, corrigiendo cintas desalineadas y destinos incorrectos.
+- Los bloques movidos con cambios pequeños y más de 64 líneas vuelven a detectarse.
+- El texto y los marcadores del diff oscuro dejan de perder contraste sobre fondos rojos, verdes y azules.
+
 ## [1.0.3] - 2026-12-23
 
 ### Añadido
