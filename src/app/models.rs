@@ -748,6 +748,9 @@ pub(crate) struct DbgRects {
     pub(crate) context_delete: Option<Rect>,
     pub(crate) search_button: Option<Rect>,
     pub(crate) compare_button: Option<Rect>,
+    /// Campos de ruta de la barra de comparación (izquierda/derecha).
+    pub(crate) path_l: Option<Rect>,
+    pub(crate) path_r: Option<Rect>,
 }
 /// Lo que el usuario pidió en el panel de un lado.
 #[derive(Default)]

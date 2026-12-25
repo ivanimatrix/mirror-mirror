@@ -436,12 +436,32 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(w);
-                        side_panel(ui, true, d, &lref, can_l, busy, &mut out_l, &self.sites);
+                        side_panel(
+                            ui,
+                            true,
+                            tab_id,
+                            d,
+                            &lref,
+                            can_l,
+                            busy,
+                            &mut out_l,
+                            &self.sites,
+                        );
                     });
                     ui.add_space(gut);
                     ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(w);
-                        side_panel(ui, false, d, &rref, can_r, busy, &mut out_r, &self.sites);
+                        side_panel(
+                            ui,
+                            false,
+                            tab_id,
+                            d,
+                            &rref,
+                            can_r,
+                            busy,
+                            &mut out_r,
+                            &self.sites,
+                        );
                     });
                 });
             });
@@ -697,6 +717,13 @@ impl App {
             };
             match ch {
                 FileChange::Local(p) => self.change_file(tab_id, left, local_ref(&p), &ctx),
+                FileChange::Path(text) => {
+                    let cur = if left { &lref } else { &rref };
+                    match ref_from_path_text(cur, &text) {
+                        Ok(new) => self.change_file(tab_id, left, new, &ctx),
+                        Err(e) => self.msg = e,
+                    }
+                }
                 FileChange::Server => {
                     let cur = if left { &lref } else { &rref };
                     self.path_prompt = Some(PathPrompt {

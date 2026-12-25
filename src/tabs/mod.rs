@@ -99,6 +99,51 @@ pub fn local_ref(p: &Path) -> FileRef {
     }
 }
 
+/// Interpreta la ruta escrita a mano en la cabecera de un panel y construye la
+/// nueva referencia. En orígenes no locales admite la ruta completa mostrada
+/// o una ruta relativa a la carpeta del origen (como «Ruta en el servidor…»).
+pub(super) fn ref_from_path_text(cur: &FileRef, text: &str) -> Result<FileRef, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("Escribe la ruta del archivo".into());
+    }
+    match &cur.spec {
+        Spec::Local(_) => {
+            let p = Path::new(text);
+            if p.file_name().is_none() {
+                return Err("La ruta debe incluir un nombre de archivo".into());
+            }
+            let mut f = local_ref(p);
+            f.exists = p.is_file();
+            Ok(f)
+        }
+        other => {
+            let base = other.describe();
+            let base = base.trim_end_matches('/');
+            let rel = match text
+                .strip_prefix(base)
+                .and_then(|rest| rest.strip_prefix('/'))
+            {
+                Some(rest) => rest,
+                None if other.is_remote() && text.contains("://") => {
+                    return Err(
+                        "La ruta debe ser del mismo sitio remoto que el archivo actual".into(),
+                    );
+                }
+                None => text.trim_start_matches('/'),
+            };
+            if rel.is_empty() {
+                return Err("La ruta debe incluir un nombre de archivo".into());
+            }
+            Ok(FileRef {
+                spec: cur.spec.clone(),
+                rel: PathBuf::from(rel),
+                exists: true,
+            })
+        }
+    }
+}
+
 pub struct FileTab {
     pub id: u64,
     pub left: FileRef,
@@ -201,6 +246,8 @@ enum Payload {
 
 enum FileChange {
     Local(PathBuf),
+    /// Ruta escrita a mano en la cabecera del panel.
+    Path(String),
     Server,
     /// Cargar el archivo desde un sitio guardado (índice en `App::sites`).
     Site(usize),

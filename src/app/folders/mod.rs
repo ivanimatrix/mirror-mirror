@@ -19,6 +19,8 @@ impl App {
             self.dbg.toolbar_delete = None;
             self.dbg.context_delete = None;
             self.dbg.search_button = None;
+            self.dbg.path_l = None;
+            self.dbg.path_r = None;
         }
         // Sin comparación todavía, o el usuario acaba de elegir/listar una
         // carpeta (modo árbol): se muestra el listado de cada lado.
@@ -581,92 +583,245 @@ impl App {
     ) {
         let hist_id = egui::Id::new(("ide_path_hist", left));
         let idx_id = egui::Id::new(("ide_path_hist_idx", left));
+        let edit_id = egui::Id::new(("ide_path_edit", left));
         let mut hist: Vec<String> = ui.ctx().data(|d| d.get_temp(hist_id).unwrap_or_default());
         let mut idx: usize = ui.ctx().data(|d| d.get_temp(idx_id).unwrap_or(usize::MAX));
-        let (mut back, mut fwd, mut refresh, mut browse, mut list) =
-            (false, false, false, false, false);
+        let (back, fwd, refresh, mut browse) = (false, false, false, false);
+        let mut reload = false;
         let mut commit: Option<String> = None;
         let remote = {
             let cfg = if left { &self.cfg_l } else { &self.cfg_r };
             cfg.kind != SrcKind::Local
         };
-        egui::Frame::none()
-            .fill(palette.bg_chrome)
-            .stroke(Stroke::new(1.0_f32, palette.border_subtle))
-            .rounding(4.0)
-            .inner_margin(Margin::symmetric(6.0, 3.0))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let can_back = hist.len() >= 2 && (idx == usize::MAX || idx > 0);
-                    let can_fwd = idx != usize::MAX && idx + 1 < hist.len();
-                    if crate::icons::icon_small_button(
-                        ui,
-                        crate::icons::Icon::ArrowL,
-                        "Ruta anterior",
-                        can_back,
-                    )
-                    .clicked()
-                    {
-                        back = true;
-                    }
-                    if crate::icons::icon_small_button(
-                        ui,
-                        crate::icons::Icon::ArrowR,
-                        "Ruta siguiente",
-                        can_fwd,
-                    )
-                    .clicked()
-                    {
-                        fwd = true;
-                    }
-                    if crate::icons::icon_small_button(
-                        ui,
-                        crate::icons::Icon::Sync,
-                        "Refrescar la comparación o el listado",
-                        true,
-                    )
-                    .clicked()
-                    {
-                        refresh = true;
-                    }
-                    let cfg = if left {
-                        &mut self.cfg_l
-                    } else {
-                        &mut self.cfg_r
-                    };
-                    let path = if remote {
-                        &mut cfg.remote_path
-                    } else {
-                        &mut cfg.path
-                    };
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(path)
-                            .font(egui::TextStyle::Monospace)
-                            .desired_width(path_w)
-                            .frame(false)
-                            .hint_text(if remote {
-                                "/ruta/remota"
-                            } else {
-                                "/ruta/local"
-                            }),
-                    );
-                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        commit = Some(path.clone());
-                        list = true;
-                    }
-                    if ui
-                        .button("Examinar…")
-                        .on_hover_text(if remote {
-                            "Explora las carpetas del servidor"
-                        } else {
-                            "Elige una carpeta local"
-                        })
-                        .clicked()
-                    {
-                        browse = true;
-                    }
+        // Get the current path text for autocomplete
+        let path_text = if remote {
+            if left {
+                self.cfg_l.remote_path.clone()
+            } else {
+                self.cfg_r.remote_path.clone()
+            }
+        } else {
+            if left {
+                self.cfg_l.path.clone()
+            } else {
+                self.cfg_r.path.clone()
+            }
+        };
+        // PathEdit state for autocomplete
+        // Include side in source key to distinguish left from right edits
+        let edit_source_key = format!("{}:{}", if left { "l" } else { "r" }, path_text);
+        let edit_start_id = egui::Id::new(("ide_path_start", left));
+        let stored: Option<PathEdit> = ui.data(|d| d.get_temp(edit_id));
+        let mut edit = match stored {
+            Some(e) if e.source == edit_source_key => e,
+            Some(e) => {
+                // Source changed (path changed externally)
+                let mut new_edit = PathEdit::new(edit_source_key.clone());
+                new_edit.text = path_text.clone();
+                new_edit.editing = e.editing;
+                new_edit
+            }
+            None => PathEdit::new(edit_source_key.clone()),
+        };
+        
+        if !edit.editing {
+            let resp = ui.add(
+                egui::Label::new(
+                    RichText::new(elide(&path_text, 48))
+                        .monospace()
+                        .size(11.5)
+                        .color(palette.text_primary),
+                )
+                .truncate()
+                .sense(Sense::click()),
+            );
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+            }
+            if resp.clicked() {
+                edit.editing = true;
+                edit.text = path_text.clone();
+                edit.focus_pending = true;
+                edit.clear_suggestions();
+                // Store the starting value when entering edit mode
+                ui.ctx().data_mut(|d| d.insert_temp(edit_start_id, path_text.clone()));
+            }
+            #[cfg(test)]
+            {
+                if left {
+                    self.dbg.path_l = Some(resp.rect);
+                } else {
+                    self.dbg.path_r = Some(resp.rect);
+                }
+            }
+            ui.data_mut(|d| d.insert_temp(edit_id, edit));
+            return;
+        }
+
+        let ctx = ui.ctx().clone();
+        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+
+        // Sugerencias antes de dibujar el campo para poder aceptar con teclado.
+        let spec = if left {
+            &self.spec_l
+        } else {
+            &self.spec_r
+        };
+        let query_pre = spec
+            .as_ref()
+            .and_then(|s| ensure_path_rows(&mut edit, s, &ctx));
+        let matches_pre = query_pre
+            .as_ref()
+            .map(|q| path_matches(&edit, q))
+            .unwrap_or_default();
+        let mut accepted: Option<String> = None;
+        if !matches_pre.is_empty() {
+            if edit.sel.is_some_and(|i| i >= matches_pre.len()) {
+                edit.sel = None;
+            }
+            let down = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
+            let up = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
+            if down {
+                edit.sel = Some(match edit.sel {
+                    None => 0,
+                    Some(i) => (i + 1) % matches_pre.len(),
                 });
-            });
+            }
+            if up {
+                edit.sel = Some(match edit.sel {
+                    None => matches_pre.len() - 1,
+                    Some(0) => matches_pre.len() - 1,
+                    Some(i) => i - 1,
+                });
+            }
+            let tab = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
+            let enter_selected = edit.sel.is_some()
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+            if tab || enter_selected {
+                let idx = edit.sel.unwrap_or(0).min(matches_pre.len() - 1);
+                accepted = matches_pre.get(idx).map(|s| s.full.clone());
+            }
+        }
+        if let Some(text) = accepted {
+            edit.text = text;
+            edit.sel = None;
+        }
+
+        let cfg = if left { &mut self.cfg_l } else { &mut self.cfg_r };
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut edit.text)
+                .id(edit_id.with("edit"))
+                .font(egui::FontId::monospace(11.5))
+                .text_color(palette.text_primary)
+                .desired_width(path_w)
+                .frame(false)
+                .margin(egui::Margin::symmetric(2.0, 0.0)),
+        );
+        if edit.focus_pending {
+            resp.request_focus();
+            edit.focus_pending = false;
+        }
+        if resp.changed() {
+            edit.sel = None;
+        }
+
+        // Si el texto cambió (tecleo o sugerencia aceptada) refrescar sugerencias.
+        let query = spec
+            .as_ref()
+            .and_then(|s| ensure_path_rows(&mut edit, s, &ctx));
+        let matches = query
+            .as_ref()
+            .map(|q| path_matches(&edit, q))
+            .unwrap_or_default();
+
+        let mut picked = None;
+        if !matches.is_empty() {
+            let pop_w = path_w.clamp(260.0, 480.0);
+            let mut pos = resp.rect.left_bottom() + vec2(0.0, 2.0);
+            let screen = ctx.screen_rect();
+            pos.x = pos.x.min((screen.right() - pop_w - 4.0).max(4.0));
+            picked = show_path_suggestions(
+                &ctx,
+                edit_id.with("sugerencias"),
+                pos,
+                pop_w,
+                &matches,
+                edit.sel,
+                palette,
+            );
+        }
+
+        let mut change = None;
+        if let Some(sug) = picked {
+            edit.text = sug;
+            edit.sel = None;
+            resp.request_focus();
+            ctx.request_repaint();
+        } else if esc {
+            edit.editing = false;
+            edit.text = path_text.clone();
+            edit.clear_suggestions();
+            resp.surrender_focus();
+        }
+
+        // Detect change: compared against the value when editing started
+        let start: String = ui.ctx().data(|d| d.get_temp(edit_start_id).unwrap_or_default());
+        let entered = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let lost_focus = resp.lost_focus();
+        let edited = (entered || lost_focus) && !edit.text.is_empty() && edit.text.trim() != start;
+        if edited {
+            let typed = edit.text.trim().to_string();
+            if !typed.is_empty() && typed != start {
+                change = Some(typed);
+            }
+            if entered {
+                // When Enter is pressed, surrender focus to trigger the change
+                resp.surrender_focus();
+            }
+        }
+
+        if esc || (lost_focus && !edited) {
+            edit.editing = false;
+            edit.text = path_text.clone();
+            edit.clear_suggestions();
+        }
+
+        #[cfg(test)]
+        {
+            if !edit.editing {
+                if left {
+                    self.dbg.path_l = Some(resp.rect);
+                } else {
+                    self.dbg.path_r = Some(resp.rect);
+                }
+            }
+        }
+
+        // Store the updated edit state
+        ui.data_mut(|d| d.insert_temp(edit_id, edit));
+
+        // Update the path in cfg if there's a change
+        if let Some(new_path) = change {
+            if remote {
+                cfg.remote_path = new_path.clone();
+            } else {
+                cfg.path = new_path.clone();
+            }
+            commit = Some(new_path);
+            reload = true;
+        }
+
+        if ui
+            .button("Examinar…")
+            .on_hover_text(if remote {
+                "Explora las carpetas del servidor"
+            } else {
+                "Elige una carpeta local"
+            })
+            .clicked()
+        {
+            browse = true;
+        }
         if back || fwd {
             idx = if back {
                 if idx == usize::MAX {
@@ -688,6 +843,7 @@ impl App {
                 } else {
                     cfg.path = p;
                 }
+                reload = true;
             }
         }
         if let Some(p) = commit {
@@ -703,7 +859,6 @@ impl App {
             d.insert_temp(hist_id, hist);
             d.insert_temp(idx_id, idx);
         });
-        let ctx = ui.ctx().clone();
         if refresh {
             if self.spec_l.is_some() && self.spec_r.is_some() {
                 self.refresh(&ctx);
@@ -724,11 +879,15 @@ impl App {
                 cfg.kind = SrcKind::Local;
                 cfg.site_just_loaded = false;
                 cfg.site_name.clear();
-                self.list_side(left, &ctx);
+                reload = true;
             }
         }
-        if list {
-            self.list_side(left, &ctx);
+        if reload {
+            // Si los dos lados ya son válidos, generar la nueva comparación;
+            // si falta alguno, listar el lado elegido para poder completarlo.
+            if !self.maybe_autocompare(&ctx) {
+                self.list_side(left, &ctx);
+            }
         }
     }
 

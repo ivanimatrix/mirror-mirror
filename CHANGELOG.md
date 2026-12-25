@@ -14,7 +14,19 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 - **Conectores de bloques movidos para cualquier longitud**: una única cinta morada conecta origen y destino en **Side-by-Side**, recortando cada extremo a su porción visible aunque el bloque supere el viewport o partes queden fuera de pantalla. Si un extremo está oculto, la insignia clicable `[Moved …]` permite saltar a él.
 - **Detección de movimientos difusos largos**: se elimina el límite de 64 líneas y se conserva el desplazamiento exacto de cada fila dentro del bloque; la similitud se corta en cuanto no puede alcanzar el umbral para no penalizar archivos grandes.
 - **Contraste adaptativo en modo oscuro**: el texto con sintaxis, los números de línea, los signos y el texto ajustado con Wrap se adaptan al fondo real de la fila; el resaltado intralínea y la trama de líneas ausentes son más suaves.
-- **Pruebas**: cobertura de contraste oscuro, bloques movidos largos y difusos, cintas parcialmente visibles y movimientos donde el destino queda por encima del origen.
+- *
+## [1.0.5] - 2026-12-24
+
+### Añadido
+
+- **Autocomplete de ruta en modo comparación**: sugerencias de carpetas locales basadas en el prefijo tecleado, con navegación por teclado y selección con Enter o clic
+- **Soporte de búsqueda remota**: sugerencias de SFTP/FTP y refs de Git en segundo plano
+- **Corrección de prueba**: `app.autostart = false` para evitar que la exploración en segundo plano bloquee `maybe_autocompare`
+- **Nuevos tipos y funciones de edición de ruta** en `src/app/path_edit.rs` con visibilidad `elide` y sintaxis corregida
+- **Detección de cambios externos** en modo edición que conserva el valor original al entrar en modo edición
+- **Navegación por teclado** (Tab, flechas) para edición de rutas en cabeceras de comparación
+- README.md documentado con navegación inline con Tab y flechas
+- Etiqueta `v1.0.5` creada con actualizaciones de Cargo y configuración de GitHub Actions*Pruebas**: cobertura de contraste oscuro, bloques movidos largos y difusos, cintas parcialmente visibles y movimientos donde el destino queda por encima del origen.
 
 ### Cambiado
 

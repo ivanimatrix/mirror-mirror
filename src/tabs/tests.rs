@@ -269,4 +269,74 @@ mod tests {
         assert!(app.tabs.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn ruta_escrita_a_mano_en_local_actualiza_la_referencia() {
+        let dir = tmpdir("ruta-manual");
+        let pa = dir.join("a.txt");
+        let pb = dir.join("b.txt");
+        std::fs::write(&pa, "uno\n").unwrap();
+        std::fs::write(&pb, "dos\n").unwrap();
+        let cur = FileRef {
+            spec: Spec::Local(dir.clone()),
+            rel: PathBuf::from("a.txt"),
+            exists: true,
+        };
+        let new = ref_from_path_text(&cur, &pb.display().to_string()).unwrap();
+        assert_eq!(new.key(), pb.display().to_string());
+        assert_eq!(new.rel, PathBuf::from("b.txt"));
+        assert!(new.exists, "el archivo existe en disco");
+
+        let missing =
+            ref_from_path_text(&cur, &dir.join("no-existe.txt").display().to_string()).unwrap();
+        assert_eq!(
+            missing.key(),
+            dir.join("no-existe.txt").display().to_string()
+        );
+        assert!(
+            !missing.exists,
+            "una ruta local inexistente se marca como ausente"
+        );
+
+        assert!(ref_from_path_text(&cur, "   ").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ruta_escrita_a_mano_en_remoto_acepta_uri_o_ruta_relativa() {
+        let spec = Spec::Sftp(crate::remote::ConnInfo {
+            host: "servidor".into(),
+            port: 22,
+            user: "usuario".into(),
+            password: String::new(),
+            auth: crate::remote::Auth::Password,
+            key_path: String::new(),
+            passphrase: String::new(),
+            remote_path: "/var/www/sitio".into(),
+            secure: false,
+        });
+        let cur = FileRef {
+            spec: spec.clone(),
+            rel: PathBuf::from("tramites/listado.php"),
+            exists: true,
+        };
+        let base = spec.describe();
+        let base = base.trim_end_matches('/');
+
+        let full = ref_from_path_text(&cur, &format!("{base}/tramites/otro.php")).unwrap();
+        assert_eq!(full.rel, PathBuf::from("tramites/otro.php"));
+        assert!(full.spec == spec);
+
+        let relative = ref_from_path_text(&cur, "tramites/otro.php").unwrap();
+        assert_eq!(relative.rel, PathBuf::from("tramites/otro.php"));
+
+        let with_slash = ref_from_path_text(&cur, "/tramites/otro.php").unwrap();
+        assert_eq!(with_slash.rel, PathBuf::from("tramites/otro.php"));
+
+        assert!(
+            ref_from_path_text(&cur, "sftp://otro@servidor:22/tramites/otro.php").is_err(),
+            "no debe aceptar una URI de otro sitio"
+        );
+        assert!(ref_from_path_text(&cur, base).is_err());
+    }
 }

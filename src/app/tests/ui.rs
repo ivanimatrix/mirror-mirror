@@ -246,6 +246,96 @@ fn listado_de_arbol_expande_carpetas_antes_de_comparar() {
 }
 
 #[test]
+fn cambiar_ruta_en_comparacion_relanza_comparacion() {
+    use super::egui;
+    use crate::remote::Spec;
+    use egui::Modifiers;
+
+    let base = tempfile::tempdir().expect("carpeta temporal");
+    let l1 = base.path().join("l1");
+    let l2 = base.path().join("l2");
+    let r = base.path().join("r");
+    for d in [&l1, &l2, &r] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(l1.join("a.txt"), "uno\n").unwrap();
+    std::fs::write(r.join("a.txt"), "uno\n").unwrap();
+    std::fs::write(l2.join("b.txt"), "dos\n").unwrap();
+    std::fs::write(r.join("b.txt"), "distinto\n").unwrap();
+
+    let m = || Some(Meta::default());
+    let mut app = super::App::new();
+    app.autostart = false;
+    app.cfg_l.path = l1.display().to_string();
+    app.cfg_r.path = r.display().to_string();
+    app.spec_l = Some(Spec::Local(l1.clone()));
+    app.spec_r = Some(Spec::Local(r.clone()));
+    app.entries = vec![entry("a.txt", false, m(), m(), Status::Same)];
+
+    let ctx = egui::Context::default();
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    let field = app
+        .dbg
+        .path_l
+        .expect("no se dibujó el campo de ruta izquierdo");
+    ui_click(&mut app, &ctx, field.center(), false, false, false);
+
+    // Escribir otra ruta a mano y confirmar con Enter.
+    app.cfg_l.path = l2.display().to_string();
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    ui_render(
+        &mut app,
+        &ctx,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        }],
+        Modifiers::default(),
+        false,
+    );
+
+    eprintln!(
+        "DBG scanning={} tree_mode={} msg={} l={:?} r={:?} spec_l={:?}",
+        app.scanning,
+        app.tree_mode,
+        app.msg,
+        app.cfg_l.path,
+        app.cfg_r.path,
+        app.spec_l.as_ref().map(|s| s.describe())
+    );
+    assert!(
+        app.scanning,
+        "al cambiar la ruta a mano debe lanzar la nueva comparación"
+    );
+    assert!(
+        !app.tree_mode,
+        "no debe quedarse en el listado de árbol tras confirmar la ruta"
+    );
+    assert!(
+        app.pending
+            .as_ref()
+            .is_some_and(|(l, _)| *l == Spec::Local(l2.clone())),
+        "la nueva comparación debe usar la carpeta recién escrita"
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.scanning && std::time::Instant::now() < deadline {
+        app.poll(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app.poll(&ctx);
+    assert!(!app.scanning, "la comparación debe terminar: {}", app.msg);
+    assert!(app.spec_l.as_ref() == Some(&Spec::Local(l2)));
+    assert!(
+        app.entries.iter().any(|e| e.rel == PathBuf::from("b.txt")),
+        "la tabla debe mostrar el contenido de la nueva carpeta"
+    );
+}
+
+#[test]
 fn ui_ventana_de_ayuda() {
     use super::egui;
     let mut app = super::App::new();

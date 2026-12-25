@@ -12,6 +12,7 @@
   <a href="https://github.com/ivanimatrix/mirror-mirror/releases/latest">
     <img alt="Última versión" src="https://img.shields.io/github/v/release/ivanimatrix/mirror-mirror?label=Release&sort=semver">
   </a>
+  <img alt="Versión" src="https://img.shields.io/github/v/tag/ivanimatrix/mirror-mirror?label=Version&sort=semver">
   <a href="https://github.com/ivanimatrix/mirror-mirror/blob/main/LICENSE">
     <img alt="Licencia MIT" src="https://img.shields.io/badge/Licencia-MIT-blue.svg">
   </a>
@@ -270,7 +271,7 @@ Las carpetas se expanden y contraen con el icono de carpeta (cerrada/abierta) o 
 
 - **Doble clic** en un archivo de la lista abre su comparación en una pestaña nueva, también mientras la comparación de carpetas sigue verificando el contenido; la pestaña **Carpetas** siempre queda disponible para seguir abriendo más. Cierra una pestaña con la **×** o con clic central. Si tiene cambios sin guardar, te avisa.
 - **Comparar archivos…** (junto a «Comparar») abre dos archivos cualesquiera sin comparar carpetas.
-- **Cambiar archivo** (arriba de cada lado) carga otro archivo en ese lado. Para un servidor, también puedes escribir una ruta relativa a la carpeta remota de la conexión.
+- **Cambiar archivo** (arriba de cada lado) carga otro archivo en ese lado. También puedes hacer clic directamente en la ruta de la cabecera y escribir otra ruta a mano (Enter o clic fuera para aplicarla; Esc para cancelar). Mientras escribes se muestran sugerencias de los archivos y carpetas del directorio; puedes elegirlas con clic, con **Tab** o con las flechas **↑/↓** y **Enter**. Para un servidor, acepta la ruta completa mostrada o una ruta relativa a la carpeta remota de la conexión.
 - **Buscar** (Ctrl+F) e **Ir a línea** (Ctrl+G) están en el panel de cada lado y actúan sobre ese archivo. Como las filas de los dos archivos están alineadas, al saltar a una coincidencia o a una línea el otro archivo se desplaza a la fila asociada. **F3** y **Mayús+F3** recorren las coincidencias; Ctrl+F, Ctrl+G y F3 actúan sobre el último lado en el que hiciste clic.
 - Las opciones comunes (deshacer/rehacer, ver, navegar entre diferencias, igualar saltos de línea) están arriba; las de cada archivo (guardar, buscar, ir a línea, pasar las líneas elegidas, copiar el otro archivo, metadatos) en su panel.
 - **Vistas y opciones del diff**: la barra de la pestaña permite elegir **Side-by-Side**, **Unified** o **Inline**, activar **Fold Unchanged**, **Show Whitespace**, **Detect Moved** y cambiar el algoritmo (**Histogram**, **Myers**, **Patience**). **Wrap** ajusta las líneas largas y recalcula las cintas de bloques movidos.
