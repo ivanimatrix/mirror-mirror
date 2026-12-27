@@ -84,7 +84,9 @@ pub(crate) fn ui_primary_button(
 /// usen las vistas del motor de bases de datos).
 pub(crate) use crate::ui::{ide_modal_footer, show_ide_modal};
 
-/// Panel de un lado. Devuelve eventos para listar, navegar, etc.
+/// Panel de conexión de un lado: desplegable «Lugares» y, en orígenes
+/// remotos, los campos de conexión. El campo de ruta de cada panel vive
+/// únicamente en la barra dual de rutas de la vista de carpetas.
 pub(crate) fn source_panel(
     ui: &mut Ui,
     id: &str,
@@ -92,8 +94,6 @@ pub(crate) fn source_panel(
     c: &mut SourceCfg,
     sites: &[Profile],
 ) -> SideEvent {
-    let mut list = false;
-    let mut browse = false;
     let mut site: Option<usize> = None;
     let mut local_folder = false;
 
@@ -134,8 +134,6 @@ pub(crate) fn source_panel(
     // SIN mostrar el panel simplificado (evita que el panel quede en estado inconsistente)
     if let Some(i) = site {
         return SideEvent {
-            list,
-            browse,
             site: Some(i),
             local_folder,
         };
@@ -144,59 +142,26 @@ pub(crate) fn source_panel(
     // Si se seleccionó "Este equipo", abrir diálogo de carpeta local
     if local_folder {
         return SideEvent {
-            list: false,
-            browse: false,
             site: None,
             local_folder: true,
         };
     }
 
     // ── Panel simplificado cuando site_just_loaded es true ─────────────────
-    // Muestra solo: "Sitio cargado: <nombre>", ruta remota, y botones Listar/Navegar
-    // Solo se muestra si no hay intentos de cambio de sitio pendientes
-    if c.site_just_loaded {
-        ui.add_space(4.0);
-        // Mostrar nombre del sitio cargado como etiqueta
+    // El campo de ruta y los botones de listar/navegar están en la barra de
+    // rutas; aquí solo se identifica el sitio cargado.
+    if c.kind == SrcKind::Local {
+        if c.site_just_loaded {
+            c.site_just_loaded = false;
+            c.site_name.clear();
+        }
+    } else if c.site_just_loaded {
+        ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Sitio cargado:").weak());
             ui.label(RichText::new(&c.site_name).strong());
         });
-        ui.horizontal(|ui| {
-            ui.label("Ruta remota");
-            let w = (ui.available_width() - 190.0).max(80.0);
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut c.remote_path)
-                    .desired_width(w)
-                    .hint_text("/var/www  (vacío = carpeta de inicio)"),
-            );
-            // Enter en la ruta remota lista esa carpeta (igual que el botón «Listar»).
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                list = true;
-            }
-            if ui
-                .button("Listar")
-                .on_hover_text("Se conecta y muestra el contenido de la carpeta remota")
-                .clicked()
-            {
-                list = true;
-            }
-            if ui
-                .button("Navegar…")
-                .on_hover_text(
-                    "Explora las carpetas del servidor y elige la ruta que quieres cargar",
-                )
-                .clicked()
-            {
-                browse = true;
-            }
-        });
-        // Preservar local_folder del ComboBox (para "Este equipo")
-        return SideEvent {
-            list,
-            browse,
-            site: None,
-            local_folder,
-        };
+        return SideEvent::default();
     }
 
     // ── Panel para sitio remoto (SFTP/FTP) ────────────────────────────────
@@ -295,37 +260,6 @@ pub(crate) fn source_panel(
                 );
         }
 
-        // Ruta remota + Listar + Navegar
-        ui.horizontal(|ui| {
-            ui.label("Ruta remota");
-            let w = (ui.available_width() - 190.0).max(80.0);
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut c.remote_path)
-                    .desired_width(w)
-                    .hint_text("/var/www  (vacío = carpeta de inicio)"),
-            );
-            // Enter en la ruta remota lista esa carpeta (igual que el botón «Listar»).
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                list = true;
-            }
-            if ui
-                .button("Listar")
-                .on_hover_text("Se conecta y muestra el contenido de la carpeta remota")
-                .clicked()
-            {
-                list = true;
-            }
-            if ui
-                .button("Navegar…")
-                .on_hover_text(
-                    "Explora las carpetas del servidor y elige la ruta que quieres cargar",
-                )
-                .clicked()
-            {
-                browse = true;
-            }
-        });
-
         if c.kind == SrcKind::Ftp {
             ui.checkbox(&mut c.secure, "FTPS (TLS explícito)")
                 .on_hover_text(
@@ -339,39 +273,9 @@ pub(crate) fn source_panel(
                 );
             }
         }
-    } else {
-        // ── Modo Local: campo de ruta con botón Examinar a la derecha ──
-        // Asegurarnos de que site_just_loaded esté desactivado en modo Local
-        if c.site_just_loaded {
-            c.site_just_loaded = false;
-            c.site_name.clear();
-        }
-        ui.horizontal(|ui| {
-            // Campo de ruta: ocupa el espacio disponible (egui lo expande naturalmente)
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut c.path)
-                    .hint_text("Ruta de la carpeta local (Enter para ver su contenido)"),
-            );
-            if resp.lost_focus() && !c.path.trim().is_empty() {
-                list = true;
-            }
-            // Botón Examinar: egui lo coloca inmediatamente después del campo de texto,
-            // quedando alineado a la derecha sin solaparse
-            if ui.button("Examinar…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                    c.path = p.display().to_string();
-                    list = true;
-                }
-            }
-        });
     }
 
-    SideEvent {
-        list,
-        browse,
-        site: None,
-        local_folder: false,
-    }
+    SideEvent::default()
 }
 /// Tarjeta de información de git de un lado. Devuelve la acción pulsada, si hay.
 pub(crate) fn git_card(

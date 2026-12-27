@@ -336,6 +336,319 @@ fn cambiar_ruta_en_comparacion_relanza_comparacion() {
 }
 
 #[test]
+fn sugerencias_de_carpeta_con_enter_relanzan_ambos_lados() {
+    use super::egui;
+    use crate::remote::Spec;
+    use egui::{Event, Key, Modifiers};
+
+    let base = tempfile::tempdir().expect("carpeta temporal");
+    let l1 = base.path().join("l1");
+    let l2 = base.path().join("l2");
+    let r1 = base.path().join("r1");
+    let r2 = base.path().join("r2");
+    for d in [&l1, &l2, &r1, &r2] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(l1.join("a.txt"), "uno\n").unwrap();
+    std::fs::write(r1.join("a.txt"), "uno\n").unwrap();
+    std::fs::write(l2.join("b.txt"), "dos\n").unwrap();
+    std::fs::write(r2.join("b.txt"), "tres\n").unwrap();
+    // Archivo que no debe aparecer como sugerencia en el campo de carpetas.
+    std::fs::write(base.path().join("l2-archivo.txt"), "x").unwrap();
+
+    let mut app = super::App::new();
+    app.autostart = false;
+    app.cfg_l.path = l1.display().to_string();
+    app.cfg_r.path = r1.display().to_string();
+    app.spec_l = Some(Spec::Local(l1.clone()));
+    app.spec_r = Some(Spec::Local(r1.clone()));
+    app.entries = vec![entry(
+        "a.txt",
+        false,
+        Some(Meta::default()),
+        Some(Meta::default()),
+        Status::Same,
+    )];
+
+    let ctx = egui::Context::default();
+    super::install_fonts(&ctx);
+
+    // Sustituye el texto del campo activo y confirma con Enter.
+    let type_path = |app: &mut super::App, text: String| {
+        let mods = Modifiers {
+            command: true,
+            ctrl: true,
+            ..Default::default()
+        };
+        ui_render(
+            app,
+            &ctx,
+            vec![Event::Key {
+                key: Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: mods,
+            }],
+            mods,
+            false,
+        );
+        ui_render(
+            app,
+            &ctx,
+            vec![Event::Text(text)],
+            Modifiers::default(),
+            false,
+        );
+        // Un fotograma para pintar y autoseleccionar la sugerencia.
+        ui_render(app, &ctx, vec![], Modifiers::default(), false);
+        ui_render(
+            app,
+            &ctx,
+            vec![Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            }],
+            Modifiers::default(),
+            false,
+        );
+    };
+
+    // Lado izquierdo.
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    let field = app.dbg.path_l.expect("campo izquierdo");
+    ui_click(&mut app, &ctx, field.center(), false, false, false);
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    let prefix = format!("{}{}l2", base.path().display(), std::path::MAIN_SEPARATOR);
+    type_path(&mut app, prefix);
+    assert!(app.scanning, "Enter en sugerencia izquierda debe relanzar");
+    assert!(
+        app.pending
+            .as_ref()
+            .is_some_and(|(l, _)| l == &Spec::Local(l2.clone())),
+        "debe comparar la carpeta sugerida izquierda"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.scanning && std::time::Instant::now() < deadline {
+        app.poll(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app.poll(&ctx);
+    assert!(!app.scanning, "termina comparación izquierda: {}", app.msg);
+    assert!(app
+        .entries
+        .iter()
+        .any(|e| e.rel.as_path() == std::path::Path::new("b.txt")));
+
+    // Lado derecho.
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    let field = app.dbg.path_r.expect("campo derecho");
+    ui_click(&mut app, &ctx, field.center(), false, false, false);
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    let prefix = format!("{}{}r2", base.path().display(), std::path::MAIN_SEPARATOR);
+    type_path(&mut app, prefix);
+    assert!(app.scanning, "Enter en sugerencia derecha debe relanzar");
+    assert!(
+        app.pending
+            .as_ref()
+            .is_some_and(|(_, r)| r == &Spec::Local(r2.clone())),
+        "debe comparar la carpeta sugerida derecha"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.scanning && std::time::Instant::now() < deadline {
+        app.poll(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app.poll(&ctx);
+    assert!(!app.scanning, "termina comparación derecha: {}", app.msg);
+    assert!(
+        app.entries
+            .iter()
+            .any(|e| e.rel.as_path() == std::path::Path::new("b.txt")
+                && e.status == Status::Different)
+    );
+}
+
+#[test]
+fn sugerencias_de_carpeta_con_click_relanzan_ambos_lados() {
+    use super::egui;
+    use crate::remote::Spec;
+    use egui::{Event, Key, Modifiers};
+
+    let base = tempfile::tempdir().expect("carpeta temporal");
+    let l1 = base.path().join("l1");
+    let l2 = base.path().join("l2");
+    let r1 = base.path().join("r1");
+    let r2 = base.path().join("r2");
+    for d in [&l1, &l2, &r1, &r2] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(l1.join("a.txt"), "uno\n").unwrap();
+    std::fs::write(r1.join("a.txt"), "uno\n").unwrap();
+    std::fs::write(l2.join("b.txt"), "dos\n").unwrap();
+    std::fs::write(r2.join("b.txt"), "tres\n").unwrap();
+    // Un archivo con el mismo prefijo no debe ocupar una fila de sugerencias.
+    std::fs::write(base.path().join("l2-archivo.txt"), "x").unwrap();
+
+    let mut app = super::App::new();
+    app.autostart = false;
+    app.cfg_l.path = l1.display().to_string();
+    app.cfg_r.path = r1.display().to_string();
+    app.spec_l = Some(Spec::Local(l1.clone()));
+    app.spec_r = Some(Spec::Local(r1.clone()));
+    app.entries = vec![entry(
+        "a.txt",
+        false,
+        Some(Meta::default()),
+        Some(Meta::default()),
+        Status::Same,
+    )];
+
+    let ctx = egui::Context::default();
+    super::install_fonts(&ctx);
+
+    let write_path = |app: &mut super::App, text: String| {
+        let mods = Modifiers {
+            command: true,
+            ctrl: true,
+            ..Default::default()
+        };
+        ui_render(
+            app,
+            &ctx,
+            vec![Event::Key {
+                key: Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: mods,
+            }],
+            mods,
+            false,
+        );
+        ui_render(
+            app,
+            &ctx,
+            vec![Event::Text(text)],
+            Modifiers::default(),
+            false,
+        );
+        // Pinta el desplegable y deja que el campo reciba el foco.
+        ui_render(app, &ctx, vec![], Modifiers::default(), false);
+        ui_render(app, &ctx, vec![], Modifiers::default(), false);
+    };
+
+    let click_first_suggestion = |app: &mut super::App, left: bool| {
+        let rect = if left {
+            app.dbg.path_l.expect("campo izquierdo")
+        } else {
+            app.dbg.path_r.expect("campo derecho")
+        };
+        // El desplegable se abre debajo del campo; la primera fila queda a
+        // unos 18 px del borde inferior con la tipografía de pruebas.
+        let pos = egui::pos2(rect.left() + 30.0, rect.bottom() + 18.0);
+        ui_click(app, &ctx, pos, false, false, false);
+    };
+    let wait_scan = |app: &mut super::App| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.scanning && std::time::Instant::now() < deadline {
+            app.poll(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        app.poll(&ctx);
+    };
+
+    // Lado izquierdo.
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    let field = app.dbg.path_l.expect("campo izquierdo");
+    ui_click(&mut app, &ctx, field.center(), false, false, false);
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    write_path(
+        &mut app,
+        format!("{}{}l2", base.path().display(), std::path::MAIN_SEPARATOR),
+    );
+    click_first_suggestion(&mut app, true);
+    assert!(app.scanning, "clic en sugerencia izquierda debe relanzar");
+    assert!(
+        app.pending
+            .as_ref()
+            .is_some_and(|(l, _)| l == &Spec::Local(l2.clone())),
+        "debe comparar la carpeta sugerida izquierda"
+    );
+    wait_scan(&mut app);
+    assert!(!app.scanning, "termina comparación izquierda: {}", app.msg);
+
+    // Lado derecho.
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    let field = app.dbg.path_r.expect("campo derecho");
+    ui_click(&mut app, &ctx, field.center(), false, false, false);
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    write_path(
+        &mut app,
+        format!("{}{}r2", base.path().display(), std::path::MAIN_SEPARATOR),
+    );
+    click_first_suggestion(&mut app, false);
+    assert!(app.scanning, "clic en sugerencia derecha debe relanzar");
+    assert!(
+        app.pending
+            .as_ref()
+            .is_some_and(|(_, r)| r == &Spec::Local(r2.clone())),
+        "debe comparar la carpeta sugerida derecha"
+    );
+    wait_scan(&mut app);
+    assert!(!app.scanning, "termina comparación derecha: {}", app.msg);
+    assert!(
+        app.entries
+            .iter()
+            .any(|e| e.rel.as_path() == std::path::Path::new("b.txt")
+                && e.status == Status::Different),
+        "la tabla debe reflejar la nueva carpeta derecha"
+    );
+}
+
+#[test]
+fn barra_de_rutas_unica_y_ancha_en_todos_los_estados() {
+    use super::egui;
+    use egui::Modifiers;
+
+    let mut app = super::App::new();
+    app.cfg_l.path = "/home/usuario/proyectos/izquierda".into();
+    app.cfg_r.path = "/home/usuario/proyectos/derecha".into();
+
+    let ctx = egui::Context::default();
+    // Sin comparación (el formulario aún muestra el modo árbol) la barra de
+    // rutas es el único campo por panel y ocupa el ancho disponible.
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    let l = app
+        .dbg
+        .path_l
+        .expect("la barra de rutas debe estar visible sin comparación");
+    let r = app
+        .dbg
+        .path_r
+        .expect("la barra de rutas derecha debe estar visible sin comparación");
+    assert!(
+        l.width() > 380.0 && r.width() > 380.0,
+        "los campos de ruta deben aprovechar el ancho de su panel (izq={}, der={})",
+        l.width(),
+        r.width()
+    );
+    assert!(
+        l.right() < r.left(),
+        "los campos de ruta izquierdo y derecho no deben solaparse"
+    );
+
+    // También sigue visible mientras se muestra el listado en modo árbol.
+    app.tree_mode = true;
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    assert!(app.dbg.path_l.is_some());
+    assert!(app.dbg.path_r.is_some());
+}
+
+#[test]
 fn ui_ventana_de_ayuda() {
     use super::egui;
     let mut app = super::App::new();

@@ -7,6 +7,19 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
 ## [Sin publicar]
 
+## [1.0.6] - 2026-12-27
+
+### Añadido
+
+- **Autocompletado de carpetas en una única barra de ruta por panel**: sugerencias exclusivamente de carpetas, locales o remotas, con navegación por teclado (`Tab`, `↑`/`↓`), selección con clic o `Enter` y ruta alineada a la izquierda. Al elegir una carpeta se lista o se relanza la comparación al instante.
+- **Historial, refresco y exploración en la barra de ruta**: las flechas `←`/`→` recorren el historial, `↻` refresca el listado o la comparación y `Examinar…` abre el selector local o el explorador remoto.
+
+### Cambiado
+
+- **Panel de cada lado simplificado**: se eliminan los campos de ruta duplicados y los botones `Listar`, `Navegar…` y `Examinar…` del panel superior; el desplegable **Lugares** y las credenciales remotas quedan conectados a la barra de ruta retenida.
+- **Barra de rutas más ancha y siempre visible**: ocupa todo el ancho disponible de cada lado y se muestra también antes de comparar y en modo árbol.
+- La versión pasa a `1.0.6` en `Cargo.toml`, `Cargo.lock` y la metadata de empaquetado.
+
 ## [1.0.4] - 2026-12-24
 
 ### Añadido

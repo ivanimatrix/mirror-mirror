@@ -31,7 +31,7 @@ impl App {
         }
         if needs_pw {
             self.msg = format!(
-                "Sitio «{}» cargado: escribe la contraseña y pulsa «Listar»",
+                "Sitio «{}» cargado: escribe la contraseña y pulsa Refrescar en la barra de ruta",
                 site.name
             );
             return;

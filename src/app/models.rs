@@ -42,7 +42,7 @@ pub(crate) struct SourceCfg {
     /// Guardar la contraseña en el llavero del sistema junto con la sesión.
     pub(crate) remember_pw: bool,
     /// Se pone en true cuando se carga un sitio desde el desplegable; el panel
-    /// se simplifica para mostrar solo Ruta remota + Listar + Navegar.
+    /// se simplifica para mostrar solo el nombre del sitio cargado.
     pub(crate) site_just_loaded: bool,
     /// Nombre del sitio cargado (para mostrarlo en la etiqueta).
     pub(crate) site_name: String,
@@ -755,11 +755,7 @@ pub(crate) struct DbgRects {
 /// Lo que el usuario pidió en el panel de un lado.
 #[derive(Default)]
 pub(crate) struct SideEvent {
-    /// Listar el contenido de la carpeta.
-    pub(crate) list: bool,
-    /// Abrir el explorador de carpetas del sitio remoto.
-    pub(crate) browse: bool,
-    /// Cargar el sitio guardado con ese número (deprecated, se usa browse).
+    /// Cargar el sitio guardado con ese número.
     pub(crate) site: Option<usize>,
     /// Abrir el diálogo de carpeta local ("Este equipo").
     pub(crate) local_folder: bool,

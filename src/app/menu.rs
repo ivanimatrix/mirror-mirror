@@ -45,23 +45,15 @@ impl App {
             });
         }
         {
-            // Un sitio guardado se carga y lista; al elegir una carpeta se lista de inmediato.
+            // Un sitio guardado se carga y lista; «Este equipo» elige una
+            // carpeta local. El campo de ruta editable y «Examinar…» están en
+            // la barra dual de rutas de la vista de carpetas.
             let ctx = ui.ctx().clone();
             if let Some(i) = ev_l.site {
                 self.apply_site(true, i, &ctx);
-            } else if ev_l.list && !self.maybe_autocompare(&ctx) {
-                self.list_side(true, &ctx);
             }
             if let Some(i) = ev_r.site {
                 self.apply_site(false, i, &ctx);
-            } else if ev_r.list && !self.maybe_autocompare(&ctx) {
-                self.list_side(false, &ctx);
-            }
-            if ev_l.browse {
-                self.open_remote_browse(true, &ctx);
-            }
-            if ev_r.browse {
-                self.open_remote_browse(false, &ctx);
             }
             // Manejar "Este equipo" - abrir diálogo de carpeta local.
             // Al elegir carpeta, si ambos lados son válidos, se compara solo.

@@ -22,32 +22,22 @@ impl App {
             self.dbg.path_l = None;
             self.dbg.path_r = None;
         }
-        // Sin comparación todavía, o el usuario acaba de elegir/listar una
-        // carpeta (modo árbol): se muestra el listado de cada lado.
-        if self.entries.is_empty() || self.tree_mode {
-            self.tree_panes(ui);
-            return;
-        }
-
         let palette = crate::ui::ThemePalette::from_mode(self.theme_mode);
         let density = crate::ui::DensityMetrics::from_mode(self.density_mode);
-        let state_id = egui::Id::new("ide_folders_view_state");
-        let mut vstate: FoldersViewState =
-            ui.ctx().data(|d| d.get_temp(state_id).unwrap_or_default());
 
         // ── Barra de rutas dual: botón de intercambio centrado respecto al
-        // ancho de la ventana, con cada campo a su lado ──
+        // ancho de la ventana, con cada campo a su lado. Es el único campo de
+        // ruta por panel, en todos los estados de la vista de carpetas ──
         let mut swap = false;
         let gap = ui.spacing().item_spacing.x;
-        let side_w = ((ui.available_width() - 18.0 - gap * 2.0) / 2.0).max(200.0);
-        let path_w = (side_w - 170.0).clamp(120.0, 380.0);
-        let bar_h = 28.0;
+        let side_w = ((ui.available_width() - 18.0 - gap * 2.0) / 2.0).max(240.0);
+        let bar_h = 30.0;
         ui.horizontal(|ui| {
             ui.allocate_ui_with_layout(
                 vec2(side_w, bar_h),
-                Layout::right_to_left(Align::Center),
+                Layout::left_to_right(Align::Center),
                 |ui| {
-                    self.path_bar_side(ui, true, &palette, path_w);
+                    self.path_bar_side(ui, true, &palette, side_w);
                 },
             );
             if crate::icons::icon_small_button(
@@ -64,13 +54,24 @@ impl App {
                 vec2(side_w, bar_h),
                 Layout::left_to_right(Align::Center),
                 |ui| {
-                    self.path_bar_side(ui, false, &palette, path_w);
+                    self.path_bar_side(ui, false, &palette, side_w);
                 },
             );
         });
         if swap {
             self.swap_sides();
         }
+
+        // Sin comparación todavía, o el usuario acaba de elegir/listar una
+        // carpeta (modo árbol): se muestra el listado de cada lado.
+        if self.entries.is_empty() || self.tree_mode {
+            self.tree_panes(ui);
+            return;
+        }
+
+        let state_id = egui::Id::new("ide_folders_view_state");
+        let mut vstate: FoldersViewState =
+            ui.ctx().data(|d| d.get_temp(state_id).unwrap_or_default());
 
         // ── Barra de herramientas: debajo de los campos de ruta cargados ──
         self.ide_toolbar(ui);
@@ -573,261 +574,365 @@ impl App {
     }
 
     /// Un lado de la barra de rutas dual: historial `[←]` `[→]` `[↻]`, ruta
-    /// monoespaciada sobre `bg_chrome` y botón «Examinar…» (local o remoto).
+    /// monoespaciada sobre `bg_chrome`, sugerencias de carpetas al editar y
+    /// botón «Examinar…» (local o remoto).
     fn path_bar_side(
         &mut self,
         ui: &mut Ui,
         left: bool,
         palette: &crate::ui::ThemePalette,
-        path_w: f32,
+        bar_w: f32,
     ) {
         let hist_id = egui::Id::new(("ide_path_hist", left));
         let idx_id = egui::Id::new(("ide_path_hist_idx", left));
         let edit_id = egui::Id::new(("ide_path_edit", left));
         let mut hist: Vec<String> = ui.ctx().data(|d| d.get_temp(hist_id).unwrap_or_default());
         let mut idx: usize = ui.ctx().data(|d| d.get_temp(idx_id).unwrap_or(usize::MAX));
-        let (back, fwd, refresh, mut browse) = (false, false, false, false);
+        let (mut back, mut fwd, mut refresh, mut browse) = (false, false, false, false);
         let mut reload = false;
-        let mut commit: Option<String> = None;
+
         let remote = {
             let cfg = if left { &self.cfg_l } else { &self.cfg_r };
             cfg.kind != SrcKind::Local
         };
-        // Get the current path text for autocomplete
         let path_text = if remote {
             if left {
                 self.cfg_l.remote_path.clone()
             } else {
                 self.cfg_r.remote_path.clone()
             }
+        } else if left {
+            self.cfg_l.path.clone()
         } else {
-            if left {
-                self.cfg_l.path.clone()
-            } else {
-                self.cfg_r.path.clone()
-            }
+            self.cfg_r.path.clone()
         };
-        // PathEdit state for autocomplete
-        // Include side in source key to distinguish left from right edits
-        let edit_source_key = format!("{}:{}", if left { "l" } else { "r" }, path_text);
-        let edit_start_id = egui::Id::new(("ide_path_start", left));
+        // El autocompletado se guía por el origen que se está editando en el
+        // formulario (local aunque la comparación anterior fuera git/remota).
+        let spec = if remote {
+            let cfg = if left { &self.cfg_l } else { &self.cfg_r };
+            cfg.to_spec().ok().or_else(|| {
+                let previous = if left {
+                    self.spec_l.clone()
+                } else {
+                    self.spec_r.clone()
+                };
+                previous.filter(|s| s.is_remote())
+            })
+        } else {
+            Some(Spec::Local(PathBuf::new()))
+        };
+
+        // El estado del campo se conserva entre fotogramas. Si la ruta
+        // confirmada cambió desde fuera, se reinicia el borrador; si había una
+        // edición activa se mantiene (p. ej. un cambio de cfg en pruebas).
         let stored: Option<PathEdit> = ui.data(|d| d.get_temp(edit_id));
         let mut edit = match stored {
-            Some(e) if e.source == edit_source_key => e,
+            Some(e) if e.source == path_text => e,
             Some(e) => {
-                // Source changed (path changed externally)
-                let mut new_edit = PathEdit::new(edit_source_key.clone());
-                new_edit.text = path_text.clone();
-                new_edit.editing = e.editing;
-                new_edit
-            }
-            None => PathEdit::new(edit_source_key.clone()),
-        };
-        
-        if !edit.editing {
-            let resp = ui.add(
-                egui::Label::new(
-                    RichText::new(elide(&path_text, 48))
-                        .monospace()
-                        .size(11.5)
-                        .color(palette.text_primary),
-                )
-                .truncate()
-                .sense(Sense::click()),
-            );
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
-            }
-            if resp.clicked() {
-                edit.editing = true;
-                edit.text = path_text.clone();
-                edit.focus_pending = true;
-                edit.clear_suggestions();
-                // Store the starting value when entering edit mode
-                ui.ctx().data_mut(|d| d.insert_temp(edit_start_id, path_text.clone()));
-            }
-            #[cfg(test)]
-            {
-                if left {
-                    self.dbg.path_l = Some(resp.rect);
-                } else {
-                    self.dbg.path_r = Some(resp.rect);
+                let mut next = PathEdit::new(path_text.clone());
+                if e.editing {
+                    next.editing = true;
+                    next.start = e.start;
+                    next.focus_pending = e.focus_pending;
                 }
+                next
             }
-            ui.data_mut(|d| d.insert_temp(edit_id, edit));
-            return;
+            None => PathEdit::new(path_text.clone()),
+        };
+        if !edit.editing && edit.text != path_text {
+            edit.text = path_text.clone();
         }
 
         let ctx = ui.ctx().clone();
-        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut commit: Option<String> = None;
+        let can_back = hist.len() >= 2 && (idx == usize::MAX || idx > 0);
+        let can_fwd = idx != usize::MAX && idx + 1 < hist.len();
 
-        // Sugerencias antes de dibujar el campo para poder aceptar con teclado.
-        let spec = if left {
-            &self.spec_l
-        } else {
-            &self.spec_r
-        };
-        let query_pre = spec
-            .as_ref()
-            .and_then(|s| ensure_path_rows(&mut edit, s, &ctx));
-        let matches_pre = query_pre
-            .as_ref()
-            .map(|q| path_matches(&edit, q))
-            .unwrap_or_default();
-        let mut accepted: Option<String> = None;
-        if !matches_pre.is_empty() {
-            if edit.sel.is_some_and(|i| i >= matches_pre.len()) {
-                edit.sel = None;
-            }
-            let down = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
-            let up = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
-            if down {
-                edit.sel = Some(match edit.sel {
-                    None => 0,
-                    Some(i) => (i + 1) % matches_pre.len(),
+        egui::Frame::none()
+            .fill(palette.bg_chrome)
+            .stroke(Stroke::new(1.0_f32, palette.border_subtle))
+            .rounding(4.0)
+            .inner_margin(Margin::symmetric(6.0, 3.0))
+            .show(ui, |ui| {
+                ui.set_width((bar_w - 12.0).max(120.0));
+                ui.horizontal(|ui| {
+                    if crate::icons::icon_small_button(
+                        ui,
+                        crate::icons::Icon::ArrowL,
+                        "Ruta anterior",
+                        can_back,
+                    )
+                    .clicked()
+                    {
+                        back = true;
+                    }
+                    if crate::icons::icon_small_button(
+                        ui,
+                        crate::icons::Icon::ArrowR,
+                        "Ruta siguiente",
+                        can_fwd,
+                    )
+                    .clicked()
+                    {
+                        fwd = true;
+                    }
+                    if crate::icons::icon_small_button(
+                        ui,
+                        crate::icons::Icon::Sync,
+                        "Refrescar la comparación o el listado",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        refresh = true;
+                    }
+
+                    // El campo de ruta ocupa todo el ancho restante tras los
+                    // botones de historial y «Examinar…».
+                    let examinar_w = 88.0;
+                    let path_w =
+                        (ui.available_width() - examinar_w - ui.spacing().item_spacing.x).max(60.0);
+
+                    if !edit.editing {
+                        // Texto alineado a la izquierda dentro de todo el
+                        // ancho del campo, con la zona completa clicable.
+                        let (rect, resp) = ui.allocate_exact_size(
+                            vec2(path_w, ui.spacing().interact_size.y),
+                            Sense::click(),
+                        );
+                        let galley = ui.painter().layout_no_wrap(
+                            elide(&path_text, 48),
+                            egui::FontId::monospace(11.5),
+                            palette.text_primary,
+                        );
+                        let text_pos =
+                            pos2(rect.left() + 2.0, rect.center().y - galley.size().y / 2.0);
+                        ui.painter().with_clip_rect(rect).galley(
+                            text_pos,
+                            galley,
+                            palette.text_primary,
+                        );
+                        let resp = resp
+                            .on_hover_text("Haz clic para editar la ruta y ver carpetas sugeridas");
+                        if resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+                        }
+                        if resp.clicked() {
+                            edit.editing = true;
+                            edit.text = path_text.clone();
+                            edit.start = path_text.clone();
+                            edit.focus_pending = true;
+                            edit.clear_suggestions();
+                            ui.ctx().request_repaint();
+                        }
+                        #[cfg(test)]
+                        {
+                            if left {
+                                self.dbg.path_l = Some(resp.rect);
+                            } else {
+                                self.dbg.path_r = Some(resp.rect);
+                            }
+                        }
+                    } else {
+                        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+
+                        // Sugerencias antes de dibujar el campo para poder
+                        // aceptar con teclado la sugerencia resaltada o la
+                        // primera completada.
+                        let query_pre = spec
+                            .as_ref()
+                            .and_then(|s| ensure_folder_path_rows(&mut edit, s, &ctx));
+                        let matches_pre = query_pre
+                            .as_ref()
+                            .map(|q| path_matches(&edit, q))
+                            .unwrap_or_default();
+                        let mut accepted: Option<String> = None;
+                        if !matches_pre.is_empty() {
+                            if edit.sel.is_none_or(|i| i >= matches_pre.len()) {
+                                edit.sel =
+                                    if query_pre.as_ref().is_some_and(|q| !q.prefix.is_empty()) {
+                                        Some(0)
+                                    } else {
+                                        None
+                                    };
+                            }
+                            let down = ui.input_mut(|i| {
+                                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+                            });
+                            let up = ui.input_mut(|i| {
+                                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
+                            });
+                            if down {
+                                edit.sel = Some(match edit.sel {
+                                    None => 0,
+                                    Some(i) => (i + 1) % matches_pre.len(),
+                                });
+                            }
+                            if up {
+                                edit.sel = Some(match edit.sel {
+                                    None => matches_pre.len() - 1,
+                                    Some(0) => matches_pre.len() - 1,
+                                    Some(i) => i - 1,
+                                });
+                            }
+                            if let Some(sel) = edit.sel {
+                                let enter = ui.input_mut(|i| {
+                                    i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                                });
+                                let tab = ui.input_mut(|i| {
+                                    i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)
+                                });
+                                if enter || tab {
+                                    let idx = sel.min(matches_pre.len() - 1);
+                                    accepted = matches_pre.get(idx).map(|sug| sug.full.clone());
+                                }
+                            }
+                        }
+                        if let Some(text) = accepted.as_ref() {
+                            edit.text = text.clone();
+                            edit.sel = None;
+                        }
+
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut edit.text)
+                                .id(edit_id.with("edit"))
+                                .font(egui::FontId::monospace(11.5))
+                                .text_color(palette.text_primary)
+                                .horizontal_align(Align::LEFT)
+                                .desired_width(path_w)
+                                .frame(false)
+                                .margin(egui::Margin::symmetric(2.0, 0.0))
+                                .hint_text(if remote {
+                                    "/ruta/remota"
+                                } else {
+                                    "/ruta/local"
+                                }),
+                        );
+                        if edit.focus_pending {
+                            resp.request_focus();
+                            edit.focus_pending = false;
+                        }
+                        if resp.changed() {
+                            edit.sel = None;
+                        }
+                        #[cfg(test)]
+                        {
+                            if left {
+                                self.dbg.path_l = Some(resp.rect);
+                            } else {
+                                self.dbg.path_r = Some(resp.rect);
+                            }
+                        }
+
+                        // Si el texto cambió (tecleo o sugerencia aceptada)
+                        // refrescar las sugerencias del directorio actual; si
+                        // no, reutilizar las ya calculadas en este fotograma.
+                        let (query, matches) = if accepted.is_some() || esc {
+                            (None, Vec::new())
+                        } else if resp.changed() {
+                            let query = spec
+                                .as_ref()
+                                .and_then(|s| ensure_folder_path_rows(&mut edit, s, &ctx));
+                            let matches = query
+                                .as_ref()
+                                .map(|q| path_matches(&edit, q))
+                                .unwrap_or_default();
+                            (query, matches)
+                        } else {
+                            (query_pre, matches_pre)
+                        };
+                        if matches.is_empty() {
+                            edit.sel = None;
+                        } else if edit.sel.is_none_or(|i| i >= matches.len()) {
+                            edit.sel = if query.as_ref().is_some_and(|q| !q.prefix.is_empty()) {
+                                Some(0)
+                            } else {
+                                None
+                            };
+                        }
+
+                        let (picked, pointer_over_popup) = if matches.is_empty() {
+                            (None, false)
+                        } else {
+                            let pop_w = path_w.clamp(260.0, 480.0);
+                            let mut pos = resp.rect.left_bottom() + vec2(0.0, 2.0);
+                            let screen = ctx.screen_rect();
+                            pos.x = pos.x.min((screen.right() - pop_w - 4.0).max(4.0));
+                            let outcome = show_path_suggestions_ext(
+                                &ctx,
+                                edit_id.with("sugerencias"),
+                                pos,
+                                pop_w,
+                                &matches,
+                                edit.sel,
+                                palette,
+                            );
+                            (outcome.picked, outcome.pointer_over)
+                        };
+
+                        if let Some(sug) = accepted.or(picked) {
+                            // Elegir una sugerencia (clic o Enter) confirma
+                            // la carpeta y relanza la comparación.
+                            commit = Some(sug.clone());
+                            edit.text = sug;
+                            edit.editing = false;
+                            edit.clear_suggestions();
+                            resp.surrender_focus();
+                        } else if esc {
+                            edit.editing = false;
+                            edit.text = path_text.clone();
+                            edit.clear_suggestions();
+                            resp.surrender_focus();
+                        } else {
+                            let entered = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            // Al pulsar una sugerencia, el TextEdit pierde el
+                            // foco antes de que llegue el clic; no hay que
+                            // cerrar la edición todavía.
+                            let lost_focus = resp.lost_focus() && !pointer_over_popup;
+                            if entered || lost_focus {
+                                let typed = edit.text.trim().to_string();
+                                if !typed.is_empty() && typed != edit.start {
+                                    commit = Some(typed);
+                                    edit.editing = false;
+                                    edit.clear_suggestions();
+                                    resp.surrender_focus();
+                                } else {
+                                    edit.editing = false;
+                                    edit.text = path_text.clone();
+                                    edit.clear_suggestions();
+                                    if entered {
+                                        resp.surrender_focus();
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if ui
+                        .add_sized(
+                            vec2(examinar_w, ui.spacing().interact_size.y),
+                            egui::Button::new("Examinar…"),
+                        )
+                        .on_hover_text(if remote {
+                            "Explora las carpetas del servidor"
+                        } else {
+                            "Elige una carpeta local"
+                        })
+                        .clicked()
+                    {
+                        browse = true;
+                    }
                 });
-            }
-            if up {
-                edit.sel = Some(match edit.sel {
-                    None => matches_pre.len() - 1,
-                    Some(0) => matches_pre.len() - 1,
-                    Some(i) => i - 1,
-                });
-            }
-            let tab = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
-            let enter_selected = edit.sel.is_some()
-                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-            if tab || enter_selected {
-                let idx = edit.sel.unwrap_or(0).min(matches_pre.len() - 1);
-                accepted = matches_pre.get(idx).map(|s| s.full.clone());
-            }
-        }
-        if let Some(text) = accepted {
-            edit.text = text;
-            edit.sel = None;
-        }
+            });
 
-        let cfg = if left { &mut self.cfg_l } else { &mut self.cfg_r };
-        let resp = ui.add(
-            egui::TextEdit::singleline(&mut edit.text)
-                .id(edit_id.with("edit"))
-                .font(egui::FontId::monospace(11.5))
-                .text_color(palette.text_primary)
-                .desired_width(path_w)
-                .frame(false)
-                .margin(egui::Margin::symmetric(2.0, 0.0)),
-        );
-        if edit.focus_pending {
-            resp.request_focus();
-            edit.focus_pending = false;
-        }
-        if resp.changed() {
-            edit.sel = None;
-        }
-
-        // Si el texto cambió (tecleo o sugerencia aceptada) refrescar sugerencias.
-        let query = spec
-            .as_ref()
-            .and_then(|s| ensure_path_rows(&mut edit, s, &ctx));
-        let matches = query
-            .as_ref()
-            .map(|q| path_matches(&edit, q))
-            .unwrap_or_default();
-
-        let mut picked = None;
-        if !matches.is_empty() {
-            let pop_w = path_w.clamp(260.0, 480.0);
-            let mut pos = resp.rect.left_bottom() + vec2(0.0, 2.0);
-            let screen = ctx.screen_rect();
-            pos.x = pos.x.min((screen.right() - pop_w - 4.0).max(4.0));
-            picked = show_path_suggestions(
-                &ctx,
-                edit_id.with("sugerencias"),
-                pos,
-                pop_w,
-                &matches,
-                edit.sel,
-                palette,
-            );
-        }
-
-        let mut change = None;
-        if let Some(sug) = picked {
-            edit.text = sug;
-            edit.sel = None;
-            resp.request_focus();
-            ctx.request_repaint();
-        } else if esc {
-            edit.editing = false;
-            edit.text = path_text.clone();
-            edit.clear_suggestions();
-            resp.surrender_focus();
-        }
-
-        // Detect change: compared against the value when editing started
-        let start: String = ui.ctx().data(|d| d.get_temp(edit_start_id).unwrap_or_default());
-        let entered = ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let lost_focus = resp.lost_focus();
-        let edited = (entered || lost_focus) && !edit.text.is_empty() && edit.text.trim() != start;
-        if edited {
-            let typed = edit.text.trim().to_string();
-            if !typed.is_empty() && typed != start {
-                change = Some(typed);
-            }
-            if entered {
-                // When Enter is pressed, surrender focus to trigger the change
-                resp.surrender_focus();
-            }
-        }
-
-        if esc || (lost_focus && !edited) {
-            edit.editing = false;
-            edit.text = path_text.clone();
-            edit.clear_suggestions();
-        }
-
-        #[cfg(test)]
-        {
-            if !edit.editing {
-                if left {
-                    self.dbg.path_l = Some(resp.rect);
-                } else {
-                    self.dbg.path_r = Some(resp.rect);
-                }
-            }
-        }
-
-        // Store the updated edit state
         ui.data_mut(|d| d.insert_temp(edit_id, edit));
 
-        // Update the path in cfg if there's a change
-        if let Some(new_path) = change {
-            if remote {
-                cfg.remote_path = new_path.clone();
-            } else {
-                cfg.path = new_path.clone();
-            }
-            commit = Some(new_path);
-            reload = true;
-        }
-
-        if ui
-            .button("Examinar…")
-            .on_hover_text(if remote {
-                "Explora las carpetas del servidor"
-            } else {
-                "Elige una carpeta local"
-            })
-            .clicked()
-        {
-            browse = true;
-        }
         if back || fwd {
             idx = if back {
                 if idx == usize::MAX {
-                    hist.len() - 2
+                    hist.len().saturating_sub(2)
                 } else {
-                    idx - 1
+                    idx.saturating_sub(1)
                 }
             } else {
                 idx + 1
@@ -846,19 +951,34 @@ impl App {
                 reload = true;
             }
         }
-        if let Some(p) = commit {
-            if idx != usize::MAX {
-                hist.truncate(idx + 1);
+        if let Some(raw) = commit {
+            let p = normalize_folder_path(&raw);
+            if !p.is_empty() {
+                let cfg = if left {
+                    &mut self.cfg_l
+                } else {
+                    &mut self.cfg_r
+                };
+                if remote {
+                    cfg.remote_path = p.clone();
+                } else {
+                    cfg.path = p.clone();
+                }
+                if idx != usize::MAX {
+                    hist.truncate(idx + 1);
+                }
+                if hist.last().map(String::as_str) != Some(p.as_str()) {
+                    hist.push(p);
+                }
+                idx = usize::MAX;
+                reload = true;
             }
-            if hist.last().map(String::as_str) != Some(p.as_str()) {
-                hist.push(p);
-            }
-            idx = usize::MAX;
         }
         ui.ctx().data_mut(|d| {
             d.insert_temp(hist_id, hist);
             d.insert_temp(idx_id, idx);
         });
+
         if refresh {
             if self.spec_l.is_some() && self.spec_r.is_some() {
                 self.refresh(&ctx);
@@ -883,9 +1003,15 @@ impl App {
             }
         }
         if reload {
-            // Si los dos lados ya son válidos, generar la nueva comparación;
-            // si falta alguno, listar el lado elegido para poder completarlo.
-            if !self.maybe_autocompare(&ctx) {
+            // Si los dos lados son válidos se relanza la comparación (o se
+            // refresca si la ruta elegida es la misma); si falta alguno se
+            // lista el lado editado para poder completar la pareja.
+            let both_valid = self.cfg_l.to_spec().is_ok() && self.cfg_r.to_spec().is_ok();
+            if both_valid {
+                if !self.maybe_autocompare(&ctx) {
+                    self.refresh(&ctx);
+                }
+            } else if !self.maybe_autocompare(&ctx) {
                 self.list_side(left, &ctx);
             }
         }
@@ -1111,6 +1237,28 @@ impl Default for FoldersViewState {
             query: String::new(),
         }
     }
+}
+
+/// Normaliza la ruta escrita en el campo de carpeta: quita espacios y
+/// separadores finales (salvo en la raíz) para no duplicar el historial ni
+/// comparar rutas equivalentes como distintas.
+fn normalize_folder_path(raw: &str) -> String {
+    let t = raw.trim();
+    let bytes = t.as_bytes();
+    let mut end = bytes.len();
+    while end > 1 {
+        let last = bytes[end - 1];
+        let is_sep = last == b'/' || (cfg!(windows) && last == b'\\');
+        if !is_sep {
+            break;
+        }
+        // Conservar la raíz de una unidad de Windows («C:\\»).
+        if cfg!(windows) && end == 3 && bytes[1] == b':' {
+            break;
+        }
+        end -= 1;
+    }
+    t[..end].to_string()
 }
 
 mod rows;
