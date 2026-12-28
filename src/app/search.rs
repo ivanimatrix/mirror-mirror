@@ -27,7 +27,7 @@ impl App {
         type Matcher = Box<dyn Fn(&str, &str) -> bool>;
         let matcher: Matcher = if use_regex {
             let pattern = if exact {
-                format!("^(?:{raw})$")
+                format!("^(?:{raw})$", raw = raw)
             } else {
                 raw.to_string()
             };
@@ -38,7 +38,7 @@ impl App {
                 Ok(re) => {
                     Box::new(move |name: &str, full: &str| re.is_match(name) || re.is_match(full))
                 }
-                Err(e) => return (Vec::new(), Some(format!("Expresión regular inválida: {e}"))),
+                Err(e) => return (Vec::new(), Some(crate::trf!("Expresión regular inválida: {e}", e = e))),
             }
         } else {
             let q = raw.to_lowercase();
@@ -147,6 +147,6 @@ impl App {
                 }
             }
         }
-        self.msg = format!("Encontrado: {}", m.rel.display());
+        self.msg = crate::trf!("Encontrado: {}", _0 = m.rel.display());
     }
 }

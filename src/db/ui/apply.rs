@@ -45,17 +45,17 @@ impl ApplyPrompt {
             ctx,
             &palette,
             "db-apply-modal",
-            "Aplicar cambios estructurales",
+            crate::i18n::tr("Aplicar cambios estructurales"),
             egui::vec2(820.0, 600.0),
             &mut open,
             |ui| {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
-                    "Esta acción modificará la base de datos destino.",
+                    crate::i18n::tr("Esta acción modificará la base de datos destino."),
                 );
                 ui.label(
                     RichText::new(
-                        "Puedes cancelar entre sentencias; el estado final se informará según el motor.",
+                        crate::i18n::tr("Puedes cancelar entre sentencias; el estado final se informará según el motor."),
                     )
                     .weak()
                     .size(10.5),
@@ -65,35 +65,29 @@ impl ApplyPrompt {
                     .num_columns(2)
                     .spacing([12.0, 5.0])
                     .show(ui, |ui| {
-                        ui.label("Tabla");
+                        ui.label(crate::i18n::tr("Tabla"));
                         ui.label(RichText::new(&self.table).strong());
                         ui.end_row();
-                        ui.label("Origen");
+                        ui.label(crate::i18n::tr("Origen"));
                         ui.label(&self.source_label);
                         ui.end_row();
-                        ui.label("Dirección");
+                        ui.label(crate::i18n::tr("Dirección"));
                         ui.label(self.direction.label());
                         ui.end_row();
-                        ui.label("Destino");
+                        ui.label(crate::i18n::tr("Destino"));
                         ui.label(&self.target_label);
                         ui.end_row();
-                        ui.label("Sentencias");
+                        ui.label(crate::i18n::tr("Sentencias"));
                         ui.label(self.statements.to_string());
                         ui.end_row();
-                        ui.label("Riesgo");
-                        ui.label(format!(
-                            "{} no destructiva(s), {} potencialmente destructiva(s), {} destructiva(s), {} manual(es)",
-                            self.risk.safe,
-                            self.risk.potentially_destructive,
-                            self.risk.destructive,
-                            self.risk.unsupported
-                        ));
+                        ui.label(crate::i18n::tr("Riesgo"));
+                        ui.label(crate::trf!("{} no destructiva(s), {} potencialmente destructiva(s), {} destructiva(s), {} manual(es)", _0 = self.risk.safe, _1 = self.risk.potentially_destructive, _2 = self.risk.destructive, _3 = self.risk.unsupported));
                         ui.end_row();
                     });
                 if self.target.engine == DbEngine::MySql {
                     ui.label(
                         RichText::new(
-                            "MySQL: las sentencias DDL pueden provocar commits implícitos; no se afirmará rollback sin verificarlo.",
+                            crate::i18n::tr("MySQL: las sentencias DDL pueden provocar commits implícitos; no se afirmará rollback sin verificarlo."),
                         )
                         .weak()
                         .size(10.5),
@@ -101,7 +95,7 @@ impl ApplyPrompt {
                 } else {
                     ui.label(
                         RichText::new(
-                            "Se ejecuta en una transacción; si falla, se intenta ROLLBACK y se informa si se pudo verificar.",
+                            crate::i18n::tr("Se ejecuta en una transacción; si falla, se intenta ROLLBACK y se informa si se pudo verificar."),
                         )
                         .weak()
                         .size(10.5),
@@ -133,12 +127,12 @@ impl ApplyPrompt {
                                         ui.selectable_value(
                                             &mut self.show_sql,
                                             true,
-                                            RichText::new("SQL exacto").strong().size(10.5),
+                                            RichText::new(crate::i18n::tr("SQL exacto")).strong().size(10.5),
                                         );
                                         ui.selectable_value(
                                             &mut self.show_sql,
                                             false,
-                                            RichText::new("Resultado esperado").strong().size(10.5),
+                                            RichText::new(crate::i18n::tr("Resultado esperado")).strong().size(10.5),
                                         );
                                     });
                                     ui.add_space(4.0);
@@ -173,10 +167,7 @@ impl ApplyPrompt {
                                 .inner_margin(egui::Margin::symmetric(8.0, 6.0))
                                 .show(ui, |ui| {
                                     ui.label(
-                                        RichText::new(format!(
-                                            "RIESGOS Y ADVERTENCIAS ({})",
-                                            self.review.len() + self.warnings.len()
-                                        ))
+                                        RichText::new(crate::trf!("RIESGOS Y ADVERTENCIAS ({})", _0 = self.review.len() + self.warnings.len()))
                                         .strong()
                                         .size(10.5)
                                         .color(accent),
@@ -191,16 +182,16 @@ impl ApplyPrompt {
                                         )
                                         .show(ui, |ui| {
                                             if self.review.is_empty() && self.warnings.is_empty() {
-                                                ui.label(RichText::new("Sin advertencias.").weak());
+                                                ui.label(RichText::new(crate::i18n::tr("Sin advertencias.")).weak());
                                             } else {
                                                 for item in &self.review {
                                                     ui.label(
-                                                        RichText::new(format!("- {item}"))
+                                                        RichText::new(format!("- {item}", item = item))
                                                             .color(ui.visuals().warn_fg_color),
                                                     );
                                                 }
                                                 for warning in &self.warnings {
-                                                    ui.label(format!("- {warning}"));
+                                                    ui.label(format!("- {warning}", warning = warning));
                                                 }
                                             }
                                         });
@@ -214,9 +205,9 @@ impl ApplyPrompt {
                     let can_dry =
                         self.dry_task.is_none() && self.target.engine != DbEngine::MySql;
                     if ui
-                        .add_enabled(can_dry, egui::Button::new("Dry run"))
+                        .add_enabled(can_dry, egui::Button::new(crate::i18n::tr("Dry run")))
                         .on_hover_text(
-                            "Ejecuta el script en una transacción y la revierte para comprobar que es válido.",
+                            crate::i18n::tr("Ejecuta el script en una transacción y la revierte para comprobar que es válido."),
                         )
                         .clicked()
                     {
@@ -224,13 +215,13 @@ impl ApplyPrompt {
                     }
                     if self.dry_task.is_some() {
                         ui.spinner();
-                        ui.label(RichText::new("Ejecutando dry run…").weak());
+                        ui.label(RichText::new(crate::i18n::tr("Ejecutando dry run…")).weak());
                     }
                 });
                 if self.target.engine == DbEngine::MySql {
                     ui.label(
                         RichText::new(
-                            "Dry run no disponible para MySQL: el DDL provoca commits implícitos.",
+                            crate::i18n::tr("Dry run no disponible para MySQL: el DDL provoca commits implícitos."),
                         )
                         .weak()
                         .size(10.5),
@@ -244,7 +235,7 @@ impl ApplyPrompt {
                         Err(error) => {
                             ui.colored_label(
                                 ui.visuals().error_fg_color,
-                                format!("Dry run falló: {error}"),
+                                crate::trf!("Dry run falló: {error}", error = error),
                             );
                         }
                     }
@@ -252,13 +243,13 @@ impl ApplyPrompt {
                 if self.requires_destructive {
                     ui.checkbox(
                         &mut self.destructive_confirm,
-                        "Autorizo las operaciones destructivas marcadas arriba",
+                        crate::i18n::tr("Autorizo las operaciones destructivas marcadas arriba"),
                     );
                 }
                 if self.risk.unsupported > 0 {
                     ui.label(
                         RichText::new(
-                            "Las operaciones manuales no se ejecutan: revísalas y aplícalas aparte.",
+                            crate::i18n::tr("Las operaciones manuales no se ejecutan: revísalas y aplícalas aparte."),
                         )
                         .weak()
                         .size(10.5),
@@ -267,13 +258,13 @@ impl ApplyPrompt {
                 ui.add_space(2.0);
                 ui.checkbox(
                     &mut self.confirm,
-                    "Entiendo que se aplicarán cambios en la base de datos destino",
+                    crate::i18n::tr("Entiendo que se aplicarán cambios en la base de datos destino"),
                 );
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let apply = egui::Button::new(
-                            RichText::new("Aplicar cambios")
+                            RichText::new(crate::i18n::tr("Aplicar cambios"))
                                 .strong()
                                 .color(egui::Color32::WHITE),
                         )
@@ -286,7 +277,7 @@ impl ApplyPrompt {
                         {
                             action = ApplyAction::Apply;
                         }
-                        if ui.button("Cancelar").clicked() {
+                        if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                             action = ApplyAction::Cancel;
                         }
                     });
@@ -303,7 +294,7 @@ impl ApplyPrompt {
 impl DbUiState {
     pub(super) fn prepare_apply(&mut self, direction: SyncDirection) {
         let Some(table) = self.selected_table.clone() else {
-            self.error = Some("Selecciona una tabla.".to_string());
+            self.error = Some(crate::i18n::tr("Selecciona una tabla.").to_string());
             return;
         };
         match self.build_apply_prompt(&table, direction) {
@@ -327,19 +318,19 @@ impl DbUiState {
             .left
             .meta
             .as_ref()
-            .ok_or_else(|| "Falta el esquema izquierdo.".to_string())?;
+            .ok_or_else(|| crate::i18n::tr("Falta el esquema izquierdo.").to_string())?;
         let right = self
             .right
             .meta
             .as_ref()
-            .ok_or_else(|| "Falta el esquema derecho.".to_string())?;
+            .ok_or_else(|| crate::i18n::tr("Falta el esquema derecho.").to_string())?;
         let (source, target) = match direction {
             SyncDirection::LeftToRight => (table_meta(left, table), table_meta(right, table)),
             SyncDirection::RightToLeft => (table_meta(right, table), table_meta(left, table)),
         };
         let plan = plan_ddl(&source, &target).map_err(|error| error.to_string())?;
         if plan.is_empty() {
-            return Err("No hay cambios estructurales que aplicar en esta tabla.".to_string());
+            return Err(crate::i18n::tr("No hay cambios estructurales que aplicar en esta tabla.").to_string());
         }
         let target_side = match direction {
             SyncDirection::LeftToRight => Side::Right,
@@ -347,15 +338,10 @@ impl DbUiState {
         };
         let target_form = &self.side_ref(target_side).form;
         if !target_form.is_ready() {
-            return Err("La conexión destino no está configurada.".to_string());
+            return Err(crate::i18n::tr("La conexión destino no está configurada.").to_string());
         }
         let target_profile = target_form.to_profile()?;
-        let target_label = format!(
-            "{} | {}.{}",
-            target_profile.engine.name(),
-            target.schema,
-            table
-        );
+        let target_label = format!("{} | {}.{}", target_profile.engine.name(), target.schema, table);
         let source_label = format!("{} | {}.{}", source.engine.name(), source.schema, table);
         let status = self
             .left
@@ -373,7 +359,7 @@ impl DbUiState {
         let mut warnings = plan.warnings;
         warnings.insert(
             0,
-            "Revisa el SQL: los cambios pueden eliminar columnas, índices o datos.".to_string(),
+            crate::i18n::tr("Revisa el SQL: los cambios pueden eliminar columnas, índices o datos.").to_string(),
         );
         let drops_table = matches!(
             (status, direction),
@@ -383,7 +369,7 @@ impl DbUiState {
         if drops_table {
             warnings.insert(
                 0,
-                format!("La tabla '{table}' solo existe en el destino y se eliminará."),
+                crate::trf!("La tabla '{table}' solo existe en el destino y se eliminará.", table = table),
             );
         }
         let expected_ddl = match direction {
@@ -391,7 +377,7 @@ impl DbUiState {
             SyncDirection::RightToLeft => right.tables.get(table),
         }
         .map(|table| table.canonical_ddl())
-        .unwrap_or_else(|| "-- La tabla se eliminará del destino.".to_string());
+        .unwrap_or_else(|| crate::i18n::tr("-- La tabla se eliminará del destino.").to_string());
         Ok(ApplyPrompt {
             table: table.to_string(),
             direction,
@@ -460,7 +446,7 @@ impl DbUiState {
         let cancel = CancellationToken::new();
         self.running = true;
         self.error = None;
-        self.status = "Ejecutando dry run…".to_string();
+        self.status = crate::i18n::tr("Ejecutando dry run…").to_string();
         self.cancel = Some(cancel.clone());
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -492,7 +478,7 @@ impl DbUiState {
         self.apply_prompt = None;
         self.running = true;
         self.error = None;
-        self.status = format!("Aplicando cambios en '{table}' ({})…", direction.label());
+        self.status = crate::trf!("Aplicando cambios en '{table}' ({})…", table = table, _0 = direction.label());
         let cancel = CancellationToken::new();
         let task = self.next_task();
         self.apply_task = Some(task);
@@ -515,7 +501,7 @@ impl DbUiState {
 
     pub(super) fn generate_script(&mut self, ctx: &egui::Context, include_dml: bool) {
         let (Some(left), Some(right)) = (self.left.meta.as_ref(), self.right.meta.as_ref()) else {
-            self.error = Some("Faltan los esquemas comparados.".to_string());
+            self.error = Some(crate::i18n::tr("Faltan los esquemas comparados.").to_string());
             return;
         };
         let left = left.clone();
@@ -536,7 +522,7 @@ impl DbUiState {
         let ctx = ctx.clone();
         self.running = true;
         self.error = None;
-        self.status = "Generando script SQL…".to_string();
+        self.status = crate::i18n::tr("Generando script SQL…").to_string();
         std::thread::spawn(move || {
             let result = generate_script_file(
                 &handle,
@@ -606,7 +592,7 @@ pub(super) async fn dry_run_ddl(
     let pool = DbPool::connect_write(&target, &cancel).await?;
     pool.execute_dry_run(&script, &cancel).await?;
     drop(pool);
-    Ok("Dry run correcto: los cambios se revirtieron y no se guardó nada.".to_string())
+    Ok(crate::i18n::tr("Dry run correcto: los cambios se revirtieron y no se guardó nada.").to_string())
 }
 
 pub(super) async fn apply_ddl(

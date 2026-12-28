@@ -19,9 +19,9 @@ pub(crate) enum SrcKind {
 }
 pub(crate) fn auth_name(a: Auth) -> &'static str {
     match a {
-        Auth::Password => "Contraseña",
-        Auth::Key => "Clave privada",
-        Auth::Agent => "Agente SSH",
+        Auth::Password => crate::i18n::tr("Contraseña"),
+        Auth::Key => crate::i18n::tr("Clave privada"),
+        Auth::Agent => crate::i18n::tr("Agente SSH"),
     }
 }
 /// Datos que el usuario escribe para un lado. Las credenciales solo viven en memoria.
@@ -73,18 +73,18 @@ impl SourceCfg {
             return if p.is_dir() {
                 Ok(Spec::Local(p))
             } else {
-                Err("la ruta local no es una carpeta existente".into())
+                Err(crate::i18n::tr("la ruta local no es una carpeta existente").into())
             };
         }
         let host = self.host.trim().to_string();
         if host.is_empty() {
-            return Err("falta el host".into());
+            return Err(crate::i18n::tr("falta el host").into());
         }
         let port: u16 = self
             .port
             .trim()
             .parse()
-            .map_err(|_| "puerto inválido".to_string())?;
+            .map_err(|_| crate::i18n::tr("puerto inválido").to_string())?;
         let info = ConnInfo {
             host,
             port,
@@ -190,13 +190,10 @@ impl SourceCfg {
                 None
             }
             Ok(None) => Some(
-                "No hay contraseña guardada en el llavero para este perfil: escríbela de nuevo"
+                crate::i18n::tr("No hay contraseña guardada en el llavero para este perfil: escríbela de nuevo")
                     .into(),
             ),
-            Err(e) => Some(format!(
-                "No se pudo leer {}: {e}",
-                profiles::keyring_backend()
-            )),
+            Err(e) => Some(crate::trf!("No se pudo leer {}: {e}", _0 = profiles::keyring_backend(), e = e)),
         }
     }
 }
@@ -577,11 +574,7 @@ impl PropertiesDialog {
                 Spec::Sftp(c) | Spec::Ftp(c) => {
                     format!(
                         "{}://{}@{}:{}/{}",
-                        if matches!(spec, Spec::Sftp(_)) {
-                            "sftp"
-                        } else {
-                            "ftp"
-                        },
+                        if matches!(spec, Spec::Sftp(_)) { "sftp" } else { "ftp" },
                         c.user,
                         c.host,
                         c.port,

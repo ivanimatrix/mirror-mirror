@@ -17,7 +17,7 @@ impl App {
         if self.spec_l.is_some() && self.spec_r.is_some() {
             self.sync_prompt = Some(SyncPrompt::new());
         } else {
-            self.msg = "Primero carga y compara dos carpetas".into();
+            self.msg = crate::i18n::tr("Primero carga y compara dos carpetas").into();
         }
     }
     /// Ventana modal de sincronización (dos pasos: configuración/dry-run y confirmación).
@@ -34,7 +34,7 @@ impl App {
     /// Lanza el dry-run en segundo plano.
     pub(crate) fn start_sync_dryrun(&mut self, p: &mut SyncPrompt, ctx: &egui::Context) {
         let (Some(spec_l), Some(spec_r)) = (self.spec_l.clone(), self.spec_r.clone()) else {
-            p.error = Some("No hay comparación cargada".into());
+            p.error = Some(crate::i18n::tr("No hay comparación cargada").into());
             return;
         };
         let entries = self.entries.clone();
@@ -83,7 +83,7 @@ impl App {
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     p.loading = false;
-                    p.error = Some("El hilo de simulación se cerró inesperadamente".into());
+                    p.error = Some(crate::i18n::tr("El hilo de simulación se cerró inesperadamente").into());
                 }
             }
         }
@@ -120,7 +120,7 @@ impl App {
             .iter()
             .filter(|i| !matches!(i.action, SyncAction::Conflict))
             .count();
-        self.msg = "Sincronizando…".into();
+        self.msg = crate::i18n::tr("Sincronizando…").into();
         let progress = self.progress.clone();
 
         let (tx, rx) = channel();

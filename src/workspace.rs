@@ -277,20 +277,20 @@ impl Default for WorkspaceFile {
 impl WorkspaceFile {
     pub fn to_json(&self) -> Result<String, String> {
         serde_json::to_string_pretty(self)
-            .map_err(|e| format!("No se pudo serializar el workspace: {e}"))
+            .map_err(|e| crate::trf!("No se pudo serializar el workspace: {e}", e = e))
     }
 
     pub fn from_json(text: &str) -> Result<Self, String> {
-        serde_json::from_str(text).map_err(|e| format!("Workspace JSON inválido: {e}"))
+        serde_json::from_str(text).map_err(|e| crate::trf!("Workspace JSON inválido: {e}", e = e))
     }
 
     pub fn to_toml(&self) -> Result<String, String> {
         toml::to_string_pretty(self)
-            .map_err(|e| format!("No se pudo serializar el workspace en TOML: {e}"))
+            .map_err(|e| crate::trf!("No se pudo serializar el workspace en TOML: {e}", e = e))
     }
 
     pub fn from_toml(text: &str) -> Result<Self, String> {
-        toml::from_str(text).map_err(|e| format!("Workspace TOML inválido: {e}"))
+        toml::from_str(text).map_err(|e| crate::trf!("Workspace TOML inválido: {e}", e = e))
     }
 
     /// Carga un workspace aceptando tanto JSON como TOML.

@@ -9,12 +9,12 @@ pub(crate) enum SessionManagerAct {
 /// Etiqueta humana del último uso de un sitio.
 pub(crate) fn site_used_label(last: &Option<String>) -> String {
     let Some(raw) = last.as_deref() else {
-        return "Sin usar todavía".to_string();
+        return crate::i18n::tr("Sin usar todavía").to_string();
     };
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     if raw.starts_with(&today) {
         let hm = raw.split_whitespace().nth(1).unwrap_or("");
-        format!("Usado hoy, {hm}")
+        crate::trf!("Usado hoy, {hm}", hm = hm)
     } else {
         let date = raw.split_whitespace().next().unwrap_or(raw);
         let short: String = date
@@ -27,9 +27,9 @@ pub(crate) fn site_used_label(last: &Option<String>) -> String {
             .collect::<Vec<_>>()
             .join("/");
         if short.is_empty() {
-            format!("Usado el {date}")
+            crate::trf!("Usado el {date}", date = date)
         } else {
-            format!("Usado el {short}")
+            crate::trf!("Usado el {short}", short = short)
         }
     }
 }
@@ -51,11 +51,11 @@ pub(crate) fn profile_is_remote(p: &Profile) -> bool {
 /// Etiqueta legible del tipo de origen de una sesión.
 pub(crate) fn profile_kind_label(p: &Profile) -> String {
     match p.kind.as_str() {
-        "local" | "" => "Local".to_string(),
-        "sftp" => "Remoto · SFTP".to_string(),
-        "ftp" if p.secure => "Remoto · FTPS".to_string(),
-        "ftp" => "Remoto · FTP".to_string(),
-        other => format!("Remoto · {}", other.to_uppercase()),
+        "local" | "" => crate::i18n::tr("Local").to_string(),
+        "sftp" => crate::i18n::tr("Remoto · SFTP").to_string(),
+        "ftp" if p.secure => crate::i18n::tr("Remoto · FTPS").to_string(),
+        "ftp" => crate::i18n::tr("Remoto · FTP").to_string(),
+        other => crate::trf!("Remoto · {}", _0 = other.to_uppercase()),
     }
 }
 
@@ -75,9 +75,9 @@ pub(crate) fn profile_path_label(p: &Profile) -> String {
 /// Nombre legible del método de autenticación guardado.
 pub(crate) fn profile_auth_label(auth: &str) -> &'static str {
     match auth {
-        "key" => "Clave privada",
-        "agent" => "Agente SSH",
-        _ => "Contraseña",
+        "key" => crate::i18n::tr("Clave privada"),
+        "agent" => crate::i18n::tr("Agente SSH"),
+        _ => crate::i18n::tr("Contraseña"),
     }
 }
 

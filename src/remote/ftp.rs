@@ -84,16 +84,16 @@ pub(crate) fn connect_ftp(c: &ConnInfo) -> Result<FtpFs, String> {
         // FTPS con certificado verificado: `TlsConnector::new` usa las raíces
         // del sistema y rechaza certificados inválidos o suplantados.
         let plain = suppaftp::NativeTlsFtpStream::connect_timeout(addr, Duration::from_secs(15))
-            .map_err(|e| format!("No se pudo conectar a {}:{}: {e}", c.host, c.port))?;
+            .map_err(|e| crate::trf!("No se pudo conectar a {}:{}: {e}", _0 = c.host, _1 = c.port, e = e))?;
         let connector = suppaftp::native_tls::TlsConnector::new()
-            .map_err(|e| format!("No se pudo preparar TLS para FTPS: {e}"))?;
+            .map_err(|e| crate::trf!("No se pudo preparar TLS para FTPS: {e}", e = e))?;
         let secure = plain
             .into_secure(suppaftp::NativeTlsConnector::from(connector), &c.host)
-            .map_err(|e| format!("No se pudo negociar FTPS con {}: {e}", c.host))?;
+            .map_err(|e| crate::trf!("No se pudo negociar FTPS con {}: {e}", _0 = c.host, e = e))?;
         FtpClient::Secure(secure)
     } else {
         let plain = FtpStream::connect_timeout(addr, Duration::from_secs(15))
-            .map_err(|e| format!("No se pudo conectar a {}:{}: {e}", c.host, c.port))?;
+            .map_err(|e| crate::trf!("No se pudo conectar a {}:{}: {e}", _0 = c.host, _1 = c.port, e = e))?;
         FtpClient::Plain(plain)
     };
     let (user, pass) = if c.user.is_empty() {
@@ -105,18 +105,18 @@ pub(crate) fn connect_ftp(c: &ConnInfo) -> Result<FtpFs, String> {
     match &mut ftp {
         FtpClient::Plain(ftp) => ftp
             .login(user, pass)
-            .map_err(|e| format!("Autenticación FTP fallida: {e}"))?,
+            .map_err(|e| crate::trf!("Autenticación FTP fallida: {e}", e = e))?,
         FtpClient::Secure(ftp) => ftp
             .login(user, pass)
-            .map_err(|e| format!("Autenticación FTPS fallida: {e}"))?,
+            .map_err(|e| crate::trf!("Autenticación FTPS fallida: {e}", e = e))?,
     }
     match &mut ftp {
         FtpClient::Plain(ftp) => ftp
             .transfer_type(FileType::Binary)
-            .map_err(|e| format!("FTP (modo binario): {e}"))?,
+            .map_err(|e| crate::trf!("FTP (modo binario): {e}", e = e))?,
         FtpClient::Secure(ftp) => ftp
             .transfer_type(FileType::Binary)
-            .map_err(|e| format!("FTPS (modo binario): {e}"))?,
+            .map_err(|e| crate::trf!("FTPS (modo binario): {e}", e = e))?,
     }
     Ok(FtpFs {
         ftp,

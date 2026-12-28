@@ -31,7 +31,7 @@ impl App {
             ctx,
             &palette,
             "exclusiones",
-            "Exclusiones",
+            crate::i18n::tr("Exclusiones"),
             vec2(700.0, 600.0),
             &mut open,
             |ui_container| {
@@ -42,16 +42,16 @@ impl App {
                     .show(ui_container, |ui| {
                         ui.add_space(12.0);
                         ui.label(
-                            RichText::new("Configura exclusiones para omitir archivos en la comparación cuando solo difieren en elementos específicos.")
+                            RichText::new(crate::i18n::tr("Configura exclusiones para omitir archivos en la comparación cuando solo difieren en elementos específicos."))
                                 .weak()
                                 .size(12.0),
                         );
                         ui.add_space(12.0);
 
                         // ── Sección 1: Exclusiones de texto (simples) ──
-                        ui.heading("1. Exclusiones de texto (simples)");
+                        ui.heading(crate::i18n::tr("1. Exclusiones de texto (simples)"));
                         ui.label(
-                            RichText::new("Oculta archivos cuya única diferencia de contenido sean estos textos (uno por línea, literal).")
+                            RichText::new(crate::i18n::tr("Oculta archivos cuya única diferencia de contenido sean estos textos (uno por línea, literal)."))
                                 .weak()
                                 .size(11.5),
                         );
@@ -59,43 +59,43 @@ impl App {
 
                         ui.columns(2, |c| {
                             // Columna Izquierda
-                            c[0].label(RichText::new("Izquierda").strong());
+                            c[0].label(RichText::new(crate::i18n::tr("Izquierda")).strong());
                             c[0].add(
                                 egui::TextEdit::multiline(&mut self.text_exclusions_l)
                                     .desired_width(f32::INFINITY)
                                     .desired_rows(4)
-                                    .hint_text("p. ej. fecha de compilación"),
+                                    .hint_text(crate::i18n::tr("p. ej. fecha de compilación")),
                             );
                             c[0].horizontal(|ui| {
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.small_button("Limpiar").clicked() {
+                                    if ui.small_button(crate::i18n::tr("Limpiar")).clicked() {
                                         self.text_exclusions_l.clear();
                                     }
                                     ui.label(match excl_l.len() {
-                                        0 => "0 textos".to_string(),
-                                        1 => "1 texto".to_string(),
-                                        n => format!("{n} textos"),
+                                        0 => crate::i18n::tr("0 textos").to_string(),
+                                        1 => crate::i18n::tr("1 texto").to_string(),
+                                        n => crate::trf!("{n} textos", n = n),
                                     });
                                 });
                             });
 
                             // Columna Derecha
-                            c[1].label(RichText::new("Derecha").strong());
+                            c[1].label(RichText::new(crate::i18n::tr("Derecha")).strong());
                             c[1].add(
                                 egui::TextEdit::multiline(&mut self.text_exclusions_r)
                                     .desired_width(f32::INFINITY)
                                     .desired_rows(4)
-                                    .hint_text("p. ej. fecha de compilación"),
+                                    .hint_text(crate::i18n::tr("p. ej. fecha de compilación")),
                             );
                             c[1].horizontal(|ui| {
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.small_button("Limpiar").clicked() {
+                                    if ui.small_button(crate::i18n::tr("Limpiar")).clicked() {
                                         self.text_exclusions_r.clear();
                                     }
                                     ui.label(match excl_r.len() {
-                                        0 => "0 textos".to_string(),
-                                        1 => "1 texto".to_string(),
-                                        n => format!("{n} textos"),
+                                        0 => crate::i18n::tr("0 textos").to_string(),
+                                        1 => crate::i18n::tr("1 texto").to_string(),
+                                        n => crate::trf!("{n} textos", n = n),
                                     });
                                 });
                             });
@@ -106,9 +106,9 @@ impl App {
                         ui.add_space(6.0);
 
                         // ── Sección 2: Exclusiones por diferencias (avanzadas) ──
-                        ui.heading("2. Exclusiones por diferencias (avanzadas)");
+                        ui.heading(crate::i18n::tr("2. Exclusiones por diferencias (avanzadas)"));
                         ui.label(
-                            RichText::new("Excluye un archivo si TODOS sus bloques de diferencia en un panel coinciden con los criterios (Literal o Expresión Regular).")
+                            RichText::new(crate::i18n::tr("Excluye un archivo si TODOS sus bloques de diferencia en un panel coinciden con los criterios (Literal o Expresión Regular)."))
                                 .weak()
                                 .size(11.5),
                         );
@@ -118,16 +118,16 @@ impl App {
                             // ── Panel Izquierdo ──
                             {
                                 let col = &mut c[0];
-                                col.label(RichText::new("Criterios Izquierda").strong());
+                                col.label(RichText::new(crate::i18n::tr("Criterios Izquierda")).strong());
                                 col.add_space(4.0);
 
                                 for (i, rule) in self.diff_exclusions_l.iter_mut().enumerate() {
                                     let is_regex = matches!(rule.kind, ExclusionKind::Regex);
                                     col.horizontal(|ui| {
-                                        if ui.selectable_label(!is_regex, "Literal").clicked() {
+                                        if ui.selectable_label(!is_regex, crate::i18n::tr("Literal")).clicked() {
                                             rule.kind = ExclusionKind::Literal;
                                         }
-                                        if ui.selectable_label(is_regex, "Regex").clicked() {
+                                        if ui.selectable_label(is_regex, crate::i18n::tr("Regex")).clicked() {
                                             rule.kind = ExclusionKind::Regex;
                                         }
                                         let field_w = ui.available_width()
@@ -136,7 +136,7 @@ impl App {
                                         ui.add(
                                             egui::TextEdit::singleline(&mut rule.pattern)
                                                 .desired_width(field_w.max(60.0))
-                                                .hint_text(if is_regex { "^version: .*" } else { "patrón" }),
+                                                .hint_text(if is_regex { "^version: .*" } else { crate::i18n::tr("patrón") }),
                                         );
                                         if ui.small_button("×").clicked() {
                                             remove_l_indices.push(i);
@@ -149,21 +149,21 @@ impl App {
                                 col.horizontal(|ui| {
                                     let btn_w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
                                     if ui
-                                        .add_sized([btn_w, 22.0], egui::Button::new("+ Añadir criterio"))
+                                        .add_sized([btn_w, 22.0], egui::Button::new(crate::i18n::tr("+ Añadir criterio")))
                                         .clicked()
                                     {
                                         add_l = true;
                                     }
                                     if diff_count_l != 0 {
                                         if ui
-                                            .add_sized([btn_w, 22.0], egui::Button::new("Limpiar todos"))
+                                            .add_sized([btn_w, 22.0], egui::Button::new(crate::i18n::tr("Limpiar todos")))
                                             .clicked()
                                         {
                                             clear_all_l = true;
                                         }
                                     } else {
                                         // Botón gris cuando no hay criterios
-                                        ui.add_sized([btn_w, 22.0], egui::Button::new("Limpiar todos")).on_hover_text("Sin criterios que limpiar");
+                                        ui.add_sized([btn_w, 22.0], egui::Button::new(crate::i18n::tr("Limpiar todos"))).on_hover_text(crate::i18n::tr("Sin criterios que limpiar"));
                                     }
                                 });
                             }
@@ -171,16 +171,16 @@ impl App {
                             // ── Panel Derecho ──
                             {
                                 let col = &mut c[1];
-                                col.label(RichText::new("Criterios Derecha").strong());
+                                col.label(RichText::new(crate::i18n::tr("Criterios Derecha")).strong());
                                 col.add_space(4.0);
 
                                 for (i, rule) in self.diff_exclusions_r.iter_mut().enumerate() {
                                     let is_regex = matches!(rule.kind, ExclusionKind::Regex);
                                     col.horizontal(|ui| {
-                                        if ui.selectable_label(!is_regex, "Literal").clicked() {
+                                        if ui.selectable_label(!is_regex, crate::i18n::tr("Literal")).clicked() {
                                             rule.kind = ExclusionKind::Literal;
                                         }
-                                        if ui.selectable_label(is_regex, "Regex").clicked() {
+                                        if ui.selectable_label(is_regex, crate::i18n::tr("Regex")).clicked() {
                                             rule.kind = ExclusionKind::Regex;
                                         }
                                         let field_w = ui.available_width()
@@ -189,7 +189,7 @@ impl App {
                                         ui.add(
                                             egui::TextEdit::singleline(&mut rule.pattern)
                                                 .desired_width(field_w.max(60.0))
-                                                .hint_text(if is_regex { "^version: .*" } else { "patrón" }),
+                                                .hint_text(if is_regex { "^version: .*" } else { crate::i18n::tr("patrón") }),
                                         );
                                         if ui.small_button("×").clicked() {
                                             remove_r_indices.push(i);
@@ -202,21 +202,21 @@ impl App {
                                 col.horizontal(|ui| {
                                     let btn_w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
                                     if ui
-                                        .add_sized([btn_w, 22.0], egui::Button::new("+ Añadir criterio"))
+                                        .add_sized([btn_w, 22.0], egui::Button::new(crate::i18n::tr("+ Añadir criterio")))
                                         .clicked()
                                     {
                                         add_r = true;
                                     }
                                     if diff_count_r != 0 {
                                         if ui
-                                            .add_sized([btn_w, 22.0], egui::Button::new("Limpiar todos"))
+                                            .add_sized([btn_w, 22.0], egui::Button::new(crate::i18n::tr("Limpiar todos")))
                                             .clicked()
                                         {
                                             clear_all_r = true;
                                         }
                                     } else {
                                         // Botón gris cuando no hay criterios
-                                        ui.add_sized([btn_w, 22.0], egui::Button::new("Limpiar todos")).on_hover_text("Sin criterios que limpiar");
+                                        ui.add_sized([btn_w, 22.0], egui::Button::new(crate::i18n::tr("Limpiar todos"))).on_hover_text(crate::i18n::tr("Sin criterios que limpiar"));
                                     }
                                 });
                             }
@@ -232,12 +232,12 @@ impl App {
                     + self.diff_exclusions_r.len();
                 ide_modal_footer(ui_container, &palette, |ui| {
                     ui.label(match total_excl {
-                        0 => "Total: 0 exclusiones activas".to_string(),
-                        1 => "Total: 1 exclusión activa".to_string(),
-                        n => format!("Total: {n} exclusiones activas"),
+                        0 => crate::i18n::tr("Total: 0 exclusiones activas").to_string(),
+                        1 => crate::i18n::tr("Total: 1 exclusión activa").to_string(),
+                        n => crate::trf!("Total: {n} exclusiones activas", n = n),
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui_primary_button(ui, &palette, "Aplicar y comparar", !apply).clicked() {
+                        if ui_primary_button(ui, &palette, crate::i18n::tr("Aplicar y comparar"), !apply).clicked() {
                             apply = true;
                         }
                     });

@@ -235,7 +235,7 @@ impl MySqlIntrospector {
                 .await?;
                 (
                     rows,
-                    vec!["expresiones de índices (servidor sin information_schema.statistics.expression)"
+                    vec![crate::i18n::tr("expresiones de índices (servidor sin information_schema.statistics.expression)")
                         .to_string()],
                 )
             }
@@ -272,7 +272,7 @@ impl MySqlIntrospector {
                     prefix_length: None,
                 },
                 (None, None) => {
-                    unverified.push(format!("expresión del índice '{index_name}'"));
+                    unverified.push(crate::trf!("expresión del índice '{index_name}'", index_name = index_name));
                     IndexColumn {
                         name: None,
                         expression: Some(format!("<expr#{sequence}>")),
@@ -364,7 +364,7 @@ impl MySqlIntrospector {
                 return Ok((
                     BTreeMap::new(),
                     vec![
-                        "restricciones CHECK (servidor sin information_schema.check_constraints)"
+                        crate::i18n::tr("restricciones CHECK (servidor sin information_schema.check_constraints)")
                             .to_string(),
                     ],
                 ))

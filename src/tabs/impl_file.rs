@@ -14,7 +14,7 @@ impl App {
             ui.add_space(60.0);
             ui.vertical_centered(|ui| {
                 ui.spinner();
-                ui.label("Cargando los archivos…");
+                ui.label(crate::i18n::tr("Cargando los archivos…"));
             });
             return;
         }
@@ -52,12 +52,7 @@ impl App {
         let undo_save_tip = undo_save_idx
             .map(|i| {
                 let rec = &self.journal[i];
-                format!(
-                    "Restaura «{}» ({}) a como estaba antes de guardar a las {}",
-                    rec.file.rel.display(),
-                    if rec.left { "izquierda" } else { "derecha" },
-                    rec.when
-                )
+                crate::trf!("Restaura «{}» ({}) a como estaba antes de guardar a las {}", _0 = rec.file.rel.display(), _1 = if rec.left { crate::i18n::tr("izquierda") } else { crate::i18n::tr("derecha") }, _2 = rec.when)
             })
             .unwrap_or_default();
 
@@ -117,35 +112,35 @@ impl App {
                 ui.label(RichText::new(format!("+{}", d.added)).color(diff_palette.diff_add_fg));
                 ui.label(RichText::new(format!("-{}", d.removed)).color(diff_palette.diff_del_fg));
                 if dirty {
-                    ui.label(RichText::new("Cambios sin guardar").color(warn_color(ui.visuals().dark_mode)));
+                    ui.label(RichText::new(crate::i18n::tr("Cambios sin guardar")).color(warn_color(ui.visuals().dark_mode)));
                 }
                 ui.separator();
-                if icon_button(ui, Icon::Undo, "Deshacer", d.can_undo())
-                    .on_hover_text("Deshace la última edición o fusión aún sin guardar (Ctrl+Z).")
+                if icon_button(ui, Icon::Undo, crate::i18n::tr("Deshacer"), d.can_undo())
+                    .on_hover_text(crate::i18n::tr("Deshace la última edición o fusión aún sin guardar (Ctrl+Z)."))
                     .clicked()
                 {
                     do_undo = true;
                 }
-                if icon_button(ui, Icon::Redo, "Rehacer", d.can_redo())
+                if icon_button(ui, Icon::Redo, crate::i18n::tr("Rehacer"), d.can_redo())
                     .on_hover_text("Ctrl+Y")
                     .clicked()
                 {
                     do_redo = true;
                 }
                 if ui
-                    .add_enabled(dirty && !busy, egui::Button::new("Descartar todo"))
-                    .on_hover_text("Vuelve a cargar los archivos de ambos lados")
+                    .add_enabled(dirty && !busy, egui::Button::new(crate::i18n::tr("Descartar todo")))
+                    .on_hover_text(crate::i18n::tr("Vuelve a cargar los archivos de ambos lados"))
                     .clicked()
                 {
                     discard = true;
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(undo_save_idx.is_some() && !dirty && !busy, egui::Button::new("Deshacer guardado"))
+                    .add_enabled(undo_save_idx.is_some() && !dirty && !busy, egui::Button::new(crate::i18n::tr("Deshacer guardado")))
                     .on_hover_text(if undo_save_idx.is_some() {
                         undo_save_tip.as_str()
                     } else {
-                        "No hay guardados de estos archivos que deshacer en esta sesión"
+                        crate::i18n::tr("No hay guardados de estos archivos que deshacer en esta sesión")
                     })
                     .clicked()
                 {
@@ -153,17 +148,17 @@ impl App {
                 }
                 ui.separator();
                 let both = d.editable_now() && d.info_l.is_some() && d.info_r.is_some();
-                ui.label("Igualar saltos de línea:");
+                ui.label(crate::i18n::tr("Igualar saltos de línea:"));
                 if ui
-                    .add_enabled(both && can_r, egui::Button::new("Derecha como la izquierda"))
-                    .on_hover_text("Usa en la derecha el estilo de saltos de línea de la izquierda (se aplica al guardar)")
+                    .add_enabled(both && can_r, egui::Button::new(crate::i18n::tr("Derecha como la izquierda")))
+                    .on_hover_text(crate::i18n::tr("Usa en la derecha el estilo de saltos de línea de la izquierda (se aplica al guardar)"))
                     .clicked()
                 {
                     meta_act = Some(MetaAct::Match(false));
                 }
                 if ui
-                    .add_enabled(both && can_l, egui::Button::new("Izquierda como la derecha"))
-                    .on_hover_text("Usa en la izquierda el estilo de saltos de línea de la derecha (se aplica al guardar)")
+                    .add_enabled(both && can_l, egui::Button::new(crate::i18n::tr("Izquierda como la derecha")))
+                    .on_hover_text(crate::i18n::tr("Usa en la izquierda el estilo de saltos de línea de la derecha (se aplica al guardar)"))
                     .clicked()
                 {
                     meta_act = Some(MetaAct::Match(true));
@@ -187,67 +182,67 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 let mut hl = diff_highlight;
                 if ui
-                    .checkbox(&mut hl, "Resaltar sintaxis")
-                    .on_hover_text("Colorea el código de ambos archivos según su tipo.\nSe calcula en segundo plano para no retrasar la carga.")
+                    .checkbox(&mut hl, crate::i18n::tr("Resaltar sintaxis"))
+                    .on_hover_text(crate::i18n::tr("Colorea el código de ambos archivos según su tipo.\nSe calcula en segundo plano para no retrasar la carga."))
                     .changed()
                 {
                     new_hl = Some(hl);
                 }
                 if hl_pending {
                     ui.add(egui::Spinner::new().size(12.0));
-                    ui.label(RichText::new("Resaltando…").weak().size(12.0));
+                    ui.label(RichText::new(crate::i18n::tr("Resaltando…")).weak().size(12.0));
                 }
                 let mut wrap = d.wrap;
                 if ui
-                    .checkbox(&mut wrap, "Ajustar líneas (Word Wrap)")
-                    .on_hover_text("Ajusta las líneas largas al ancho del panel (word wrap).\nDesactivado, el texto se desplaza horizontalmente.")
+                    .checkbox(&mut wrap, crate::i18n::tr("Ajustar líneas (Word Wrap)"))
+                    .on_hover_text(crate::i18n::tr("Ajusta las líneas largas al ancho del panel (word wrap).\nDesactivado, el texto se desplaza horizontalmente."))
                     .changed()
                 {
                     new_wrap = Some(wrap);
                 }
                 let mut semantic = d.semantic;
                 if ui
-                    .checkbox(&mut semantic, "Diff semántico")
-                    .on_hover_text("Ordena las claves de JSON, YAML y TOML y alinea las columnas de CSV/TSV antes de comparar.\nAsí dos archivos equivalentes con distinto orden no se marcan como diferentes.\nLa vista normalizada es de solo lectura.")
+                    .checkbox(&mut semantic, crate::i18n::tr("Diff semántico"))
+                    .on_hover_text(crate::i18n::tr("Ordena las claves de JSON, YAML y TOML y alinea las columnas de CSV/TSV antes de comparar.\nAsí dos archivos equivalentes con distinto orden no se marcan como diferentes.\nLa vista normalizada es de solo lectura."))
                     .changed()
                 {
                     new_semantic = Some(semantic);
                 }
                 let mut structural = d.structural;
                 if ui
-                    .add_enabled(d.note.is_none(), egui::Checkbox::new(&mut structural, "Por nodos"))
-                    .on_hover_text("Comparación estructural de JSON, YAML, TOML y XML: diferencias por nodo con su ruta ($.usuario.nombre), expandibles y contraíbles.\nVista de solo lectura; la comparación textual sigue disponible.")
+                    .add_enabled(d.note.is_none(), egui::Checkbox::new(&mut structural, crate::i18n::tr("Por nodos")))
+                    .on_hover_text(crate::i18n::tr("Comparación estructural de JSON, YAML, TOML y XML: diferencias por nodo con su ruta ($.usuario.nombre), expandibles y contraíbles.\nVista de solo lectura; la comparación textual sigue disponible."))
                     .changed()
                 {
                     new_structural = Some(structural);
                 }
                 let mut csv_t = d.csv_table;
                 if ui
-                    .add_enabled(d.note.is_none(), egui::Checkbox::new(&mut csv_t, "Tabla CSV"))
-                    .on_hover_text("Comparación tabular de CSV/TSV: registros alineados por columnas clave, con filas agregadas/eliminadas y celdas modificadas.\nVista de solo lectura; también se puede comparar como texto.")
+                    .add_enabled(d.note.is_none(), egui::Checkbox::new(&mut csv_t, crate::i18n::tr("Tabla CSV")))
+                    .on_hover_text(crate::i18n::tr("Comparación tabular de CSV/TSV: registros alineados por columnas clave, con filas agregadas/eliminadas y celdas modificadas.\nVista de solo lectura; también se puede comparar como texto."))
                     .changed()
                 {
                     new_csv_table = Some(csv_t);
                 }
                 ui.separator();
-                ui.label(RichText::new("Ver:").strong());
+                ui.label(RichText::new(crate::i18n::tr("Ver:")).strong());
                 let mut all = d.show_all;
-                ui.selectable_value(&mut all, true, "Todo el código")
-                    .on_hover_text("Muestra el contenido completo de ambos archivos, con las diferencias resaltadas.");
-                ui.selectable_value(&mut all, false, "Solo diferencias")
-                    .on_hover_text("Oculta las líneas iguales (clic en «···» para mostrarlas).\nLas líneas que acabas de pasar siguen visibles.");
+                ui.selectable_value(&mut all, true, crate::i18n::tr("Todo el código"))
+                    .on_hover_text(crate::i18n::tr("Muestra el contenido completo de ambos archivos, con las diferencias resaltadas."));
+                ui.selectable_value(&mut all, false, crate::i18n::tr("Solo diferencias"))
+                    .on_hover_text(crate::i18n::tr("Oculta las líneas iguales (clic en «···» para mostrarlas).\nLas líneas que acabas de pasar siguen visibles."));
                 let mut ctx_lines = d.context;
                 if !all {
-                    ui.label("con");
+                    ui.label(crate::i18n::tr("con"));
                     egui::ComboBox::new("ctx_lines", "")
                         .width(95.0)
-                        .selected_text(format!("{ctx_lines} líneas"))
+                        .selected_text(crate::trf!("{ctx_lines} líneas", ctx_lines = ctx_lines))
                         .show_ui(ui, |ui| {
                             for n in [0usize, 1, 2, 3, 5, 10, 20] {
-                                ui.selectable_value(&mut ctx_lines, n, format!("{n} líneas"));
+                                ui.selectable_value(&mut ctx_lines, n, crate::trf!("{n} líneas", n = n));
                             }
                         });
-                    ui.label("de contexto");
+                    ui.label(crate::i18n::tr("de contexto"));
                 }
                 if all != d.show_all || ctx_lines != d.context {
                     new_view = Some((all, ctx_lines));
@@ -255,14 +250,14 @@ impl App {
                 ui.separator();
                 let n = d.hunks.len();
                 let can_nav = n > 0 && d.note.is_none();
-                if icon_button(ui, Icon::ArrowU, "Anterior", can_nav)
-                    .on_hover_text("Diferencia anterior (Mayús+F4 o Alt+Flecha arriba)")
+                if icon_button(ui, Icon::ArrowU, crate::i18n::tr("Anterior"), can_nav)
+                    .on_hover_text(crate::i18n::tr("Diferencia anterior (Mayús+F4 o Alt+Flecha arriba)"))
                     .clicked()
                 {
                     nav = Some(false);
                 }
-                if icon_button(ui, Icon::ArrowD, "Siguiente", can_nav)
-                    .on_hover_text("Diferencia siguiente (F4 o Alt+Flecha abajo)")
+                if icon_button(ui, Icon::ArrowD, crate::i18n::tr("Siguiente"), can_nav)
+                    .on_hover_text(crate::i18n::tr("Diferencia siguiente (F4 o Alt+Flecha abajo)"))
                     .clicked()
                 {
                     nav = Some(true);
@@ -277,16 +272,10 @@ impl App {
                     })
                     .count();
                 let text = match (n, d.current_hunk()) {
-                    (0, _) => "Sin diferencias".to_string(),
-                    (n, Some(h)) => format!(
-                        "Diferencia {} de {n} · {} Diffs: {}+, {}-, {changed}≠",
-                        h + 1,
-                        n,
-                        d.added,
-                        d.removed
-                    ),
+                    (0, _) => crate::i18n::tr("Sin diferencias").to_string(),
+                    (n, Some(h)) => crate::trf!("Diferencia {} de {n} · {} Diffs: {}+, {}-, {changed}≠", _0 = h + 1, n = n, _1 = n, _2 = d.added, _3 = d.removed, changed = changed),
                     (n, None) => {
-                        format!("{n} Diffs: {}+, {}-, {changed}≠", d.added, d.removed)
+                        crate::trf!("{n} Diffs: {}+, {}-, {changed}≠", n = n, _0 = d.added, _1 = d.removed, changed = changed)
                     }
                 };
                 ui.label(RichText::new(text).weak());
@@ -297,7 +286,7 @@ impl App {
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut q)
                         .desired_width(140.0)
-                        .hint_text("Buscar en el archivo…"),
+                        .hint_text(crate::i18n::tr("Buscar en el archivo…")),
                 );
                 if resp.changed() {
                     let s = d.search_mut(side);
@@ -308,14 +297,14 @@ impl App {
                 }
                 if ui
                     .small_button("‹")
-                    .on_hover_text("Coincidencia anterior (Mayús+F3)")
+                    .on_hover_text(crate::i18n::tr("Coincidencia anterior (Mayús+F3)"))
                     .clicked()
                 {
                     d.search_step(side, false);
                 }
                 if ui
                     .small_button("›")
-                    .on_hover_text("Coincidencia siguiente (F3)")
+                    .on_hover_text(crate::i18n::tr("Coincidencia siguiente (F3)"))
                     .clicked()
                 {
                     d.search_step(side, true);
@@ -324,18 +313,18 @@ impl App {
                 // Modo de edición y recálculo (la fusión tiene su propia barra).
                 if ui
                     .button(if read_only {
-                        "Edición: Solo lectura"
+                        crate::i18n::tr("Edición: Solo lectura")
                     } else {
-                        "Edición: Ambos"
+                        crate::i18n::tr("Edición: Ambos")
                     })
-                    .on_hover_text("Alterna entre editar ambos lados y vista de solo lectura")
+                    .on_hover_text(crate::i18n::tr("Alterna entre editar ambos lados y vista de solo lectura"))
                     .clicked()
                 {
                     toggle_ro = true;
                 }
                 if ui
-                    .button("Recomparar")
-                    .on_hover_text("Recalcula las diferencias con el contenido actual")
+                    .button(crate::i18n::tr("Recomparar"))
+                    .on_hover_text(crate::i18n::tr("Recalcula las diferencias con el contenido actual"))
                     .clicked()
                 {
                     recompare = true;
@@ -354,16 +343,16 @@ impl App {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Fusión").strong());
+                        ui.label(RichText::new(crate::i18n::tr("Fusión")).strong());
                         ui.separator();
                         // Izquierda → derecha.
                         if icon_button(
                             ui,
                             Icon::ArrowR,
-                            "Fusionar todo",
+                            crate::i18n::tr("Fusionar todo"),
                             can_merge && can_r && !d.hunks.is_empty(),
                         )
-                        .on_hover_text("Pasa todas las diferencias de izquierda a derecha")
+                        .on_hover_text(crate::i18n::tr("Pasa todas las diferencias de izquierda a derecha"))
                         .clicked()
                         {
                             merge_all = Some(true);
@@ -371,10 +360,10 @@ impl App {
                         if icon_button(
                             ui,
                             Icon::ArrowR,
-                            "Fusionar selección",
+                            crate::i18n::tr("Fusionar selección"),
                             can_merge && can_r && d.selection_has_changes(),
                         )
-                        .on_hover_text("Pasa la selección de izquierda a derecha")
+                        .on_hover_text(crate::i18n::tr("Pasa la selección de izquierda a derecha"))
                         .clicked()
                         {
                             merge_sel = Some(true);
@@ -382,10 +371,10 @@ impl App {
                         if icon_button(
                             ui,
                             Icon::ArrowR,
-                            "Copiar archivo completo",
+                            crate::i18n::tr("Copiar archivo completo"),
                             can_copy && can_r,
                         )
-                        .on_hover_text("Reemplaza el archivo derecho por el izquierdo completo")
+                        .on_hover_text(crate::i18n::tr("Reemplaza el archivo derecho por el izquierdo completo"))
                         .clicked()
                         {
                             copy_whole_to = Some(true);
@@ -395,10 +384,10 @@ impl App {
                         if icon_button(
                             ui,
                             Icon::ArrowL,
-                            "Fusión selección",
+                            crate::i18n::tr("Fusión selección"),
                             can_merge && can_l && d.selection_has_changes(),
                         )
-                        .on_hover_text("Pasa la selección de derecha a izquierda")
+                        .on_hover_text(crate::i18n::tr("Pasa la selección de derecha a izquierda"))
                         .clicked()
                         {
                             merge_sel = Some(false);
@@ -406,10 +395,10 @@ impl App {
                         if icon_button(
                             ui,
                             Icon::ArrowL,
-                            "Copiar archivo completo",
+                            crate::i18n::tr("Copiar archivo completo"),
                             can_copy && can_l,
                         )
-                        .on_hover_text("Reemplaza el archivo izquierdo por el derecho completo")
+                        .on_hover_text(crate::i18n::tr("Reemplaza el archivo izquierdo por el derecho completo"))
                         .clicked()
                         {
                             copy_whole_to = Some(false);
@@ -420,7 +409,7 @@ impl App {
             let diffs = d.meta_diffs();
             if d.note.is_none() && !diffs.is_empty() {
                 ui.label(
-                    RichText::new(format!("Difieren: {}", diffs.join(", ")))
+                    RichText::new(crate::trf!("Difieren: {}", _0 = diffs.join(", ")))
                         .color(warn_color(ui.visuals().dark_mode))
                         .size(12.5),
                 );
@@ -479,12 +468,12 @@ impl App {
             } else {
                 if n_diffs == 0 {
                     let text = if has_marks {
-                        "Ya no hay diferencias de texto: ambos lados quedaron iguales.".to_string()
+                        crate::i18n::tr("Ya no hay diferencias de texto: ambos lados quedaron iguales.").to_string()
                     } else if diffs.is_empty() {
-                        "El contenido es idéntico, incluidos saltos de línea y metadatos."
+                        crate::i18n::tr("El contenido es idéntico, incluidos saltos de línea y metadatos.")
                             .to_string()
                     } else {
-                        format!("El texto es igual, pero difieren: {}.", diffs.join(", "))
+                        crate::trf!("El texto es igual, pero difieren: {}.", _0 = diffs.join(", "))
                     };
                     let color = if diffs.is_empty() {
                         ui.visuals().weak_text_color()
@@ -495,7 +484,7 @@ impl App {
                 }
                 if !d.editable {
                     ui.label(
-                        RichText::new("Vista de solo lectura: un archivo no es UTF-8. Puedes copiarlo completo.")
+                        RichText::new(crate::i18n::tr("Vista de solo lectura: un archivo no es UTF-8. Puedes copiarlo completo."))
                             .color(warn_color(ui.visuals().dark_mode))
                             .size(12.0),
                     );
@@ -503,7 +492,7 @@ impl App {
                     if d.semantic {
                         ui.label(
                             RichText::new(
-                                "Diff semántico: vista normalizada y de solo lectura. Desactiva la casilla para volver al texto original.",
+                                crate::i18n::tr("Diff semántico: vista normalizada y de solo lectura. Desactiva la casilla para volver al texto original."),
                             )
                             .weak()
                             .size(12.0),
@@ -511,7 +500,7 @@ impl App {
                     } else {
                         ui.label(
                             RichText::new(
-                                "Haz clic en el texto para escribir directamente; el cursor y la selección funcionan como en un editor. Doble clic: palabra · Clic en el margen o Ctrl+clic: fila · Doble clic en el margen: bloque · Flechas izquierda/derecha: pasar el bloque · En turquesa: lo que pasaste · Ctrl+F buscar · Ctrl+G ir a línea",
+                                crate::i18n::tr("Haz clic en el texto para escribir directamente; el cursor y la selección funcionan como en un editor. Doble clic: palabra · Clic en el margen o Ctrl+clic: fila · Doble clic en el margen: bloque · Flechas izquierda/derecha: pasar el bloque · En turquesa: lo que pasaste · Ctrl+F buscar · Ctrl+G ir a línea"),
                             )
                             .weak()
                             .size(12.0),

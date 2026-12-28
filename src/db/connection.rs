@@ -92,60 +92,82 @@ impl ApplyOutcome {
     /// Resumen para la interfaz, sin secretos ni SQL completo.
     pub fn describe(&self) -> String {
         match self.status {
-            ApplyStatus::Completed => format!(
+            ApplyStatus::Completed => crate::trf!(
                 "Aplicación completada: {} de {} sentencias ejecutadas.",
-                self.executed, self.total
+                _0 = self.executed,
+                _1 = self.total
             ),
             ApplyStatus::Failed => {
                 let mut text = match self.failed_statement {
-                    Some(index) => format!(
+                    Some(index) => crate::trf!(
                         "Aplicación fallida en la sentencia {index} de {} ({} ejecutadas).",
-                        self.total, self.executed
+                        index = index,
+                        _0 = self.total,
+                        _1 = self.executed
                     ),
-                    None => format!(
+                    None => crate::trf!(
                         "Aplicación fallida tras {} de {} sentencias.",
-                        self.executed, self.total
+                        _0 = self.executed,
+                        _1 = self.total
                     ),
                 };
                 match self.rolled_back {
                     Some(true) => {
-                        text.push_str(" Rollback verificado: no se guardaron cambios.");
+                        text.push(' ');
+                        text.push_str(crate::i18n::tr("Rollback verificado: no se guardaron cambios."));
                     }
                     Some(false) => {
-                        text.push_str(
-                            " No se pudo verificar el rollback; revisa el esquema y los datos.",
-                        );
+                        text.push(' ');
+                        text.push_str(crate::i18n::tr(
+                            "No se pudo verificar el rollback; revisa el esquema y los datos.",
+                        ));
                     }
-                    None if self.implicit_commits => text.push_str(
-                        " MySQL puede haber confirmado cambios parciales por commits implícitos de DDL.",
-                    ),
+                    None if self.implicit_commits => {
+                        text.push(' ');
+                        text.push_str(crate::i18n::tr(
+                            "MySQL puede haber confirmado cambios parciales por commits implícitos de DDL.",
+                        ));
+                    }
                     None => {
-                        text.push_str(" No se pudo determinar el estado final; revisa el esquema.");
+                        text.push(' ');
+                        text.push_str(crate::i18n::tr(
+                            "No se pudo determinar el estado final; revisa el esquema.",
+                        ));
                     }
                 }
                 if let Some(message) = &self.message {
-                    text.push_str(&format!(" Detalle: {message}"));
+                    text.push(' ');
+                    text.push_str(&crate::trf!("Detalle: {message}", message = message));
                 }
                 text
             }
             ApplyStatus::Cancelled => {
-                let mut text = format!(
+                let mut text = crate::trf!(
                     "Aplicación cancelada tras {} de {} sentencias.",
-                    self.executed, self.total
+                    _0 = self.executed,
+                    _1 = self.total
                 );
                 match self.rolled_back {
                     Some(true) => {
-                        text.push_str(" Rollback verificado: no se guardaron cambios.");
+                        text.push(' ');
+                        text.push_str(crate::i18n::tr("Rollback verificado: no se guardaron cambios."));
                     }
                     Some(false) => {
-                        text.push_str(
-                            " No se pudo verificar el rollback; puede haber cambios parciales.",
-                        );
+                        text.push(' ');
+                        text.push_str(crate::i18n::tr(
+                            "No se pudo verificar el rollback; puede haber cambios parciales.",
+                        ));
                     }
-                    None if self.implicit_commits => text.push_str(
-                        " MySQL puede haber confirmado cambios parciales por commits implícitos de DDL.",
-                    ),
-                    None => text.push_str(" Revisa el estado real del esquema."),
+                    None if self.implicit_commits => {
+                        text.push(' ');
+                        text.push_str(crate::i18n::tr(
+                            "MySQL puede haber confirmado cambios parciales por commits implícitos de DDL.",
+                        ));
+                    }
+                    None => {
+                        text.push(' ');
+                        text.push_str(crate::i18n::tr("Revisa el estado real del esquema."));
+                    }
                 }
                 text
             }
@@ -234,7 +256,7 @@ impl DbPool {
         check_cancel(cancel)?;
         if matches!(self.inner, DbPoolInner::MySql(_)) {
             return Err(DbError::Connection(
-                "Dry run no disponible para MySQL: el DDL provoca commits implícitos.".to_string(),
+                crate::i18n::tr("Dry run no disponible para MySQL: el DDL provoca commits implícitos.").to_string(),
             ));
         }
         let dry = rollback_script(script);
@@ -470,21 +492,21 @@ async fn endpoint(
             .map_err(|error| DbError::SshTunnel {
                 host,
                 port,
-                reason: format!("el túnel SSH no pudo completarse: {error}"),
+                reason: crate::trf!("el túnel SSH no pudo completarse: {error}", error = error),
             })??;
         let local_port = guard.local_port();
         Ok(("127.0.0.1".to_string(), local_port, Some(guard)))
     } else {
         if profile.host.trim().is_empty() {
-            return Err(DbError::Connection(format!(
+            return Err(DbError::Connection(crate::trf!(
                 "El perfil '{}' no tiene host",
-                profile.name
+                _0 = profile.name
             )));
         }
         if profile.port == 0 {
-            return Err(DbError::Connection(format!(
+            return Err(DbError::Connection(crate::trf!(
                 "El perfil '{}' no tiene puerto",
-                profile.name
+                _0 = profile.name
             )));
         }
         Ok((profile.host.clone(), profile.port, None))
@@ -580,9 +602,9 @@ async fn sqlite_pool(profile: &DbProfile, read_only: bool) -> Result<SqlitePool,
         .as_deref()
         .filter(|path| !path.trim().is_empty())
         .ok_or_else(|| {
-            DbError::Connection(format!(
+            DbError::Connection(crate::trf!(
                 "El perfil SQLite '{}' no tiene archivo",
-                profile.name
+                _0 = profile.name
             ))
         })?;
 
@@ -652,7 +674,7 @@ async fn database_password(profile: &DbProfile) -> Result<Option<String>, DbErro
         profile::load_secret(&profile_id, SecretKind::DatabasePassword)
     })
     .await
-    .map_err(|error| DbError::Keyring(format!("no se pudo consultar el llavero: {error}")))?
+    .map_err(|error| DbError::Keyring(crate::trf!("no se pudo consultar el llavero: {error}", error = error)))?
 }
 
 fn check_cancel(cancel: &CancellationToken) -> Result<(), DbError> {
@@ -671,8 +693,9 @@ fn parse_pg_ssl_mode(value: &str) -> Result<PgSslMode, DbError> {
         "require" | "required" => Ok(PgSslMode::Require),
         "verify_ca" => Ok(PgSslMode::VerifyCa),
         "verify_full" => Ok(PgSslMode::VerifyFull),
-        other => Err(DbError::Connection(format!(
-            "ssl_mode de PostgreSQL no válido: {other}"
+        other => Err(DbError::Connection(crate::trf!(
+            "ssl_mode de PostgreSQL no válido: {other}",
+            other = other
         ))),
     }
 }
@@ -684,8 +707,9 @@ fn parse_mysql_ssl_mode(value: &str) -> Result<MySqlSslMode, DbError> {
         "require" | "required" => Ok(MySqlSslMode::Required),
         "verify_ca" => Ok(MySqlSslMode::VerifyCa),
         "verify_identity" | "verify_full" => Ok(MySqlSslMode::VerifyIdentity),
-        other => Err(DbError::Connection(format!(
-            "ssl_mode de MySQL no válido: {other}"
+        other => Err(DbError::Connection(crate::trf!(
+            "ssl_mode de MySQL no válido: {other}",
+            other = other
         ))),
     }
 }
@@ -717,7 +741,7 @@ impl SshTunnelGuard {
             .ok_or_else(|| DbError::SshTunnel {
                 host: profile.host.clone(),
                 port: profile.port,
-                reason: "el perfil no tiene túnel SSH".into(),
+                reason: crate::i18n::tr("el perfil no tiene túnel SSH").into(),
             })?;
         if ssh.db_host.trim().is_empty() {
             ssh.db_host = profile.host.clone();
@@ -728,13 +752,13 @@ impl SshTunnelGuard {
         if ssh.db_host.trim().is_empty() {
             return Err(tunnel_error(
                 &ssh,
-                "falta el host de la base de datos para el túnel SSH",
+                crate::i18n::tr("falta el host de la base de datos para el túnel SSH"),
             ));
         }
         if ssh.db_port == 0 {
             return Err(tunnel_error(
                 &ssh,
-                "falta el puerto de la base de datos para el túnel SSH",
+                crate::i18n::tr("falta el puerto de la base de datos para el túnel SSH"),
             ));
         }
 
@@ -787,7 +811,7 @@ impl SshTunnelGuard {
             .spawn(move || {
                 tunnel_thread(thread_ssh, password, passphrase, thread_stop, ready_tx);
             })
-            .map_err(|e| tunnel_error(ssh, format!("no se pudo crear el hilo del túnel: {e}")))?;
+            .map_err(|e| tunnel_error(ssh, crate::trf!("no se pudo crear el hilo del túnel: {e}", e = e)))?;
 
         let deadline = Instant::now() + timeout;
         loop {
@@ -812,13 +836,13 @@ impl SshTunnelGuard {
                     stop.store(true, Ordering::SeqCst);
                     return Err(tunnel_error(
                         ssh,
-                        "tiempo de espera agotado al establecer el túnel SSH",
+                        crate::i18n::tr("tiempo de espera agotado al establecer el túnel SSH"),
                     ));
                 }
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err(tunnel_error(
                         ssh,
-                        "el hilo del túnel terminó antes de estar listo",
+                        crate::i18n::tr("el hilo del túnel terminó antes de estar listo"),
                     ));
                 }
             }
@@ -865,7 +889,7 @@ fn tunnel_thread(
         Err(e) => {
             let _ = ready.send(Err(tunnel_error(
                 &ssh,
-                format!("no se pudo abrir el puerto local: {e}"),
+                crate::trf!("no se pudo abrir el puerto local: {e}", e = e),
             )));
             return;
         }
@@ -875,7 +899,7 @@ fn tunnel_thread(
         Err(e) => {
             let _ = ready.send(Err(tunnel_error(
                 &ssh,
-                format!("no se pudo consultar el puerto local: {e}"),
+                crate::trf!("no se pudo consultar el puerto local: {e}", e = e),
             )));
             return;
         }
@@ -913,7 +937,7 @@ fn establish(
     let tcp = TcpStream::connect_timeout(&addr, SSH_CONNECT_TIMEOUT).map_err(|e| {
         tunnel_error(
             ssh,
-            format!("no se pudo conectar a {}:{}: {e}", ssh.host, ssh.port),
+            crate::trf!("no se pudo conectar a {}:{}: {e}", _0 = ssh.host, _1 = ssh.port, e = e),
         )
     })?;
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(30)));
@@ -933,14 +957,14 @@ fn establish(
     match ssh.auth {
         SshAuth::Password => {
             let password =
-                password.ok_or_else(|| tunnel_error(ssh, "falta la contraseña del túnel SSH"))?;
+                password.ok_or_else(|| tunnel_error(ssh, crate::i18n::tr("falta la contraseña del túnel SSH")))?;
             session.userauth_password(&ssh.user, password)
         }
         SshAuth::Key => {
             let key_path = ssh
                 .key_path
                 .as_deref()
-                .ok_or_else(|| tunnel_error(ssh, "falta la ruta de la clave SSH"))?;
+                .ok_or_else(|| tunnel_error(ssh, crate::i18n::tr("falta la ruta de la clave SSH")))?;
             session.userauth_pubkey_file(
                 &ssh.user,
                 None,
@@ -950,10 +974,10 @@ fn establish(
         }
         SshAuth::Agent => session.userauth_agent(&ssh.user),
     }
-    .map_err(|e| tunnel_error(ssh, format!("autenticación SSH fallida: {e}")))?;
+    .map_err(|e| tunnel_error(ssh, crate::trf!("autenticación SSH fallida: {e}", e = e)))?;
 
     if !session.authenticated() {
-        return Err(tunnel_error(ssh, "autenticación SSH fallida"));
+        return Err(tunnel_error(ssh, crate::i18n::tr("autenticación SSH fallida")));
     }
 
     // Debe configurarse después del handshake: hacerlo antes corrompe el estado
@@ -970,9 +994,9 @@ fn establish(
 fn resolve(ssh: &SshTunnelProfile) -> Result<SocketAddr, DbError> {
     (ssh.host.as_str(), ssh.port)
         .to_socket_addrs()
-        .map_err(|e| tunnel_error(ssh, format!("no se pudo resolver {}: {e}", ssh.host)))?
+        .map_err(|e| tunnel_error(ssh, crate::trf!("no se pudo resolver {}: {e}", _0 = ssh.host, e = e)))?
         .next()
-        .ok_or_else(|| tunnel_error(ssh, format!("{} no tiene direcciones", ssh.host)))
+        .ok_or_else(|| tunnel_error(ssh, crate::trf!("{} no tiene direcciones", _0 = ssh.host)))
 }
 
 fn tunnel_error(ssh: &SshTunnelProfile, reason: impl Into<String>) -> DbError {
@@ -1001,7 +1025,7 @@ fn open_channel(
                     return Err(DbError::SshTunnel {
                         host: host.to_string(),
                         port,
-                        reason: "tiempo de espera agotado al abrir el canal SSH".into(),
+                        reason: crate::i18n::tr("tiempo de espera agotado al abrir el canal SSH").into(),
                     });
                 }
                 thread::sleep(Duration::from_millis(20));

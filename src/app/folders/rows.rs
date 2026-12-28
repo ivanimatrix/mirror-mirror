@@ -418,9 +418,9 @@ impl App {
                                 Sense::click(),
                             );
                             let tip = match k {
-                                0 => "Copiar este elemento a la derecha",
-                                1 => "Copiar este elemento a la izquierda",
-                                _ => "Abrir la comparación de este archivo",
+                                0 => crate::i18n::tr("Copiar este elemento a la derecha"),
+                                1 => crate::i18n::tr("Copiar este elemento a la izquierda"),
+                                _ => crate::i18n::tr("Abrir la comparación de este archivo"),
                             };
                             let resp = resp.on_hover_text(tip);
                             let col = if enabled {
@@ -507,7 +507,7 @@ impl App {
 
                     // Menú contextual: uno por lado (exclusivo del lado clicado)
                     resp_l.context_menu(|ui| {
-                        if menu_icon_item(ui, Icon::ArrowR, "Copiar a la derecha", e.left.is_some())
+                        if menu_icon_item(ui, Icon::ArrowR, crate::i18n::tr("Copiar a la derecha"), e.left.is_some())
                             .clicked()
                         {
                             menu_act = Some((i, MenuAct::ToRight));
@@ -517,7 +517,7 @@ impl App {
                             && ui
                                 .add_enabled(
                                     e.left.is_some() && e.right.is_some(),
-                                    egui::Button::new("Ver diferencias"),
+                                    egui::Button::new(crate::i18n::tr("Ver diferencias")),
                                 )
                                 .clicked()
                         {
@@ -526,14 +526,14 @@ impl App {
                         }
                         ui.separator();
                         if ui
-                            .add_enabled(can_l, egui::Button::new("Nueva carpeta…"))
+                            .add_enabled(can_l, egui::Button::new(crate::i18n::tr("Nueva carpeta…")))
                             .clicked()
                         {
                             menu_manage = Some((i, true, ManageAct::NewDir));
                             ui.close_menu();
                         }
                         if ui
-                            .add_enabled(can_l, egui::Button::new("Nuevo archivo…"))
+                            .add_enabled(can_l, egui::Button::new(crate::i18n::tr("Nuevo archivo…")))
                             .clicked()
                         {
                             menu_manage = Some((i, true, ManageAct::NewFile));
@@ -541,7 +541,7 @@ impl App {
                         }
                         ui.separator();
                         if ui
-                            .add_enabled(can_l && e.left.is_some(), egui::Button::new("Renombrar…"))
+                            .add_enabled(can_l && e.left.is_some(), egui::Button::new(crate::i18n::tr("Renombrar…")))
                             .clicked()
                         {
                             menu_manage = Some((i, true, ManageAct::Rename));
@@ -551,10 +551,7 @@ impl App {
                         if multi {
                             let sel_btn = ui.add_enabled(
                                 can_l,
-                                egui::Button::new(format!(
-                                    "Borrar selección… ({} elementos)",
-                                    self.selected.len()
-                                )),
+                                egui::Button::new(crate::trf!("Borrar selección… ({} elementos)", _0 = self.selected.len())),
                             );
                             #[cfg(test)]
                             {
@@ -567,7 +564,7 @@ impl App {
                             if ui
                                 .add_enabled(
                                     can_l && e.left.is_some(),
-                                    egui::Button::new("Borrar solo este…"),
+                                    egui::Button::new(crate::i18n::tr("Borrar solo este…")),
                                 )
                                 .clicked()
                             {
@@ -575,14 +572,14 @@ impl App {
                                 ui.close_menu();
                             }
                         } else if ui
-                            .add_enabled(can_l && e.left.is_some(), egui::Button::new("Borrar…"))
+                            .add_enabled(can_l && e.left.is_some(), egui::Button::new(crate::i18n::tr("Borrar…")))
                             .clicked()
                         {
                             menu_manage = Some((i, true, ManageAct::Delete));
                             ui.close_menu();
                         }
                         ui.separator();
-                        if menu_icon_item(ui, Icon::Info, "Propiedades…", true).clicked() {
+                        if menu_icon_item(ui, Icon::Info, crate::i18n::tr("Propiedades…"), true).clicked() {
                             self.properties =
                                 Some(PropertiesDialog::new(true, e, &self.spec_l, &self.entries));
                             ui.close_menu();
@@ -591,7 +588,7 @@ impl App {
                         if menu_icon_item(
                             ui,
                             Icon::Sync,
-                            "Sincronización…",
+                            crate::i18n::tr("Sincronización…"),
                             self.spec_l.is_some() && self.spec_r.is_some(),
                         )
                         .clicked()
@@ -604,7 +601,7 @@ impl App {
                         if menu_icon_item(
                             ui,
                             Icon::ArrowL,
-                            "Copiar a la izquierda",
+                            crate::i18n::tr("Copiar a la izquierda"),
                             e.right.is_some(),
                         )
                         .clicked()
@@ -616,7 +613,7 @@ impl App {
                             && ui
                                 .add_enabled(
                                     e.left.is_some() && e.right.is_some(),
-                                    egui::Button::new("Ver diferencias"),
+                                    egui::Button::new(crate::i18n::tr("Ver diferencias")),
                                 )
                                 .clicked()
                         {
@@ -625,14 +622,14 @@ impl App {
                         }
                         ui.separator();
                         if ui
-                            .add_enabled(can_r, egui::Button::new("Nueva carpeta…"))
+                            .add_enabled(can_r, egui::Button::new(crate::i18n::tr("Nueva carpeta…")))
                             .clicked()
                         {
                             menu_manage = Some((i, false, ManageAct::NewDir));
                             ui.close_menu();
                         }
                         if ui
-                            .add_enabled(can_r, egui::Button::new("Nuevo archivo…"))
+                            .add_enabled(can_r, egui::Button::new(crate::i18n::tr("Nuevo archivo…")))
                             .clicked()
                         {
                             menu_manage = Some((i, false, ManageAct::NewFile));
@@ -642,7 +639,7 @@ impl App {
                         if ui
                             .add_enabled(
                                 can_r && e.right.is_some(),
-                                egui::Button::new("Renombrar…"),
+                                egui::Button::new(crate::i18n::tr("Renombrar…")),
                             )
                             .clicked()
                         {
@@ -653,10 +650,7 @@ impl App {
                         if multi {
                             let sel_btn = ui.add_enabled(
                                 can_r,
-                                egui::Button::new(format!(
-                                    "Borrar selección… ({} elementos)",
-                                    self.selected.len()
-                                )),
+                                egui::Button::new(crate::trf!("Borrar selección… ({} elementos)", _0 = self.selected.len())),
                             );
                             #[cfg(test)]
                             {
@@ -669,7 +663,7 @@ impl App {
                             if ui
                                 .add_enabled(
                                     can_r && e.right.is_some(),
-                                    egui::Button::new("Borrar solo este…"),
+                                    egui::Button::new(crate::i18n::tr("Borrar solo este…")),
                                 )
                                 .clicked()
                             {
@@ -677,14 +671,14 @@ impl App {
                                 ui.close_menu();
                             }
                         } else if ui
-                            .add_enabled(can_r && e.right.is_some(), egui::Button::new("Borrar…"))
+                            .add_enabled(can_r && e.right.is_some(), egui::Button::new(crate::i18n::tr("Borrar…")))
                             .clicked()
                         {
                             menu_manage = Some((i, false, ManageAct::Delete));
                             ui.close_menu();
                         }
                         ui.separator();
-                        if menu_icon_item(ui, Icon::Info, "Propiedades…", true).clicked() {
+                        if menu_icon_item(ui, Icon::Info, crate::i18n::tr("Propiedades…"), true).clicked() {
                             self.properties =
                                 Some(PropertiesDialog::new(false, e, &self.spec_r, &self.entries));
                             ui.close_menu();
@@ -693,7 +687,7 @@ impl App {
                         if menu_icon_item(
                             ui,
                             Icon::Sync,
-                            "Sincronización…",
+                            crate::i18n::tr("Sincronización…"),
                             self.spec_l.is_some() && self.spec_r.is_some(),
                         )
                         .clicked()

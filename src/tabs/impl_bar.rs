@@ -45,9 +45,9 @@ fn tab_text_color(palette: &crate::ui::ThemePalette, selected: bool, hovered: bo
 /// Etiqueta corta del modo de densidad para el selector de la barra.
 fn density_short(mode: crate::ui::DensityMode) -> &'static str {
     match mode {
-        crate::ui::DensityMode::Compact => "Compacta",
-        crate::ui::DensityMode::Balanced => "Equilibrada",
-        crate::ui::DensityMode::Comfortable => "Cómoda",
+        crate::ui::DensityMode::Compact => crate::i18n::tr("Compacta"),
+        crate::ui::DensityMode::Balanced => crate::i18n::tr("Equilibrada"),
+        crate::ui::DensityMode::Comfortable => crate::i18n::tr("Cómoda"),
     }
 }
 
@@ -83,7 +83,7 @@ impl App {
 
             // ── Pestaña de comparación de carpetas (índice 0) ──
             let galley = ui.fonts(|f| {
-                f.layout_no_wrap("Carpetas".to_string(), font.clone(), Color32::PLACEHOLDER)
+                f.layout_no_wrap(crate::i18n::tr("Carpetas").to_string(), font.clone(), Color32::PLACEHOLDER)
             });
             let folder_w = pad * 2.0 + icon_sz + gap + galley.size().x;
             let (folder_rect, folder_resp) =
@@ -93,16 +93,12 @@ impl App {
                     WidgetType::SelectableLabel,
                     ui.is_enabled(),
                     self.active == 0,
-                    "Carpetas".to_string(),
+                    crate::i18n::tr("Carpetas").to_string(),
                 )
             });
             // Tooltip con las carpetas actualmente comparadas
             if let (Some(left), Some(right)) = (&self.spec_l, &self.spec_r) {
-                folder_resp.clone().on_hover_text(format!(
-                    "{}\n{}",
-                    left.describe(),
-                    right.describe()
-                ));
+                folder_resp.clone().on_hover_text(format!("{}\n{}", left.describe(), right.describe()));
             }
             let selected = self.active == 0;
             paint_tab_bg(
@@ -242,7 +238,7 @@ impl App {
 
                 // Tooltip
                 if btn_hovered {
-                    tab_resp.clone().on_hover_text("Cerrar pestaña");
+                    tab_resp.clone().on_hover_text(crate::i18n::tr("Cerrar pestaña"));
                 } else if tab_resp.hovered() {
                     tab_resp.clone().on_hover_text(tip);
                 }
@@ -256,7 +252,7 @@ impl App {
                         .small()
                         .frame(false),
                 )
-                .on_hover_text("Comparar archivos nuevos…")
+                .on_hover_text(crate::i18n::tr("Comparar archivos nuevos…"))
                 .clicked()
             {
                 new_files = true;
@@ -265,10 +261,10 @@ impl App {
             // ── Controles globales a la derecha ──
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                if ui.small_button("?").on_hover_text("Ayuda").clicked() {
+                if ui.small_button("?").on_hover_text(crate::i18n::tr("Ayuda")).clicked() {
                     self.show_help = true;
                 }
-                if crate::icons::icon_only(ui, Icon::Gear, "Preferencias").clicked() {
+                if crate::icons::icon_only(ui, Icon::Gear, crate::i18n::tr("Preferencias")).clicked() {
                     self.show_preferences = true;
                     self.preferences_error = None;
                 }
@@ -278,13 +274,13 @@ impl App {
                     .selected_text(density_short(d))
                     .width(96.0)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut d, crate::ui::DensityMode::Compact, "Compacta");
+                        ui.selectable_value(&mut d, crate::ui::DensityMode::Compact, crate::i18n::tr("Compacta"));
                         ui.selectable_value(
                             &mut d,
                             crate::ui::DensityMode::Balanced,
-                            "Equilibrada",
+                            crate::i18n::tr("Equilibrada"),
                         );
-                        ui.selectable_value(&mut d, crate::ui::DensityMode::Comfortable, "Cómoda");
+                        ui.selectable_value(&mut d, crate::ui::DensityMode::Comfortable, crate::i18n::tr("Cómoda"));
                     });
                 if d != self.density_mode {
                     density_pick = Some(d);
@@ -344,7 +340,7 @@ impl App {
                         }
                     }
                 }
-                seg_resp.on_hover_text("Tema oscuro / claro");
+                seg_resp.on_hover_text(crate::i18n::tr("Tema oscuro / claro"));
             });
         });
         // Borde inferior de la barra (1 px).
@@ -359,7 +355,7 @@ impl App {
         if leave_db {
             self.db_compare_open = false;
             self.db_ui.leave();
-            self.msg = "Listo".to_string();
+            self.msg = crate::i18n::tr("Listo").to_string();
         }
         if let Some(a) = activate {
             self.active = a;
@@ -397,7 +393,7 @@ impl App {
         // Ventana de atajos de teclado
         if self.show_shortcuts {
             let mut close = false;
-            egui::Window::new("Atajos de teclado")
+            egui::Window::new(crate::i18n::tr("Atajos de teclado"))
                 .collapsible(false)
                 .fixed_size([
                     520.0,
@@ -408,29 +404,29 @@ impl App {
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.set_max_width(460.0);
-                    ui.label(RichText::new("Comparación de archivos").strong());
+                    ui.label(RichText::new(crate::i18n::tr("Comparación de archivos")).strong());
                     ui.add_space(4.0);
                     egui::Grid::new("atajos_archivos").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
                         for (keys, what) in [
-                            ("Ctrl+Z", "Deshacer la última edición o fusión"),
-                            ("Ctrl+Y / Ctrl+Mayús+Z", "Rehacer"),
-                            ("Ctrl+C / Ctrl+X / Ctrl+V", "Copiar, cortar y pegar texto"),
-                            ("Ctrl+A", "Seleccionar todo el texto del panel con el foco"),
-                            ("Intro / Retroceso", "Editar el texto como en un editor"),
-                            ("F4 / Alt+↓", "Siguiente diferencia"),
-                            ("Mayús+F4 / Alt+↑", "Diferencia anterior"),
-                            ("Ctrl+F", "Buscar texto"),
-                            ("F3 / Mayús+F3", "Siguiente / anterior coincidencia"),
-                            ("Ctrl+G", "Ir a una línea"),
-                            ("Ctrl+S", "Guardar cambios (lado izquierdo; si no, el derecho)"),
-                            ("Flechas / Inicio / Fin", "Mover el cursor de texto"),
-                            ("Ctrl+Inicio / Ctrl+Fin", "Ir al principio / final del archivo"),
-                            ("Ctrl+Flechas", "Mover el cursor por palabras o párrafos"),
-                            ("Mayús+Flechas", "Seleccionar texto"),
-                            ("RePág / AvPág", "Desplazar el texto una página"),
-                            ("Doble clic", "Seleccionar la palabra bajo el cursor"),
-                            ("Escape", "Contraer la selección de texto"),
-                            ("Enter", "Aceptar en los diálogos"),
+                            (crate::i18n::tr("Ctrl+Z"), crate::i18n::tr("Deshacer la última edición o fusión")),
+                            (crate::i18n::tr("Ctrl+Y / Ctrl+Mayús+Z"), crate::i18n::tr("Rehacer")),
+                            (crate::i18n::tr("Ctrl+C / Ctrl+X / Ctrl+V"), crate::i18n::tr("Copiar, cortar y pegar texto")),
+                            (crate::i18n::tr("Ctrl+A"), crate::i18n::tr("Seleccionar todo el texto del panel con el foco")),
+                            (crate::i18n::tr("Intro / Retroceso"), crate::i18n::tr("Editar el texto como en un editor")),
+                            (crate::i18n::tr("F4 / Alt+↓"), crate::i18n::tr("Siguiente diferencia")),
+                            (crate::i18n::tr("Mayús+F4 / Alt+↑"), crate::i18n::tr("Diferencia anterior")),
+                            (crate::i18n::tr("Ctrl+F"), crate::i18n::tr("Buscar texto")),
+                            (crate::i18n::tr("F3 / Mayús+F3"), crate::i18n::tr("Siguiente / anterior coincidencia")),
+                            (crate::i18n::tr("Ctrl+G"), crate::i18n::tr("Ir a una línea")),
+                            (crate::i18n::tr("Ctrl+S"), crate::i18n::tr("Guardar cambios (lado izquierdo; si no, el derecho)")),
+                            (crate::i18n::tr("Flechas / Inicio / Fin"), crate::i18n::tr("Mover el cursor de texto")),
+                            (crate::i18n::tr("Ctrl+Inicio / Ctrl+Fin"), crate::i18n::tr("Ir al principio / final del archivo")),
+                            (crate::i18n::tr("Ctrl+Flechas"), crate::i18n::tr("Mover el cursor por palabras o párrafos")),
+                            (crate::i18n::tr("Mayús+Flechas"), crate::i18n::tr("Seleccionar texto")),
+                            (crate::i18n::tr("RePág / AvPág"), crate::i18n::tr("Desplazar el texto una página")),
+                            (crate::i18n::tr("Doble clic"), crate::i18n::tr("Seleccionar la palabra bajo el cursor")),
+                            (crate::i18n::tr("Escape"), crate::i18n::tr("Contraer la selección de texto")),
+                            (crate::i18n::tr("Enter"), crate::i18n::tr("Aceptar en los diálogos")),
                         ] {
                             ui.label(RichText::new(keys).monospace());
                             ui.label(what);
@@ -438,23 +434,23 @@ impl App {
                         }
                     });
                     ui.add_space(6.0);
-                    ui.label(RichText::new("Comparación de carpetas").strong());
+                    ui.label(RichText::new(crate::i18n::tr("Comparación de carpetas")).strong());
                     ui.add_space(4.0);
                     egui::Grid::new("atajos_carpetas").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
                         for (keys, what) in [
-                            ("F5", "Refrescar la comparación"),
-                            ("Ctrl+A", "Seleccionar todas las filas visibles"),
-                            ("Supr", "Borrar la selección"),
-                            ("Ctrl+D", "Seleccionar diferencias de ambos lados"),
-                            ("Ctrl+Mayús+D", "Diferencias del lado izquierdo: oculta lo que solo existe a la derecha"),
-                            ("Ctrl+Alt+D", "Diferencias del lado derecho: oculta lo que solo existe a la izquierda"),
-                            ("Ctrl+Mayús+S", "Sincronización: simular y aplicar cambios"),
-                            ("Ctrl+F", "Buscar carpetas o archivos en ambos paneles"),
-                            ("Clic / Ctrl+clic / Mayús+clic", "Seleccionar / añadir / seleccionar un rango"),
-                            ("Doble clic", "Abrir un archivo en su propia pestaña"),
-                            ("Clic derecho", "Menú de acciones del lado pulsado"),
-                            ("Enter", "Aceptar en los diálogos"),
-                            ("Escape", "Cerrar los diálogos"),
+                            (crate::i18n::tr("F5"), crate::i18n::tr("Refrescar la comparación")),
+                            (crate::i18n::tr("Ctrl+A"), crate::i18n::tr("Seleccionar todas las filas visibles")),
+                            (crate::i18n::tr("Supr"), crate::i18n::tr("Borrar la selección")),
+                            (crate::i18n::tr("Ctrl+D"), crate::i18n::tr("Seleccionar diferencias de ambos lados")),
+                            (crate::i18n::tr("Ctrl+Mayús+D"), crate::i18n::tr("Diferencias del lado izquierdo: oculta lo que solo existe a la derecha")),
+                            (crate::i18n::tr("Ctrl+Alt+D"), crate::i18n::tr("Diferencias del lado derecho: oculta lo que solo existe a la izquierda")),
+                            (crate::i18n::tr("Ctrl+Mayús+S"), crate::i18n::tr("Sincronización: simular y aplicar cambios")),
+                            (crate::i18n::tr("Ctrl+F"), crate::i18n::tr("Buscar carpetas o archivos en ambos paneles")),
+                            (crate::i18n::tr("Clic / Ctrl+clic / Mayús+clic"), crate::i18n::tr("Seleccionar / añadir / seleccionar un rango")),
+                            (crate::i18n::tr("Doble clic"), crate::i18n::tr("Abrir un archivo en su propia pestaña")),
+                            (crate::i18n::tr("Clic derecho"), crate::i18n::tr("Menú de acciones del lado pulsado")),
+                            (crate::i18n::tr("Enter"), crate::i18n::tr("Aceptar en los diálogos")),
+                            (crate::i18n::tr("Escape"), crate::i18n::tr("Cerrar los diálogos")),
                         ] {
                             ui.label(RichText::new(keys).monospace());
                             ui.label(what);
@@ -463,7 +459,7 @@ impl App {
                     });
                     ui.add_space(8.0);
                     ui.separator();
-                    if ui.button("Cerrar").clicked() {
+                    if ui.button(crate::i18n::tr("Cerrar")).clicked() {
                         close = true;
                     }
                 });
@@ -475,7 +471,7 @@ impl App {
         // Acerca del programa
         if self.show_about {
             let mut close = false;
-            egui::Window::new("Acerca de Mirror Mirror")
+            egui::Window::new(crate::i18n::tr("Acerca de Mirror Mirror"))
                 .collapsible(false)
                 .fixed_size([450.0, 280.0])
                 .vscroll(true)
@@ -483,14 +479,14 @@ impl App {
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.set_max_width(420.0);
-                    ui.heading("Mirror Mirror");
-                    ui.label(RichText::new(format!("Versión {}", env!("CARGO_PKG_VERSION"))).weak());
+                    ui.heading(crate::i18n::tr("Mirror Mirror"));
+                    ui.label(RichText::new(crate::trf!("Versión {}", _0 = env!("CARGO_PKG_VERSION"))).weak());
                     ui.add_space(6.0);
-                    ui.label("Comparador de carpetas, archivos y servidores remotos (SFTP/FTP), con soporte para ramas de git, sesiones guardadas y edición con fusión de diferencias.");
+                    ui.label(crate::i18n::tr("Comparador de carpetas, archivos y servidores remotos (SFTP/FTP), con soporte para ramas de git, sesiones guardadas y edición con fusión de diferencias."));
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Licencia MIT.").weak());
+                    ui.label(RichText::new(crate::i18n::tr("Licencia MIT.")).weak());
                     ui.add_space(8.0);
-                    if ui.button("Cerrar").clicked() {
+                    if ui.button(crate::i18n::tr("Cerrar")).clicked() {
                         close = true;
                     }
                 });
@@ -503,14 +499,14 @@ impl App {
         if let Some(c) = &self.tab_confirm {
             let msg = match c {
                 TabConfirm::Close(_) => {
-                    "Hay cambios sin guardar en esta pestaña. Si la cierras se perderán."
+                    crate::i18n::tr("Hay cambios sin guardar en esta pestaña. Si la cierras se perderán.")
                 }
                 TabConfirm::Change { .. } => {
-                    "Hay cambios sin guardar en este lado. Si cambias de archivo se perderán."
+                    crate::i18n::tr("Hay cambios sin guardar en este lado. Si cambias de archivo se perderán.")
                 }
             };
             let mut decision: Option<bool> = None;
-            egui::Window::new("Cambios sin guardar")
+            egui::Window::new(crate::i18n::tr("Cambios sin guardar"))
                 .collapsible(false)
                 .fixed_size([480.0, 190.0])
                 .vscroll(true)
@@ -519,10 +515,10 @@ impl App {
                 .show(ctx, |ui| {
                     ui.label(msg);
                     ui.horizontal(|ui| {
-                        if ui.button("Descartar y continuar").clicked() {
+                        if ui.button(crate::i18n::tr("Descartar y continuar")).clicked() {
                             decision = Some(true);
                         }
-                        if ui.button("Cancelar").clicked() {
+                        if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                             decision = Some(false);
                         }
                     });
@@ -549,7 +545,7 @@ impl App {
         // Ruta de un archivo del servidor
         if let Some(p) = self.path_prompt.as_mut() {
             let (mut ok, mut cancel) = (false, false);
-            egui::Window::new("Archivo del servidor")
+            egui::Window::new(crate::i18n::tr("Archivo del servidor"))
                 .collapsible(false)
                 .fixed_size([480.0, 200.0])
                 .vscroll(true)
@@ -557,16 +553,16 @@ impl App {
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.set_max_width(440.0);
-                    ui.label("Ruta del archivo, relativa a la carpeta remota de la conexión:");
+                    ui.label(crate::i18n::tr("Ruta del archivo, relativa a la carpeta remota de la conexión:"));
                     let resp = ui.add(egui::TextEdit::singleline(&mut p.text).desired_width(400.0));
                     if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         ok = true;
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("Abrir").clicked() {
+                        if ui.button(crate::i18n::tr("Abrir")).clicked() {
                             ok = true;
                         }
-                        if ui.button("Cancelar").clicked() {
+                        if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                             cancel = true;
                         }
                     });
@@ -577,7 +573,7 @@ impl App {
                 if let Some(p) = self.path_prompt.take() {
                     let rel = p.text.trim().trim_start_matches('/').to_string();
                     if rel.is_empty() {
-                        self.msg = "Escribe la ruta del archivo".into();
+                        self.msg = crate::i18n::tr("Escribe la ruta del archivo").into();
                     } else if let Some(i) = self.tab_index(p.tab_id) {
                         let t = &self.tabs[i];
                         let spec = p.spec.unwrap_or_else(|| {
@@ -607,19 +603,17 @@ impl App {
                 };
                 let mut parts = Vec::new();
                 if c.left {
-                    parts.push(format!("«{name_l}» (izquierdo)"));
+                    parts.push(crate::trf!("«{name_l}» (izquierdo)", name_l = name_l));
                 }
                 if c.right {
-                    parts.push(format!("«{name_r}» (derecho)"));
+                    parts.push(crate::trf!("«{name_r}» (derecho)", name_r = name_r));
                 }
                 let (subject, verb) = if parts.len() == 1 {
-                    (format!("El archivo {}", parts[0]), "cambió")
+                    (crate::trf!("El archivo {}", _0 = parts[0]), crate::i18n::tr("cambió"))
                 } else {
-                    (format!("Los archivos {}", parts.join(" y ")), "cambiaron")
+                    (crate::trf!("Los archivos {}", _0 = parts.join(crate::i18n::tr(" y "))), crate::i18n::tr("cambiaron"))
                 };
-                let message = format!(
-                    "{subject} {verb} en el disco mientras estaba abierto en esta pestaña."
-                );
+                let message = crate::trf!("{subject} {verb} en el disco mientras estaba abierto en esta pestaña.", subject = subject, verb = verb);
                 let (dirty_l, dirty_r) = self.tabs[i]
                     .diff
                     .as_ref()
@@ -627,7 +621,7 @@ impl App {
                     .unwrap_or((false, false));
                 let loses = (c.left && dirty_l) || (c.right && dirty_r);
                 let mut decision: Option<bool> = None;
-                egui::Window::new("Archivo modificado por otro programa")
+                egui::Window::new(crate::i18n::tr("Archivo modificado por otro programa"))
                     .collapsible(false)
                     .fixed_size([500.0, 280.0])
                     .vscroll(true)
@@ -640,18 +634,18 @@ impl App {
                             ui.add_space(4.0);
                             ui.label(
                                 RichText::new(
-                                    "Al recargar se perderán los cambios sin guardar de ese lado.",
+                                    crate::i18n::tr("Al recargar se perderán los cambios sin guardar de ese lado."),
                                 )
                                 .color(warn_color(ui.visuals().dark_mode)),
                             );
                         }
                         ui.add_space(6.0);
-                        ui.label("¿Quieres volver a leerlo desde el disco?");
+                        ui.label(crate::i18n::tr("¿Quieres volver a leerlo desde el disco?"));
                         ui.horizontal(|ui| {
-                            if ui.button("Recargar").clicked() {
+                            if ui.button(crate::i18n::tr("Recargar")).clicked() {
                                 decision = Some(true);
                             }
-                            if ui.button("No recargar").clicked() {
+                            if ui.button(crate::i18n::tr("No recargar")).clicked() {
                                 decision = Some(false);
                             }
                         });

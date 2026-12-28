@@ -100,11 +100,9 @@ impl SchemaViewState {
         let right_changes = result.only_right_tables().len();
         let modified = result.modified_tables().len();
         let summary = if result.is_equal() {
-            "No hay diferencias en esta tabla.".to_string()
+            crate::i18n::tr("No hay diferencias en esta tabla.").to_string()
         } else {
-            format!(
-                "{modified} modificada(s) | {left_changes} solo a la izquierda | {right_changes} solo a la derecha"
-            )
+            crate::trf!("{modified} modificada(s) | {left_changes} solo a la izquierda | {right_changes} solo a la derecha", modified = modified, left_changes = left_changes, right_changes = right_changes)
         };
 
         Self {
@@ -148,12 +146,12 @@ impl SchemaViewState {
                     ui.selectable_value(
                         &mut self.mode,
                         SchemaMode::SideBySide,
-                        RichText::new("Side-by-Side").size(11.0),
+                        RichText::new(crate::i18n::tr("Side-by-Side")).size(11.0),
                     );
                     ui.selectable_value(
                         &mut self.mode,
                         SchemaMode::Unified,
-                        RichText::new("Unified").size(11.0),
+                        RichText::new(crate::i18n::tr("Unified")).size(11.0),
                     );
                     ui.separator();
                     ui.label(

@@ -93,7 +93,7 @@ fn sort_json(value: &serde_json::Value) -> serde_json::Value {
 
 fn decimal_from_f64(value: f64) -> Result<BigDecimal, DbError> {
     value.to_string().parse::<BigDecimal>().map_err(|error| {
-        DbError::DataDiff(format!("no se pudo convertir {value} a decimal: {error}"))
+        DbError::DataDiff(crate::trf!("no se pudo convertir {value} a decimal: {error}", value = value, error = error))
     })
 }
 
@@ -214,9 +214,7 @@ fn decode_postgres_fallback(
         }
         _ => {}
     }
-    Err(DbError::DataDiff(format!(
-        "no se pudo decodificar el valor de la columna índice {index} (tipo PostgreSQL no soportado)"
-    )))
+    Err(DbError::DataDiff(crate::trf!("no se pudo decodificar el valor de la columna índice {index} (tipo PostgreSQL no soportado)", index = index)))
 }
 
 pub(super) fn decode_mysql_row(
@@ -380,9 +378,7 @@ fn decode_mysql_fallback(
         }
         _ => {}
     }
-    Err(DbError::DataDiff(format!(
-        "no se pudo decodificar el valor de la columna índice {index} (tipo MySQL no soportado)"
-    )))
+    Err(DbError::DataDiff(crate::trf!("no se pudo decodificar el valor de la columna índice {index} (tipo MySQL no soportado)", index = index)))
 }
 
 pub(super) fn decode_sqlite_row(
@@ -457,17 +453,13 @@ fn decode_sqlite_text(
     match hint {
         CanonicalType::Json => {
             let value = serde_json::from_str(&text).map_err(|error| {
-                DbError::DataDiff(format!(
-                    "JSON inválido en la columna índice {index}: {error}"
-                ))
+                DbError::DataDiff(crate::trf!("JSON inválido en la columna índice {index}: {error}", index = index, error = error))
             })?;
             Ok(canonical_json(value))
         }
         CanonicalType::Uuid => {
             let value = sqlx::types::Uuid::parse_str(&text).map_err(|error| {
-                DbError::DataDiff(format!(
-                    "UUID inválido en la columna índice {index}: {error}"
-                ))
+                DbError::DataDiff(crate::trf!("UUID inválido en la columna índice {index}: {error}", index = index, error = error))
             })?;
             Ok(CanonicalValue::Text(value.to_string().into_boxed_str()))
         }
@@ -477,9 +469,7 @@ fn decode_sqlite_text(
             }
             match parse_sqlite_datetime(&text) {
                 Some(value) => Ok(canonical_date(value.date())),
-                None => Err(DbError::DataDiff(format!(
-                    "fecha inválida en la columna índice {index}: {text}"
-                ))),
+                None => Err(DbError::DataDiff(crate::trf!("fecha inválida en la columna índice {index}: {text}", index = index, text = text))),
             }
         }
         CanonicalType::Time => {
@@ -488,24 +478,18 @@ fn decode_sqlite_text(
             }
             match parse_sqlite_datetime(&text) {
                 Some(value) => Ok(canonical_time(value.time())),
-                None => Err(DbError::DataDiff(format!(
-                    "hora inválida en la columna índice {index}: {text}"
-                ))),
+                None => Err(DbError::DataDiff(crate::trf!("hora inválida en la columna índice {index}: {text}", index = index, text = text))),
             }
         }
         CanonicalType::Timestamp | CanonicalType::TimestampUtc => {
             match parse_sqlite_datetime(&text) {
                 Some(value) => Ok(canonical_datetime(value)),
-                None => Err(DbError::DataDiff(format!(
-                    "fecha/hora inválida en la columna índice {index}: {text}"
-                ))),
+                None => Err(DbError::DataDiff(crate::trf!("fecha/hora inválida en la columna índice {index}: {text}", index = index, text = text))),
             }
         }
         CanonicalType::Decimal { .. } => {
             let value = text.parse::<BigDecimal>().map_err(|error| {
-                DbError::DataDiff(format!(
-                    "decimal inválido en la columna índice {index}: {error}"
-                ))
+                DbError::DataDiff(crate::trf!("decimal inválido en la columna índice {index}: {error}", index = index, error = error))
             })?;
             Ok(canonical_decimal(value))
         }
@@ -582,7 +566,5 @@ fn decode_sqlite_fallback(
         }
         _ => {}
     }
-    Err(DbError::DataDiff(format!(
-        "no se pudo decodificar el valor de la columna índice {index} (tipo SQLite no soportado)"
-    )))
+    Err(DbError::DataDiff(crate::trf!("no se pudo decodificar el valor de la columna índice {index} (tipo SQLite no soportado)", index = index)))
 }

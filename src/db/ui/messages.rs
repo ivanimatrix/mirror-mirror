@@ -25,7 +25,7 @@ impl DbUiState {
         self.apply_prompt = None;
         self.host_key_approval = None;
         if !was_running {
-            self.status = "Listo para comparar.".to_string();
+            self.status = crate::i18n::tr("Listo para comparar.").to_string();
         }
     }
 
@@ -40,7 +40,7 @@ impl DbUiState {
         let mut approve = false;
         let mut cancel = false;
         let mut open = true;
-        egui::Window::new("Clave de host SSH desconocida")
+        egui::Window::new(crate::i18n::tr("Clave de host SSH desconocida"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -53,22 +53,22 @@ impl DbUiState {
                     .num_columns(2)
                     .spacing([12.0, 4.0])
                     .show(ui, |ui| {
-                        ui.label("Servidor:");
+                        ui.label(crate::i18n::tr("Servidor:"));
                         ui.monospace(crate::ssh::host_entry(&info.host, info.port));
                         ui.end_row();
-                        ui.label("Tipo de clave:");
+                        ui.label(crate::i18n::tr("Tipo de clave:"));
                         ui.monospace(&info.key_type);
                         ui.end_row();
-                        ui.label("Huella SHA-256:");
+                        ui.label(crate::i18n::tr("Huella SHA-256:"));
                         ui.monospace(&info.fingerprint);
                         ui.end_row();
                     });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Cancelar").clicked() {
+                    if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                         cancel = true;
                     }
-                    if ui.button("Confiar en esta clave y conectar").clicked() {
+                    if ui.button(crate::i18n::tr("Confiar en esta clave y conectar")).clicked() {
                         approve = true;
                     }
                 });
@@ -76,7 +76,7 @@ impl DbUiState {
         if cancel || !open {
             self.host_key_approval = None;
             self.error =
-                Some("Conexión cancelada: la clave del servidor no fue aprobada.".to_string());
+                Some(crate::i18n::tr("Conexión cancelada: la clave del servidor no fue aprobada.").to_string());
             return;
         }
         if approve {
@@ -103,7 +103,7 @@ impl DbUiState {
         if self.refresh_after_apply {
             self.refresh_after_apply = false;
             self.start_introspection(ctx);
-            self.status = "Cambios aplicados. Actualizando el esquema…".to_string();
+            self.status = crate::i18n::tr("Cambios aplicados. Actualizando el esquema…").to_string();
         }
 
         if self.running || self.left.busy || self.right.busy {
@@ -129,11 +129,8 @@ impl DbUiState {
                         modal.test_result = Some(match &result {
                             Ok(probe) => {
                                 let version =
-                                    probe.version.as_deref().unwrap_or("versión desconocida");
-                                Ok(format!(
-                                    "Conexión correcta · {version} · {} esquema(s).",
-                                    probe.schemas.len()
-                                ))
+                                    probe.version.as_deref().unwrap_or(crate::i18n::tr("versión desconocida"));
+                                Ok(crate::trf!("Conexión correcta · {version} · {} esquema(s).", version = version, _0 = probe.schemas.len()))
                             }
                             Err(error) => Err(error.clone()),
                         });
@@ -152,19 +149,16 @@ impl DbUiState {
                             );
                         }
                         state.error = None;
-                        let version = state.version.as_deref().unwrap_or("versión desconocida");
-                        state.status = format!(
-                            "Conexión correcta - {version} - {} esquema(s)",
-                            state.schemas.len()
-                        );
-                        self.status = format!("{}: conexión correcta.", side.label());
+                        let version = state.version.as_deref().unwrap_or(crate::i18n::tr("versión desconocida"));
+                        state.status = crate::trf!("Conexión correcta - {version} - {} esquema(s)", version = version, _0 = state.schemas.len());
+                        self.status = crate::trf!("{}: conexión correcta.", _0 = side.label());
                         self.error = None;
                     }
                     Err(error) => {
                         let state = self.side_mut(side);
                         state.status.clear();
                         state.error = Some(error.clone());
-                        self.status = format!("{}: {error}", side.label());
+                        self.status = format!("{}: {error}", side.label(), error = error);
                         if let Some(info) = crate::ssh::parse_host_key_approval(&error) {
                             let retry = self
                                 .side_ref(side)
@@ -241,13 +235,13 @@ impl DbUiState {
                             .filter(|row| row.status != TableStatus::Same)
                             .count();
                         self.status = if differences == 0 {
-                            "Esquema comparado. No hay diferencias.".to_string()
+                            crate::i18n::tr("Esquema comparado. No hay diferencias.").to_string()
                         } else {
-                            format!("Esquema comparado. {differences} tabla(s) con diferencias.")
+                            crate::trf!("Esquema comparado. {differences} tabla(s) con diferencias.", differences = differences)
                         };
                         self.error = None;
-                        self.left.status = "Esquema introspeccionado.".to_string();
-                        self.right.status = "Esquema introspeccionado.".to_string();
+                        self.left.status = crate::i18n::tr("Esquema introspeccionado.").to_string();
+                        self.right.status = crate::i18n::tr("Esquema introspeccionado.").to_string();
                     }
                     Err(error) => {
                         self.left.introspector = None;
@@ -275,7 +269,7 @@ impl DbUiState {
                                 at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
                                 mode: match stats.mode {
                                     crate::db::diff::DiffMode::Merge => "merge",
-                                    crate::db::diff::DiffMode::Exact => "exacto",
+                                    crate::db::diff::DiffMode::Exact => crate::i18n::tr("exacto"),
                                     crate::db::diff::DiffMode::Checksum => "checksum",
                                 }
                                 .to_string(),
@@ -290,10 +284,7 @@ impl DbUiState {
                             self.recent_results.truncate(20);
                         }
                         self.error = None;
-                        self.status = format!(
-                            "Comparación de datos completada: {} diferencia(s).",
-                            self.grid.total()
-                        );
+                        self.status = crate::trf!("Comparación de datos completada: {} diferencia(s).", _0 = self.grid.total());
                     }
                     Err(error) => {
                         self.grid.finished = true;
@@ -313,7 +304,7 @@ impl DbUiState {
                 }
                 self.grid.update_progress(left_only, right_only, modified);
                 if self.status.is_empty() {
-                    self.status = "Comparando datos…".to_string();
+                    self.status = crate::i18n::tr("Comparando datos…").to_string();
                 }
             }
             UiMsg::DataChecksum { task, stats } => {
@@ -328,7 +319,7 @@ impl DbUiState {
                     Ok(file) => {
                         self.script = Some(ScriptViewer::new(file));
                         self.error = None;
-                        self.status = "Script generado. Revísalo antes de ejecutarlo.".to_string();
+                        self.status = crate::i18n::tr("Script generado. Revísalo antes de ejecutarlo.").to_string();
                     }
                     Err(error) => {
                         self.error = Some(error.clone());
@@ -347,7 +338,7 @@ impl DbUiState {
                         let summary = outcome.describe();
                         if outcome.is_success() {
                             self.error = None;
-                            self.status = format!("{summary} Actualizando el esquema…");
+                            self.status = crate::trf!("{summary} Actualizando el esquema…", summary = summary);
                         } else {
                             self.error = Some(summary.clone());
                             self.status = summary;
@@ -382,11 +373,8 @@ impl DbUiState {
                 self.cancel = None;
                 let message = match &result {
                     Ok(probe) => {
-                        let version = probe.version.as_deref().unwrap_or("versión desconocida");
-                        Ok(format!(
-                            "Conexión correcta · {version} · {} esquema(s).",
-                            probe.schemas.len()
-                        ))
+                        let version = probe.version.as_deref().unwrap_or(crate::i18n::tr("versión desconocida"));
+                        Ok(crate::trf!("Conexión correcta · {version} · {} esquema(s).", version = version, _0 = probe.schemas.len()))
                     }
                     Err(error) => Err(error.clone()),
                 };
@@ -417,7 +405,7 @@ impl DbUiState {
                     Ok(probe) => {
                         self.error = None;
                         self.status = message.unwrap_or_else(|_| {
-                            format!("Conexión correcta · {} esquema(s).", probe.schemas.len())
+                            crate::trf!("Conexión correcta · {} esquema(s).", _0 = probe.schemas.len())
                         });
                     }
                     Err(error) => {
@@ -431,7 +419,7 @@ impl DbUiState {
                 match result {
                     Ok(text) => {
                         self.error = None;
-                        self.status = format!("Informe guardado: {text}");
+                        self.status = crate::trf!("Informe guardado: {text}", text = text);
                     }
                     Err(error) => {
                         self.error = Some(error.clone());
@@ -442,9 +430,9 @@ impl DbUiState {
             UiMsg::Saved(result) => match result {
                 Ok(path) => {
                     if let Some(script) = self.script.as_mut() {
-                        script.saved = Some(format!("Guardado en {}", path.display()));
+                        script.saved = Some(crate::trf!("Guardado en {}", _0 = path.display()));
                     }
-                    self.status = format!("Script guardado en {}.", path.display());
+                    self.status = crate::trf!("Script guardado en {}.", _0 = path.display());
                 }
                 Err(error) => {
                     self.error = Some(error.clone());
@@ -452,7 +440,7 @@ impl DbUiState {
                 }
             },
             UiMsg::ProfilesSaved(result) => match result {
-                Ok(()) => self.status = "Perfiles guardados.".to_string(),
+                Ok(()) => self.status = crate::i18n::tr("Perfiles guardados.").to_string(),
                 Err(error) => {
                     self.error = Some(error.clone());
                     self.status = error;

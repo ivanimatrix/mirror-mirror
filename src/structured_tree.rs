@@ -34,8 +34,8 @@ impl StructNode {
     /// Resumen corto para mostrar en el árbol de diferencias.
     fn summary(&self) -> String {
         match self {
-            Self::Object(entries) => format!("{{{} campos}}", entries.len()),
-            Self::Array(items) => format!("[{} elementos]", items.len()),
+            Self::Object(entries) => crate::trf!("{{{} campos}}", _0 = entries.len()),
+            Self::Array(items) => crate::trf!("[{} elementos]", _0 = items.len()),
             Self::Leaf(v) => v.clone(),
         }
     }
@@ -45,22 +45,22 @@ impl StructNode {
 pub fn parse_node(text: &str, kind: StructuredKind) -> Result<StructNode, String> {
     match kind {
         StructuredKind::Json => {
-            let v: Value = serde_json::from_str(text).map_err(|e| format!("JSON inválido: {e}"))?;
+            let v: Value = serde_json::from_str(text).map_err(|e| crate::trf!("JSON inválido: {e}", e = e))?;
             Ok(StructNode::from_json(&v))
         }
         StructuredKind::Yaml => {
             let v: serde_yaml::Value =
-                serde_yaml::from_str(text).map_err(|e| format!("YAML inválido: {e}"))?;
+                serde_yaml::from_str(text).map_err(|e| crate::trf!("YAML inválido: {e}", e = e))?;
             let j = crate::structured_diff::yaml_to_json(v)?;
             Ok(StructNode::from_json(&j))
         }
         StructuredKind::Toml => {
-            let v: toml::Value = toml::from_str(text).map_err(|e| format!("TOML inválido: {e}"))?;
+            let v: toml::Value = toml::from_str(text).map_err(|e| crate::trf!("TOML inválido: {e}", e = e))?;
             let j = crate::structured_diff::toml_to_json(v);
             Ok(StructNode::from_json(&j))
         }
         StructuredKind::Xml => xml_node(text),
-        _ => Err("formato sin árbol estructural".into()),
+        _ => Err(crate::i18n::tr("formato sin árbol estructural").into()),
     }
 }
 
@@ -100,11 +100,13 @@ fn xml_node(text: &str) -> Result<StructNode, String> {
             }
             MarkupToken::End { name } => {
                 let Some((open, entries)) = stack.pop() else {
-                    return Err(format!("XML inválido: cierre </{name}> sin apertura"));
+                    return Err(crate::trf!("XML inválido: cierre </{name}> sin apertura", name = name));
                 };
                 if open != name {
-                    return Err(format!(
-                        "XML inválido: se cierra </{name}> pero está abierto <{open}>"
+                    return Err(crate::trf!(
+                        "XML inválido: se cierra </{name}> pero está abierto <{open}>",
+                        name = name,
+                        open = open
                     ));
                 }
                 let node = StructNode::Object(entries);
@@ -127,9 +129,9 @@ fn xml_node(text: &str) -> Result<StructNode, String> {
         }
     }
     if let Some((open, _)) = stack.pop() {
-        return Err(format!("XML inválido: falta cerrar <{open}>"));
+        return Err(crate::trf!("XML inválido: falta cerrar <{open}>", open = open));
     }
-    root.ok_or_else(|| "XML sin elemento raíz".into())
+    root.ok_or_else(|| crate::i18n::tr("XML sin elemento raíz").into())
 }
 
 /// Tipo de cambio de un nodo.
@@ -205,10 +207,10 @@ pub fn diff_texts(
     left_name: &str,
     right_name: &str,
 ) -> Result<NodeDiff, String> {
-    let lk = detect_kind(left_name).ok_or("tipo no soportado")?;
-    let rk = detect_kind(right_name).ok_or("tipo no soportado")?;
+    let lk = detect_kind(left_name).ok_or(crate::i18n::tr("tipo no soportado"))?;
+    let rk = detect_kind(right_name).ok_or(crate::i18n::tr("tipo no soportado"))?;
     if lk != rk {
-        return Err("los dos archivos deben tener el mismo tipo".into());
+        return Err(crate::i18n::tr("los dos archivos deben tener el mismo tipo").into());
     }
     let l = parse_node(left, lk)?;
     let r = parse_node(right, rk)?;

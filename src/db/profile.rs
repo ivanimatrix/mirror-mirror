@@ -194,10 +194,7 @@ impl DbProfile {
     pub fn summary_subtitle(&self) -> String {
         match self.engine {
             DbEngine::Sqlite => {
-                format!(
-                    "SQLite · {}",
-                    self.path.as_deref().unwrap_or("archivo desconocido")
-                )
+                format!("SQLite · {}", self.path.as_deref().unwrap_or(crate::i18n::tr("archivo desconocido")))
             }
             DbEngine::Postgres | DbEngine::MySql => {
                 let host = if self.host.is_empty() {
@@ -287,7 +284,7 @@ pub fn load_profiles() -> Vec<DbProfile> {
 /// Guarda los perfiles **sin secretos**.
 pub fn save_profiles(profiles: &[DbProfile]) -> Result<(), DbError> {
     let path = profiles_file()
-        .ok_or_else(|| DbError::Profile("no se encontró la carpeta de configuración".into()))?;
+        .ok_or_else(|| DbError::Profile(crate::i18n::tr("no se encontró la carpeta de configuración").into()))?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| DbError::Profile(e.to_string()))?;
     }

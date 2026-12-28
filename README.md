@@ -193,6 +193,7 @@ mirror-mirror db-diff --left <PERFIL_O_URI> --right <PERFIL_O_URI> [--schema <ES
 **Archivo → Preferencias** abre una ventana fija centrada con un panel de secciones a la izquierda y las opciones de la sección a la derecha.
 
 - **General → Apariencia**: elige el tema **Claro** u **Oscuro**. El cambio se aplica al instante.
+- **General → Idioma**: elige el idioma de la interfaz (**Español**, **Inglés**, **Francés** o **Portugués**). El cambio se aplica al instante y se guarda automáticamente. El idioma por defecto es **Español**.
 - **Comparar Carpetas**: elige una **fuente instalada en el sistema** (o la predeterminada) y su **tamaño** entre 8 y 24 puntos. La fuente y el tamaño se aplican a las filas del árbol y de la tabla del comparador de carpetas, en los dos paneles, con una vista previa en la propia ventana. El peso y la fecha se recolocan automáticamente para seguir siendo legibles con fuentes grandes.
 - **Comparar archivos**: elige una **fuente monoespaciada** instalada en el sistema (o la predeterminada) y su **tamaño**. Se aplica al texto y a los números de línea de la vista de comparación de archivos.
 

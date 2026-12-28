@@ -57,10 +57,7 @@ impl Drop for ScriptFile {
 impl ScriptFile {
     pub(super) fn for_tests(sql: &str, warnings: Vec<String>, statements: usize) -> Self {
         let sequence = SCRIPT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "mirror-mirror-script-test-{}-{sequence}.sql",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(crate::trf!("mirror-mirror-script-test-{}-{sequence}.sql", _0 = std::process::id(), sequence = sequence));
         let offsets_path = path.with_extension("sql.idx");
         std::fs::write(&path, sql).expect("escribir script de prueba");
         let (bytes, total_lines, max_chars, small_text) =
@@ -166,7 +163,7 @@ impl ScriptViewer {
         } else {
             crate::ui::ThemeMode::Light
         });
-        egui::Window::new("Script SQL de sincronización")
+        egui::Window::new(crate::i18n::tr("Script SQL de sincronización"))
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .fixed_size([940.0, 660.0])
@@ -184,34 +181,27 @@ impl ScriptViewer {
                         .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
                     };
                     let copy = ui
-                        .add_enabled(self.can_copy(), button("Copy SQL"))
+                        .add_enabled(self.can_copy(), button(crate::i18n::tr("Copy SQL")))
                         .on_hover_text(if self.can_copy() {
-                            "Copia el script completo."
+                            crate::i18n::tr("Copia el script completo.")
                         } else {
-                            "El script es demasiado grande para copiarlo al portapapeles; guárdalo como archivo."
+                            crate::i18n::tr("El script es demasiado grande para copiarlo al portapapeles; guárdalo como archivo.")
                         });
                     if copy.clicked() {
                         action.copy = true;
                     }
-                    if ui.add(button("Export .sql…")).clicked() {
+                    if ui.add(button(crate::i18n::tr("Export .sql…"))).clicked() {
                         action.save = true;
                     }
                     ui.separator();
                     let (ddl, dml) = self.statement_counts();
                     ui.label(
-                        RichText::new(format!(
-                            "{} sentencia(s) · {ddl} DDL / {dml} DML",
-                            self.statements
-                        ))
+                        RichText::new(crate::trf!("{} sentencia(s) · {ddl} DDL / {dml} DML", _0 = self.statements, ddl = ddl, dml = dml))
                         .size(10.5)
                         .color(palette.text_secondary),
                     );
                     ui.label(
-                        RichText::new(format!(
-                            "{} línea(s) · {}",
-                            self.file.total_lines,
-                            format_bytes(self.file.bytes)
-                        ))
+                        RichText::new(crate::trf!("{} línea(s) · {}", _0 = self.file.total_lines, _1 = format_bytes(self.file.bytes)))
                         .size(10.5)
                         .color(palette.text_muted),
                     );
@@ -224,10 +214,7 @@ impl ScriptViewer {
                     }
                 });
                 if !self.warnings.is_empty() {
-                    egui::CollapsingHeader::new(format!(
-                        "Advertencias antes de ejecutar ({})",
-                        self.warnings.len()
-                    ))
+                    egui::CollapsingHeader::new(crate::trf!("Advertencias antes de ejecutar ({})", _0 = self.warnings.len()))
                     .default_open(true)
                     .show(ui, |ui| {
                         egui::ScrollArea::vertical()
@@ -239,7 +226,7 @@ impl ScriptViewer {
                             )
                             .show(ui, |ui| {
                                 for warning in &self.warnings {
-                                    ui.label(format!("- {warning}"));
+                                    ui.label(format!("- {warning}", warning = warning));
                                 }
                             });
                     });
@@ -256,7 +243,7 @@ impl ScriptViewer {
 
     fn show_sql(&self, ui: &mut Ui) {
         if self.total_lines() == 0 {
-            ui.label(RichText::new("(el script está vacío)").weak());
+            ui.label(RichText::new(crate::i18n::tr("(el script está vacío)")).weak());
             return;
         }
         let dark = ui.visuals().dark_mode;
@@ -272,7 +259,7 @@ impl ScriptViewer {
             Err(error) => {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
-                    format!("No se pudo abrir el script: {error}"),
+                    crate::trf!("No se pudo abrir el script: {error}", error = error),
                 );
                 return;
             }
@@ -282,7 +269,7 @@ impl ScriptViewer {
             Err(error) => {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
-                    format!("No se pudo abrir el índice del script: {error}"),
+                    crate::trf!("No se pudo abrir el índice del script: {error}", error = error),
                 );
                 return;
             }
@@ -392,7 +379,7 @@ fn format_bytes(bytes: u64) -> String {
     } else if bytes >= 1024 {
         format!("{:.1} KiB", bytes as f64 / 1024.0)
     } else {
-        format!("{bytes} B")
+        format!("{bytes} B", bytes = bytes)
     }
 }
 
@@ -427,16 +414,13 @@ pub(super) fn generate_script_file(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or_default();
-    let path = std::env::temp_dir().join(format!(
-        "mirror-mirror-script-{}-{sequence}-{nanos}.sql",
-        std::process::id()
-    ));
+    let path = std::env::temp_dir().join(format!("mirror-mirror-script-{}-{sequence}-{nanos}.sql", std::process::id(), sequence = sequence, nanos = nanos));
     let offsets_path = path.with_extension("sql.idx");
     let cleanup = (path.clone(), offsets_path.clone());
 
     let result = (|| -> Result<ScriptFile, DbError> {
         let file = File::create(&path)
-            .map_err(|error| DbError::SyncGen(format!("no se pudo crear el script: {error}")))?;
+            .map_err(|error| DbError::SyncGen(crate::trf!("no se pudo crear el script: {error}", error = error)))?;
         let mut sink = FileSink::new(BufWriter::new(file));
         sink.begin()?;
         if include_ddl {
@@ -445,22 +429,18 @@ pub(super) fn generate_script_file(
         if dml_requested && !include_dml {
             if let Some(plan) = plan {
                 let label = match plan.mode {
-                    DiffMode::Exact => "exacta (multiconjunto)",
-                    DiffMode::Checksum => "checksum (probabilística)",
+                    DiffMode::Exact => crate::i18n::tr("exacta (multiconjunto)"),
+                    DiffMode::Checksum => crate::i18n::tr("checksum (probabilística)"),
                     DiffMode::Merge => "merge",
                 };
-                sink.comment(&format!(
-                    "-- DML omitido: la tabla no tiene clave única (comparación {label})."
-                ))?;
-                sink.warn(format!(
-                    "No se generó DML por fila: sin clave única no existe un WHERE seguro. Comparación usada: {label}."
-                ));
+                sink.comment(&crate::trf!("-- DML omitido: la tabla no tiene clave única (comparación {label}).", label = label))?;
+                sink.warn(crate::trf!("No se generó DML por fila: sin clave única no existe un WHERE seguro. Comparación usada: {label}.", label = label));
             }
         }
         if include_dml {
             let Some(plan) = plan else {
                 return Err(DbError::SyncGen(
-                    "no hay un plan de datos para generar el DML".to_string(),
+                    crate::i18n::tr("no hay un plan de datos para generar el DML").to_string(),
                 ));
             };
             let mut builder = DmlScriptBuilder::new(plan, target.engine, &options, &mut sink);
@@ -481,7 +461,7 @@ pub(super) fn generate_script_file(
                 }
                 None => {
                     return Err(DbError::SyncGen(
-                        "la comparación no tiene almacén de diferencias".to_string(),
+                        crate::i18n::tr("la comparación no tiene almacén de diferencias").to_string(),
                     ));
                 }
             }
@@ -493,12 +473,12 @@ pub(super) fn generate_script_file(
         let mut writer = sink.into_inner();
         writer
             .flush()
-            .map_err(|error| DbError::SyncGen(format!("no se pudo vaciar el script: {error}")))?;
+            .map_err(|error| DbError::SyncGen(crate::trf!("no se pudo vaciar el script: {error}", error = error)))?;
         let file = writer
             .into_inner()
-            .map_err(|error| DbError::SyncGen(format!("no se pudo cerrar el script: {error}")))?;
+            .map_err(|error| DbError::SyncGen(crate::trf!("no se pudo cerrar el script: {error}", error = error)))?;
         file.sync_all().map_err(|error| {
-            DbError::SyncGen(format!("no se pudo sincronizar el script: {error}"))
+            DbError::SyncGen(crate::trf!("no se pudo sincronizar el script: {error}", error = error))
         })?;
         drop(file);
 
@@ -528,13 +508,13 @@ fn index_script(
     offsets_path: &Path,
 ) -> Result<(u64, usize, usize, Option<String>), DbError> {
     let mut file = File::open(path)
-        .map_err(|error| DbError::SyncGen(format!("no se pudo abrir el script: {error}")))?;
+        .map_err(|error| DbError::SyncGen(crate::trf!("no se pudo abrir el script: {error}", error = error)))?;
     let bytes = file
         .metadata()
-        .map_err(|error| DbError::SyncGen(format!("no se pudo medir el script: {error}")))?
+        .map_err(|error| DbError::SyncGen(crate::trf!("no se pudo medir el script: {error}", error = error)))?
         .len();
     let mut offsets = BufWriter::new(File::create(offsets_path).map_err(|error| {
-        DbError::SyncGen(format!("no se pudo crear el índice del script: {error}"))
+        DbError::SyncGen(crate::trf!("no se pudo crear el índice del script: {error}", error = error))
     })?);
     let mut buffer = vec![0u8; 1024 * 1024];
     let mut position = 0u64;
@@ -546,11 +526,11 @@ fn index_script(
 
     offsets
         .write_all(&0u64.to_le_bytes())
-        .map_err(|error| DbError::SyncGen(format!("no se pudo escribir el índice: {error}")))?;
+        .map_err(|error| DbError::SyncGen(crate::trf!("no se pudo escribir el índice: {error}", error = error)))?;
     loop {
         let read = file
             .read(&mut buffer)
-            .map_err(|error| DbError::SyncGen(format!("no se pudo leer el script: {error}")))?;
+            .map_err(|error| DbError::SyncGen(crate::trf!("no se pudo leer el script: {error}", error = error)))?;
         if read == 0 {
             break;
         }
@@ -568,7 +548,7 @@ fn index_script(
                     offsets
                         .write_all(&line_start.to_le_bytes())
                         .map_err(|error| {
-                            DbError::SyncGen(format!("no se pudo escribir el índice: {error}"))
+                            DbError::SyncGen(crate::trf!("no se pudo escribir el índice: {error}", error = error))
                         })?;
                 }
             }
@@ -582,7 +562,7 @@ fn index_script(
     }
     offsets
         .flush()
-        .map_err(|error| DbError::SyncGen(format!("no se pudo vaciar el índice: {error}")))?;
+        .map_err(|error| DbError::SyncGen(crate::trf!("no se pudo vaciar el índice: {error}", error = error)))?;
 
     let small_text = if collect_small {
         Some(String::from_utf8_lossy(&small).into_owned())
@@ -595,7 +575,7 @@ fn index_script(
 /// Copia `source` a `destination` de forma atómica, por bloques.
 pub(super) fn copy_file_atomic(source: &Path, destination: &Path) -> Result<(), String> {
     let mut input = File::open(source)
-        .map_err(|error| format!("No se pudo abrir {}: {error}", source.display()))?;
+        .map_err(|error| crate::trf!("No se pudo abrir {}: {error}", _0 = source.display(), error = error))?;
     crate::fsio::write_atomic_with(destination, false, |output| {
         std::io::copy(&mut input, output).map(|_| ())
     })

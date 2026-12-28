@@ -7,14 +7,14 @@ use std::path::Path;
 pub(crate) fn branch_choices(folder: &str) -> Result<(Vec<String>, String), String> {
     let folder = folder.trim();
     if folder.is_empty() {
-        return Err("Escribe la carpeta que quieres comparar".into());
+        return Err(crate::i18n::tr("Escribe la carpeta que quieres comparar").into());
     }
     if !Path::new(folder).is_dir() {
-        return Err("La carpeta no existe o no es un directorio".into());
+        return Err(crate::i18n::tr("La carpeta no existe o no es un directorio").into());
     }
     let g = gitinfo::read(Path::new(folder)).ok_or(
-        "La carpeta no pertenece a un repositorio git. Para comparar la misma carpeta \
-         entre ramas, primero debe ser un repositorio git.",
+        crate::i18n::tr("La carpeta no pertenece a un repositorio git. Para comparar la misma carpeta \
+         entre ramas, primero debe ser un repositorio git."),
     )?;
     let mut branches: Vec<String> = g.branches.into_iter().map(|b| b.name).collect();
     branches.sort_by_key(|b| b.to_lowercase());
@@ -31,20 +31,20 @@ pub(crate) fn branch_compare_specs(
     let left = left.trim();
     let right = right.trim();
     if folder.is_empty() {
-        return Err("Escribe la carpeta que quieres comparar".into());
+        return Err(crate::i18n::tr("Escribe la carpeta que quieres comparar").into());
     }
     if left.is_empty() || right.is_empty() {
-        return Err("Elige una rama para cada lado".into());
+        return Err(crate::i18n::tr("Elige una rama para cada lado").into());
     }
     if left == right {
-        return Err("Elige dos ramas distintas para poder ver diferencias".into());
+        return Err(crate::i18n::tr("Elige dos ramas distintas para poder ver diferencias").into());
     }
     let (branches, _) = branch_choices(folder)?;
     if !branches.iter().any(|b| b == left) {
-        return Err(format!("La rama «{left}» no existe en este repositorio"));
+        return Err(crate::trf!("La rama «{left}» no existe en este repositorio", left = left));
     }
     if !branches.iter().any(|b| b == right) {
-        return Err(format!("La rama «{right}» no existe en este repositorio"));
+        return Err(crate::trf!("La rama «{right}» no existe en este repositorio", right = right));
     }
     let dir = std::path::PathBuf::from(folder);
     Ok((
@@ -135,7 +135,7 @@ impl App {
         };
         let dark = ctx.style().visuals.dark_mode;
         let (mut go, mut close, mut browse, mut refresh) = (false, false, false, false);
-        egui::Window::new("Comparar la misma carpeta entre ramas")
+        egui::Window::new(crate::i18n::tr("Comparar la misma carpeta entre ramas"))
             .collapsible(false)
             .fixed_size([620.0, 360.0])
             .vscroll(true)
@@ -145,22 +145,22 @@ impl App {
                 ui.set_max_width(590.0);
                 ui.label(
                     RichText::new(
-                        "Compara el contenido de la misma carpeta en dos ramas de git. \
-                         La carpeta debe pertenecer a un repositorio git.",
+                        crate::i18n::tr("Compara el contenido de la misma carpeta en dos ramas de git. \
+                         La carpeta debe pertenecer a un repositorio git."),
                     )
                     .size(12.5),
                 );
                 ui.label(
                     RichText::new(
-                        "Al copiar diferencias hacia una rama se crea un commit; si esa rama \
-                         está activa, también se actualizan los archivos de la carpeta de trabajo.",
+                        crate::i18n::tr("Al copiar diferencias hacia una rama se crea un commit; si esa rama \
+                         está activa, también se actualizan los archivos de la carpeta de trabajo."),
                     )
                     .weak()
                     .size(11.5),
                 );
                 ui.add_space(6.0);
 
-                ui.label(RichText::new("Carpeta del repositorio").strong().size(12.0));
+                ui.label(RichText::new(crate::i18n::tr("Carpeta del repositorio")).strong().size(12.0));
                 ui.horizontal(|ui| {
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut p.folder)
@@ -170,12 +170,12 @@ impl App {
                     if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         refresh = true;
                     }
-                    if ui.button("Examinar…").clicked() {
+                    if ui.button(crate::i18n::tr("Examinar…")).clicked() {
                         browse = true;
                     }
                     if ui
-                        .button("Cargar ramas")
-                        .on_hover_text("Vuelve a leer las ramas locales del repositorio")
+                        .button(crate::i18n::tr("Cargar ramas"))
+                        .on_hover_text(crate::i18n::tr("Vuelve a leer las ramas locales del repositorio"))
                         .clicked()
                     {
                         refresh = true;
@@ -184,7 +184,7 @@ impl App {
                 if p.loaded_folder != p.folder.trim() {
                     ui.label(
                         RichText::new(
-                            "La carpeta cambió: pulsa «Cargar ramas» para actualizar la lista.",
+                            crate::i18n::tr("La carpeta cambió: pulsa «Cargar ramas» para actualizar la lista."),
                         )
                         .weak()
                         .size(11.0),
@@ -195,10 +195,10 @@ impl App {
                 let enabled = !p.branches.is_empty();
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Rama izquierda").size(12.0));
+                        ui.label(RichText::new(crate::i18n::tr("Rama izquierda")).size(12.0));
                         egui::ComboBox::from_id_salt("branch_compare_left")
                             .selected_text(if p.left.is_empty() {
-                                "(elige una rama)"
+                                crate::i18n::tr("(elige una rama)")
                             } else {
                                 &p.left
                             })
@@ -213,10 +213,10 @@ impl App {
                     });
                     ui.add_space(18.0);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Rama derecha").size(12.0));
+                        ui.label(RichText::new(crate::i18n::tr("Rama derecha")).size(12.0));
                         egui::ComboBox::from_id_salt("branch_compare_right")
                             .selected_text(if p.right.is_empty() {
-                                "(elige una rama)"
+                                crate::i18n::tr("(elige una rama)")
                             } else {
                                 &p.right
                             })
@@ -236,7 +236,7 @@ impl App {
                 } else if p.branches.len() < 2 && !p.branches.is_empty() {
                     ui.label(
                         RichText::new(
-                            "El repositorio solo tiene una rama. Crea otra para poder compararlas.",
+                            crate::i18n::tr("El repositorio solo tiene una rama. Crea otra para poder compararlas."),
                         )
                         .color(warn_color(dark))
                         .size(12.0),
@@ -250,12 +250,12 @@ impl App {
                         && !p.right.is_empty()
                         && p.left != p.right;
                     if ui
-                        .add_enabled(valid, egui::Button::new("Comparar ramas"))
+                        .add_enabled(valid, egui::Button::new(crate::i18n::tr("Comparar ramas")))
                         .clicked()
                     {
                         go = true;
                     }
-                    if ui.button("Cancelar").clicked() {
+                    if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                         close = true;
                     }
                 });

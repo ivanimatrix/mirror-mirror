@@ -140,7 +140,7 @@ impl DbUiState {
             table_rules: BTreeMap::new(),
             recent_results: Vec::new(),
             report_format: ReportFormat::Html,
-            status: "Elige o crea una conexión a cada lado y pulsa «Conectar y comparar esquema»."
+            status: crate::i18n::tr("Elige o crea una conexión a cada lado y pulsa «Conectar y comparar esquema».")
                 .to_string(),
             error: None,
             running: false,
@@ -261,7 +261,7 @@ impl DbUiState {
         let selected = self.selected_table.clone();
         self.load_table_rule(selected.as_deref());
         self.status =
-            "Workspace restaurado: revisa las conexiones y pulsa «Conectar y comparar esquema»."
+            crate::i18n::tr("Workspace restaurado: revisa las conexiones y pulsa «Conectar y comparar esquema».")
                 .to_string();
         warnings
     }
@@ -276,15 +276,12 @@ impl DbUiState {
             return;
         };
         let Some(profile) = side.connection.to_database() else {
-            warnings.push(format!(
-                "{}: el perfil del workspace no es una conexión de base de datos",
-                if left { "Izquierda" } else { "Derecha" }
-            ));
+            warnings.push(crate::trf!("{}: el perfil del workspace no es una conexión de base de datos", _0 = if left { crate::i18n::tr("Izquierda") } else { crate::i18n::tr("Derecha") }));
             return;
         };
         let index = self.profiles.iter().position(|item| item.id == profile.id);
         let version = self.profile_versions.get(&profile.id).cloned();
-        let label = if left { "Izquierda" } else { "Derecha" };
+        let label = if left { crate::i18n::tr("Izquierda") } else { crate::i18n::tr("Derecha") };
         let state = self.side_mut(if left { Side::Left } else { Side::Right });
         state.reset_connection();
         state.form = ConnectionForm::from_profile(&profile);
@@ -292,9 +289,9 @@ impl DbUiState {
         state.version = version;
         state.schema = side.schema.clone();
         state.status = if index.is_some() {
-            "Perfil guardado cargado desde el workspace.".to_string()
+            crate::i18n::tr("Perfil guardado cargado desde el workspace.").to_string()
         } else {
-            format!("{label}: perfil no encontrado en el gestor; se usan datos del workspace.")
+            crate::trf!("{label}: perfil no encontrado en el gestor; se usan datos del workspace.", label = label)
         };
     }
 
@@ -381,7 +378,7 @@ impl DbUiState {
                             && crate::icons::icon_small_button(
                                 ui,
                                 crate::icons::Icon::Swap,
-                                "Intercambia los lados izquierdo y derecho",
+                                crate::i18n::tr("Intercambia los lados izquierdo y derecho"),
                                 true,
                             )
                             .clicked()
@@ -394,16 +391,16 @@ impl DbUiState {
                     if ui
                         .add_enabled(
                             ready && !self.running,
-                            egui::Button::new("Test Connections"),
+                            egui::Button::new(crate::i18n::tr("Test Connections")),
                         )
-                        .on_hover_text("Prueba ambas conexiones en paralelo")
+                        .on_hover_text(crate::i18n::tr("Prueba ambas conexiones en paralelo"))
                         .clicked()
                     {
                         test_both = true;
                     }
                     if ui
-                        .add_enabled(!self.running, egui::Button::new("Refresh Diff"))
-                        .on_hover_text("Vuelve a introspeccionar y comparar ambos esquemas")
+                        .add_enabled(!self.running, egui::Button::new(crate::i18n::tr("Refresh Diff")))
+                        .on_hover_text(crate::i18n::tr("Vuelve a introspeccionar y comparar ambos esquemas"))
                         .clicked()
                     {
                         refresh = true;
@@ -413,16 +410,16 @@ impl DbUiState {
                             && self.selected_table.is_some()
                             && self.left.meta.is_some()
                             && self.right.meta.is_some();
-                        if db_primary_button(ui, &palette, "Apply Changes…", can_apply).clicked()
+                        if db_primary_button(ui, &palette, crate::i18n::tr("Apply Changes…"), can_apply).clicked()
                         {
                             apply_changes = true;
                         }
                         if ui
                             .add_enabled(
                                 !self.running && self.left.meta.is_some(),
-                                egui::Button::new("Generate Sync Script ⚡"),
+                                egui::Button::new(crate::i18n::tr("Generate Sync Script ⚡")),
                             )
-                            .on_hover_text("Genera DDL + DML en una transacción")
+                            .on_hover_text(crate::i18n::tr("Genera DDL + DML en una transacción"))
                             .clicked()
                         {
                             generate = true;
@@ -444,7 +441,7 @@ impl DbUiState {
                         .filter(|row| row.status != TableStatus::Same)
                         .count();
                     let data_count = self.grid.total();
-                    if db_mode_button(ui, &palette, "Conexiones", self.tab == DbTab::Connections)
+                    if db_mode_button(ui, &palette, crate::i18n::tr("Conexiones"), self.tab == DbTab::Connections)
                         .clicked()
                     {
                         self.tab = DbTab::Connections;
@@ -452,7 +449,7 @@ impl DbUiState {
                     if db_mode_button(
                         ui,
                         &palette,
-                        &format!("Schema Diff ({schema_count})"),
+                        &crate::trf!("Schema Diff ({schema_count})", schema_count = schema_count),
                         self.tab == DbTab::Schema,
                     )
                     .clicked()
@@ -462,7 +459,7 @@ impl DbUiState {
                     if db_mode_button(
                         ui,
                         &palette,
-                        &format!("Data Diff ({data_count})"),
+                        &crate::trf!("Data Diff ({data_count})", data_count = data_count),
                         self.tab == DbTab::Data,
                     )
                     .clicked()
@@ -472,7 +469,7 @@ impl DbUiState {
                     if self.running {
                         ui.add_space(6.0);
                         ui.spinner();
-                        if ui.button("Cancelar").clicked() {
+                        if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                             self.cancel_all();
                         }
                     }
@@ -505,7 +502,7 @@ impl DbUiState {
             state.profile_index = index;
             state.schema =
                 schema::default_schema(state.form.engine, &state.schemas, &state.form.database);
-            self.status = "Perfil cambiado. Pulsa «Refresh Diff» para comparar.".to_string();
+            self.status = crate::i18n::tr("Perfil cambiado. Pulsa «Refresh Diff» para comparar.").to_string();
         }
         if swap {
             self.cancel_all();
@@ -513,7 +510,7 @@ impl DbUiState {
             self.schema = None;
             self.grid.clear(None);
             self.selected_table = None;
-            self.status = "Lados intercambiados. Pulsa «Refresh Diff».".to_string();
+            self.status = crate::i18n::tr("Lados intercambiados. Pulsa «Refresh Diff».").to_string();
         }
         if test_both {
             let ctx = ui.ctx().clone();

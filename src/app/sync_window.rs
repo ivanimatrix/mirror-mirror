@@ -16,7 +16,7 @@ impl App {
     /// derecha, con simulación previa obligatoria antes de escribir.
     pub(crate) fn sync_window_main(&mut self, p: &mut SyncPrompt, ctx: &egui::Context) {
         let (Some(spec_l), Some(spec_r)) = (&self.spec_l, &self.spec_r) else {
-            p.error = Some("No hay comparación cargada".into());
+            p.error = Some(crate::i18n::tr("No hay comparación cargada").into());
             p.step = 2;
             return;
         };
@@ -31,9 +31,9 @@ impl App {
         let left_desc = spec_l.describe();
         let right_desc = spec_r.describe();
         let (src_side, dst_side, src_fallback, dst_fallback) = match p.options.mode {
-            SyncMode::LeftToRight => ("Izquierda", "Derecha", &left_desc, &right_desc),
-            SyncMode::RightToLeft => ("Derecha", "Izquierda", &right_desc, &left_desc),
-            SyncMode::Bidirectional => ("Ambos lados", "Ambos lados", &left_desc, &right_desc),
+            SyncMode::LeftToRight => (crate::i18n::tr("Izquierda"), crate::i18n::tr("Derecha"), &left_desc, &right_desc),
+            SyncMode::RightToLeft => (crate::i18n::tr("Derecha"), crate::i18n::tr("Izquierda"), &right_desc, &left_desc),
+            SyncMode::Bidirectional => (crate::i18n::tr("Ambos lados"), crate::i18n::tr("Ambos lados"), &left_desc, &right_desc),
         };
         let (src_desc, dst_desc) = match &p.plan {
             Some(plan) => (plan.src_desc.clone(), plan.dst_desc.clone()),
@@ -67,14 +67,11 @@ impl App {
                 .collect(),
         };
         if !dst_branches.is_empty() && p.commit_message.trim().is_empty() {
-            p.commit_message = format!(
-                "Sincronizar cambios desde {src_desc} en {}",
-                dst_branches
+            p.commit_message = crate::trf!("Sincronizar cambios desde {src_desc} en {}", src_desc = src_desc, _0 = dst_branches
                     .iter()
                     .map(|b| format!("«{b}»"))
                     .collect::<Vec<_>>()
-                    .join(", ")
-            );
+                    .join(", "));
         }
 
         let mut close = false;
@@ -90,7 +87,7 @@ impl App {
             ctx,
             &palette,
             "sync-window",
-            "Sincronización",
+            crate::i18n::tr("Sincronización"),
             vec2(w, h),
             &mut open,
             |ui| {
@@ -100,17 +97,17 @@ impl App {
                 ui.style_mut().animation_time = 0.0;
                 // Cabecera con pasos.
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Sincronización").strong().size(17.0));
+                    ui.label(RichText::new(crate::i18n::tr("Sincronización")).strong().size(17.0));
                     ui.add_space(8.0);
                     let step = if p.plan.is_some() { 2 } else { 1 };
-                    for (n, name) in [(1, "Opciones"), (2, "Plan"), (3, "Ejecutar")] {
+                    for (n, name) in [(1, crate::i18n::tr("Opciones")), (2, crate::i18n::tr("Plan")), (3, crate::i18n::tr("Ejecutar"))] {
                         let active = n <= step;
                         let col = if active {
                             ui.visuals().selection.bg_fill
                         } else {
                             ui.visuals().weak_text_color()
                         };
-                        ui.label(RichText::new(format!("{n}")).strong().size(10.5).color(col));
+                        ui.label(RichText::new(format!("{n}", n = n)).strong().size(10.5).color(col));
                         ui.label(RichText::new(name).size(11.5).color(col));
                         if n < 3 {
                             ui.label(RichText::new("-").weak().size(10.5));
@@ -119,9 +116,9 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
                             RichText::new(if p.plan.is_some() {
-                                "revisa el plan antes de ejecutar"
+                                crate::i18n::tr("revisa el plan antes de ejecutar")
                             } else {
-                                "nada se escribe hasta confirmar"
+                                crate::i18n::tr("nada se escribe hasta confirmar")
                             })
                             .weak()
                             .size(10.5),
@@ -179,7 +176,7 @@ impl App {
                         Layout::top_down(Align::LEFT),
                         |ui| {
                             ui.set_min_size(vec2(card_w, card_h));
-                            side_card(ui, "Origen", src_side, &src_desc, true);
+                            side_card(ui, crate::i18n::tr("Origen"), src_side, &src_desc, true);
                         },
                     );
                     ui.allocate_ui_with_layout(
@@ -211,7 +208,7 @@ impl App {
                         Layout::top_down(Align::LEFT),
                         |ui| {
                             ui.set_min_size(vec2(card_w, card_h));
-                            side_card(ui, "Destino", dst_side, &dst_desc, false);
+                            side_card(ui, crate::i18n::tr("Destino"), dst_side, &dst_desc, false);
                         },
                     );
                 });
@@ -232,64 +229,64 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(lw, body_h), Layout::top_down(Align::LEFT), |ui| {
                         // Modo.
-                        section_label(ui, "MODO DE SINCRONIZACIÓN");
+                        section_label(ui, crate::i18n::tr("MODO DE SINCRONIZACIÓN"));
                         let r = ui.radio_value(
                             &mut p.options.mode,
                             SyncMode::LeftToRight,
-                            "Izquierda -> Derecha",
+                            crate::i18n::tr("Izquierda -> Derecha"),
                         );
                         let r2 = ui.radio_value(
                             &mut p.options.mode,
                             SyncMode::RightToLeft,
-                            "Derecha -> Izquierda",
+                            crate::i18n::tr("Derecha -> Izquierda"),
                         );
                         let r3 = ui.radio_value(
                             &mut p.options.mode,
                             SyncMode::Bidirectional,
-                            "Bidireccional",
+                            crate::i18n::tr("Bidireccional"),
                         );
                         if r.changed() || r2.changed() || r3.changed() {
                             p.plan = None;
                             p.commit_message.clear();
                         }
                         if p.options.mode == SyncMode::Bidirectional {
-                            ui.label(RichText::new("los conflictos se omiten").weak().size(10.0));
+                            ui.label(RichText::new(crate::i18n::tr("los conflictos se omiten")).weak().size(10.0));
                         }
                         if !mode_ok {
                             ui.label(
-                                RichText::new("El destino no puede recibir cambios")
+                                RichText::new(crate::i18n::tr("El destino no puede recibir cambios"))
                                     .color(warn_color(dark))
                                     .size(11.0),
                             );
                         }
 
                         ui.add_space(6.0);
-                        section_label(ui, "OPCIONES");
+                        section_label(ui, crate::i18n::tr("OPCIONES"));
                         let c1 = ui.checkbox(
                             &mut p.options.copy_new,
-                            "Copiar archivos nuevos",
+                            crate::i18n::tr("Copiar archivos nuevos"),
                         );
                         let c2 = ui.checkbox(
                             &mut p.options.update_modified,
-                            "Actualizar archivos modificados",
+                            crate::i18n::tr("Actualizar archivos modificados"),
                         );
                         let c3 = ui.checkbox(
                             &mut p.options.delete_orphans,
-                            "Eliminar archivos inexistentes en el origen",
+                            crate::i18n::tr("Eliminar archivos inexistentes en el origen"),
                         );
                         let c4 = ui.checkbox(
                             &mut p.options.rename_moves,
-                            "Renombrar/mover cuando el contenido idéntico ya está en el destino",
+                            crate::i18n::tr("Renombrar/mover cuando el contenido idéntico ya está en el destino"),
                         );
                         if c1.changed() || c2.changed() || c3.changed() || c4.changed() {
                             p.plan = None;
                         }
                         if !dst_branches.is_empty() {
                             ui.add_space(6.0);
-                            section_label(ui, "COMMIT EN LA RAMA");
+                            section_label(ui, crate::i18n::tr("COMMIT EN LA RAMA"));
                             ui.label(
                                 RichText::new(
-                                    "Los cambios en la rama de destino se guardarán en un commit.",
+                                    crate::i18n::tr("Los cambios en la rama de destino se guardarán en un commit."),
                                 )
                                 .weak()
                                 .size(10.5),
@@ -297,13 +294,13 @@ impl App {
                             ui.add(
                                 egui::TextEdit::singleline(&mut p.commit_message)
                                     .desired_width(f32::INFINITY)
-                                    .hint_text("Mensaje del commit"),
+                                    .hint_text(crate::i18n::tr("Mensaje del commit")),
                             );
                         }
                         if !any_action {
                             ui.label(
                                 RichText::new(
-                                    "Selecciona al menos una opción (copiar, actualizar o eliminar).",
+                                    crate::i18n::tr("Selecciona al menos una opción (copiar, actualizar o eliminar)."),
                                 )
                                 .color(warn_color(dark))
                                 .size(11.0),
@@ -311,7 +308,7 @@ impl App {
                         }
 
                         ui.add_space(6.0);
-                        section_label(ui, "EXCLUSIONES");
+                        section_label(ui, crate::i18n::tr("EXCLUSIONES"));
                         let ex = ui.add(
                             egui::TextEdit::multiline(&mut p.options.exclusions)
                                 .desired_width(f32::INFINITY)
@@ -321,19 +318,19 @@ impl App {
                         if ex.changed() {
                             p.plan = None;
                         }
-                        ui.label(RichText::new("Patrones glob, uno por línea.").weak().size(10.0));
+                        ui.label(RichText::new(crate::i18n::tr("Patrones glob, uno por línea.")).weak().size(10.0));
 
                         ui.add_space(8.0);
                         if p.loading {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label(RichText::new("Calculando simulación…").weak().size(11.0));
+                                ui.label(RichText::new(crate::i18n::tr("Calculando simulación…")).weak().size(11.0));
                             });
                         } else {
                             let label = if p.plan.is_some() {
-                                "Volver a simular"
+                                crate::i18n::tr("Volver a simular")
                             } else {
-                                "Simular (dry-run)"
+                                crate::i18n::tr("Simular (dry-run)")
                             };
                             if ui
                                 .add_enabled(mode_ok && any_action, egui::Button::new(label))
@@ -344,7 +341,7 @@ impl App {
                                 run_dry = true;
                             }
                             ui.label(
-                                RichText::new("El dry-run no escribe nada.")
+                                RichText::new(crate::i18n::tr("El dry-run no escribe nada."))
                                     .weak()
                                     .size(10.0),
                             );
@@ -355,7 +352,7 @@ impl App {
                     });
                     ui.add_space(bgap);
                     ui.allocate_ui_with_layout(vec2(rw, body_h), Layout::top_down(Align::LEFT), |ui| {
-                        section_label(ui, "RESUMEN DEL PLAN");
+                        section_label(ui, crate::i18n::tr("RESUMEN DEL PLAN"));
                         let (stats, has_plan) = match &p.plan {
                             Some(plan) => (&plan.stats, true),
                             None => (&EMPTY_SYNC_STATS, false),
@@ -382,26 +379,23 @@ impl App {
                             );
                         };
                         ui.horizontal(|ui| {
-                            stat(ui, format!("{}", stats.copy_new), "nuevos", status_text(Status::RightOnly, dark));
+                            stat(ui, format!("{}", stats.copy_new), crate::i18n::tr("nuevos"), status_text(Status::RightOnly, dark));
                             ui.add_space(6.0);
-                            stat(ui, format!("{}", stats.update), "actualizados", status_text(Status::LeftOnly, dark));
+                            stat(ui, format!("{}", stats.update), crate::i18n::tr("actualizados"), status_text(Status::LeftOnly, dark));
                             ui.add_space(6.0);
-                            stat(ui, format!("{}", stats.delete), "eliminados", status_text(Status::Different, dark));
+                            stat(ui, format!("{}", stats.delete), crate::i18n::tr("eliminados"), status_text(Status::Different, dark));
                         });
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            stat(ui, format!("{}", stats.conflict), "conflictos", warn_color(dark));
+                            stat(ui, format!("{}", stats.conflict), crate::i18n::tr("conflictos"), warn_color(dark));
                             ui.add_space(6.0);
-                            stat(ui, format!("{}", stats.skip), "omitidos", ui.visuals().weak_text_color());
+                            stat(ui, format!("{}", stats.skip), crate::i18n::tr("omitidos"), ui.visuals().weak_text_color());
                             ui.add_space(6.0);
-                            stat(ui, format_bytes(stats.bytes), "espacio est.", ui.visuals().text_color());
+                            stat(ui, format_bytes(stats.bytes), crate::i18n::tr("espacio est."), ui.visuals().text_color());
                         });
                         if has_plan && stats.rename > 0 {
                             ui.label(
-                                RichText::new(format!(
-                                    "{} renombrado(s)/movimiento(s) dentro del destino",
-                                    stats.rename
-                                ))
+                                RichText::new(crate::trf!("{} renombrado(s)/movimiento(s) dentro del destino", _0 = stats.rename))
                                 .size(10.5)
                                 .weak(),
                             );
@@ -416,10 +410,7 @@ impl App {
                                 .inner_margin(Margin::symmetric(8.0, 5.0))
                                 .show(ui, |ui| {
                                     ui.label(
-                                        RichText::new(format!(
-                                            "Se eliminarán {} archivos en el destino. Esta acción no se puede deshacer.",
-                                            stats.delete
-                                        ))
+                                        RichText::new(crate::trf!("Se eliminarán {} archivos en el destino. Esta acción no se puede deshacer.", _0 = stats.delete))
                                         .color(warn_color(dark))
                                         .size(11.0),
                                     );
@@ -429,7 +420,7 @@ impl App {
                             ui.add_space(4.0);
                             ui.label(
                                 RichText::new(
-                                    "Hay conflictos (modificados en ambos lados); se omitirán en modo bidireccional.",
+                                    crate::i18n::tr("Hay conflictos (modificados en ambos lados); se omitirán en modo bidireccional."),
                                 )
                                 .color(warn_color(dark))
                                 .size(10.5),
@@ -438,17 +429,14 @@ impl App {
 
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("PLAN DE ACCIONES").strong().size(9.5).color(ui.visuals().weak_text_color()));
+                            ui.label(RichText::new(crate::i18n::tr("PLAN DE ACCIONES")).strong().size(9.5).color(ui.visuals().weak_text_color()));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if let Some(plan) = &p.plan {
                                     if plan.remote {
-                                        ui.label(RichText::new("remoto").weak().size(10.0));
+                                        ui.label(RichText::new(crate::i18n::tr("remoto")).weak().size(10.0));
                                     }
                                     ui.label(
-                                        RichText::new(format!(
-                                            "{} acciones · ordenadas por ruta",
-                                            plan.items.len()
-                                        ))
+                                        RichText::new(crate::trf!("{} acciones · ordenadas por ruta", _0 = plan.items.len()))
                                         .weak()
                                         .size(10.0),
                                     );
@@ -458,12 +446,12 @@ impl App {
                         if p.plan.is_none() {
                             ui.add_space(6.0);
                             ui.label(
-                                RichText::new("Pulsa «Simular» para calcular el plan.")
+                                RichText::new(crate::i18n::tr("Pulsa «Simular» para calcular el plan."))
                                     .weak()
                                     .size(11.5),
                             );
                             ui.label(
-                                RichText::new("Verás cada acción y su tamaño antes de escribir nada.")
+                                RichText::new(crate::i18n::tr("Verás cada acción y su tamaño antes de escribir nada."))
                                     .weak()
                                     .size(10.5),
                             );
@@ -478,19 +466,15 @@ impl App {
                             let route_w = (rw - inset - check_w - action_w - size_w - 3.0 * gap)
                                 .max(80.0);
                             ui.horizontal(|ui| {
-                                if ui.small_button("Todas").clicked() {
+                                if ui.small_button(crate::i18n::tr("Todas")).clicked() {
                                     selected.clear();
                                     selected.extend(0..items.len());
                                 }
-                                if ui.small_button("Ninguna").clicked() {
+                                if ui.small_button(crate::i18n::tr("Ninguna")).clicked() {
                                     selected.clear();
                                 }
                                 ui.label(
-                                    RichText::new(format!(
-                                        "{} de {} acciones seleccionadas",
-                                        selected.len(),
-                                        items.len()
-                                    ))
+                                    RichText::new(crate::trf!("{} de {} acciones seleccionadas", _0 = selected.len(), _1 = items.len()))
                                     .weak()
                                     .size(10.0),
                                 );
@@ -520,13 +504,13 @@ impl App {
                             ui.spacing_mut().item_spacing.x = 0.0;
                             ui.horizontal(|ui| {
                                 ui.add_space(inset);
-                                cell(ui, check_w, RichText::new("Sel.").strong().size(10.5), false);
+                                cell(ui, check_w, RichText::new(crate::i18n::tr("Sel.")).strong().size(10.5), false);
                                 ui.add_space(gap);
-                                cell(ui, action_w, RichText::new("Acción").strong().size(10.5), false);
+                                cell(ui, action_w, RichText::new(crate::i18n::tr("Acción")).strong().size(10.5), false);
                                 ui.add_space(gap);
-                                cell(ui, route_w, RichText::new("Ruta").strong().size(10.5), false);
+                                cell(ui, route_w, RichText::new(crate::i18n::tr("Ruta")).strong().size(10.5), false);
                                 ui.add_space(gap);
-                                cell(ui, size_w, RichText::new("Tamaño").strong().size(10.5), true);
+                                cell(ui, size_w, RichText::new(crate::i18n::tr("Tamaño")).strong().size(10.5), true);
                             });
                             ui.separator();
                             // La rejilla ocupa el alto restante de su columna.
@@ -554,12 +538,12 @@ impl App {
                                             );
                                         }
                                         let (action_text, action_color) = match item.action {
-                                            SyncAction::CopyNew => ("Copiar (nuevo)", status_text(Status::RightOnly, dark)),
-                                            SyncAction::Update => ("Actualizar", status_text(Status::LeftOnly, dark)),
-                                            SyncAction::Delete => ("Eliminar", status_text(Status::Different, dark)),
-                                            SyncAction::Rename => ("Renombrar/mover", status_text(Status::MetaOnly, dark)),
-                                            SyncAction::Skip => ("Omitir", ui.visuals().weak_text_color()),
-                                            SyncAction::Conflict => ("Conflicto", warn_color(dark)),
+                                            SyncAction::CopyNew => (crate::i18n::tr("Copiar (nuevo)"), status_text(Status::RightOnly, dark)),
+                                            SyncAction::Update => (crate::i18n::tr("Actualizar"), status_text(Status::LeftOnly, dark)),
+                                            SyncAction::Delete => (crate::i18n::tr("Eliminar"), status_text(Status::Different, dark)),
+                                            SyncAction::Rename => (crate::i18n::tr("Renombrar/mover"), status_text(Status::MetaOnly, dark)),
+                                            SyncAction::Skip => (crate::i18n::tr("Omitir"), ui.visuals().weak_text_color()),
+                                            SyncAction::Conflict => (crate::i18n::tr("Conflicto"), warn_color(dark)),
                                         };
                                         ui.scope_builder(
                                             egui::UiBuilder::new()
@@ -586,11 +570,7 @@ impl App {
                                                 );
                                                 ui.add_space(gap);
                                                 let route = match &item.rename_from {
-                                                    Some(from) => format!(
-                                                        "{}  →  {}",
-                                                        from.display(),
-                                                        item.rel.display()
-                                                    ),
+                                                    Some(from) => format!("{}  →  {}", from.display(), item.rel.display()),
                                                     None => item.rel.to_string_lossy().to_string(),
                                                 };
                                                 cell(
@@ -604,7 +584,7 @@ impl App {
                                                     ui,
                                                     size_w,
                                                     RichText::new(if item.is_dir {
-                                                        "(carpeta)".to_string()
+                                                        crate::i18n::tr("(carpeta)").to_string()
                                                     } else {
                                                         format_bytes(item.size)
                                                     })
@@ -630,14 +610,11 @@ impl App {
                 ui.horizontal(|ui| {
                     let step = if p.plan.is_some() { 2 } else { 1 };
                     ui.label(
-                        RichText::new(format!(
-                            "Paso {step} de 3 · {}",
-                            if step == 1 {
-                                "ajusta opciones y simula"
+                        RichText::new(crate::trf!("Paso {step} de 3 · {}", step = step, _0 = if step == 1 {
+                                crate::i18n::tr("ajusta opciones y simula")
                             } else {
-                                "revisa el plan antes de ejecutar"
-                            }
-                        ))
+                                crate::i18n::tr("revisa el plan antes de ejecutar")
+                            }))
                         .weak()
                         .size(10.5),
                     );
@@ -652,13 +629,13 @@ impl App {
                         let primary = if p.plan.is_some() {
                             ui.add_enabled(
                                 can_exec,
-                                egui::Button::new("Confirmar y ejecutar")
+                                egui::Button::new(crate::i18n::tr("Confirmar y ejecutar"))
                                     .fill(ui.visuals().selection.bg_fill),
                             )
                         } else {
                             ui.add_enabled(
                                 mode_ok && any_action && !p.loading,
-                                egui::Button::new("Simular (dry-run)")
+                                egui::Button::new(crate::i18n::tr("Simular (dry-run)"))
                                     .fill(ui.visuals().selection.bg_fill),
                             )
                         };
@@ -670,7 +647,7 @@ impl App {
                                 run_dry = true;
                             }
                         }
-                        if ui.button("Cancelar").clicked() {
+                        if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                             close = true;
                         }
                     });

@@ -54,9 +54,9 @@ pub fn normalize_pair(
     right_name: &str,
 ) -> Result<(String, String), String> {
     let lk = detect_kind(left_name)
-        .ok_or_else(|| format!("Tipo no soportado para el diff semántico: {left_name}"))?;
+        .ok_or_else(|| crate::trf!("Tipo no soportado para el diff semántico: {left_name}", left_name = left_name))?;
     let rk = detect_kind(right_name)
-        .ok_or_else(|| format!("Tipo no soportado para el diff semántico: {right_name}"))?;
+        .ok_or_else(|| crate::trf!("Tipo no soportado para el diff semántico: {right_name}", right_name = right_name))?;
     match (lk, rk) {
         (StructuredKind::Json, StructuredKind::Json) => {
             Ok((normalize_json(left)?, normalize_json(right)?))
@@ -96,7 +96,7 @@ pub fn normalize_pair(
             crate::structured_extra::normalize_sql_structure(left)?,
             crate::structured_extra::normalize_sql_structure(right)?,
         )),
-        _ => Err("Los dos archivos deben tener el mismo tipo estructurado".into()),
+        _ => Err(crate::i18n::tr("Los dos archivos deben tener el mismo tipo estructurado").into()),
     }
 }
 
@@ -104,10 +104,10 @@ pub fn normalize_pair(
 
 /// JSON con claves ordenadas recursivamente e indentación canónica de 2 espacios.
 pub fn normalize_json(text: &str) -> Result<String, String> {
-    let mut value: Value = serde_json::from_str(text).map_err(|e| format!("JSON inválido: {e}"))?;
+    let mut value: Value = serde_json::from_str(text).map_err(|e| crate::trf!("JSON inválido: {e}", e = e))?;
     sort_json(&mut value);
     let mut out = serde_json::to_string_pretty(&value)
-        .map_err(|e| format!("No se pudo serializar el JSON: {e}"))?;
+        .map_err(|e| crate::trf!("No se pudo serializar el JSON: {e}", e = e))?;
     out.push('\n');
     Ok(out)
 }
@@ -115,11 +115,11 @@ pub fn normalize_json(text: &str) -> Result<String, String> {
 /// YAML con mapas ordenados y re-serializado de forma estable.
 pub fn normalize_yaml(text: &str) -> Result<String, String> {
     let value: serde_yaml::Value =
-        serde_yaml::from_str(text).map_err(|e| format!("YAML inválido: {e}"))?;
+        serde_yaml::from_str(text).map_err(|e| crate::trf!("YAML inválido: {e}", e = e))?;
     let mut value = yaml_to_json(value)?;
     sort_json(&mut value);
     let mut out =
-        serde_yaml::to_string(&value).map_err(|e| format!("No se pudo serializar el YAML: {e}"))?;
+        serde_yaml::to_string(&value).map_err(|e| crate::trf!("No se pudo serializar el YAML: {e}", e = e))?;
     if !out.ends_with('\n') {
         out.push('\n');
     }
@@ -128,12 +128,12 @@ pub fn normalize_yaml(text: &str) -> Result<String, String> {
 
 /// TOML con tablas ordenadas y re-serializado de forma estable.
 pub fn normalize_toml(text: &str) -> Result<String, String> {
-    let value: toml::Value = toml::from_str(text).map_err(|e| format!("TOML inválido: {e}"))?;
+    let value: toml::Value = toml::from_str(text).map_err(|e| crate::trf!("TOML inválido: {e}", e = e))?;
     let mut value = toml_to_json(value);
     sort_json(&mut value);
     let table = json_to_toml(&value)?;
     let mut out = toml::to_string_pretty(&table)
-        .map_err(|e| format!("No se pudo serializar el TOML: {e}"))?;
+        .map_err(|e| crate::trf!("No se pudo serializar el TOML: {e}", e = e))?;
     if !out.ends_with('\n') {
         out.push('\n');
     }
@@ -232,7 +232,7 @@ pub(crate) fn toml_to_json(value: toml::Value) -> Value {
 /// Vuelve a convertir el árbol JSON ordenado en un valor TOML serializable.
 fn json_to_toml(value: &Value) -> Result<toml::Value, String> {
     Ok(match value {
-        Value::Null => return Err("TOML no admite valores nulos".into()),
+        Value::Null => return Err(crate::i18n::tr("TOML no admite valores nulos").into()),
         Value::Bool(b) => toml::Value::Boolean(*b),
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
@@ -240,7 +240,7 @@ fn json_to_toml(value: &Value) -> Result<toml::Value, String> {
             } else if let Some(f) = n.as_f64() {
                 toml::Value::Float(f)
             } else {
-                return Err(format!("Número no representable en TOML: {n}"));
+                return Err(crate::trf!("Número no representable en TOML: {n}", n = n));
             }
         }
         Value::String(s) => toml::Value::String(s.clone()),

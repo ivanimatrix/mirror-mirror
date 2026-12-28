@@ -8,7 +8,9 @@ mod help;
 mod hex_diff;
 mod image_diff;
 pub use mirror_mirror::highlight;
+pub use mirror_mirror::i18n;
 pub use mirror_mirror::icons;
+pub use mirror_mirror::trf;
 pub use mirror_mirror::ui;
 pub use mirror_mirror::vault;
 pub use mirror_mirror::workspace;
@@ -192,6 +194,8 @@ struct App {
     theme_mode: ui::ThemeMode,
     /// Densidad de la interfaz: alturas de fila, fuentes y espaciados.
     density_mode: ui::DensityMode,
+    /// Idioma activo de la interfaz.
+    language: crate::i18n::Language,
     autostart: bool,
     show_shortcuts: bool,
     show_about: bool,

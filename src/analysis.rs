@@ -28,10 +28,10 @@ impl Eol {
 
     pub fn label(&self) -> String {
         match self {
-            Eol::Sin => "Sin saltos de línea".into(),
-            Eol::Lf => "LF (Unix y macOS)".into(),
-            Eol::Crlf => "CRLF (Windows)".into(),
-            Eol::Cr => "CR (Mac clásico)".into(),
+            Eol::Sin => crate::i18n::tr("Sin saltos de línea").into(),
+            Eol::Lf => crate::i18n::tr("LF (Unix y macOS)").into(),
+            Eol::Crlf => crate::i18n::tr("CRLF (Windows)").into(),
+            Eol::Cr => crate::i18n::tr("CR (Mac clásico)").into(),
             Eol::Mixto { lf, crlf, cr } => {
                 let mut parts = vec![];
                 if *lf > 0 {
@@ -43,7 +43,7 @@ impl Eol {
                 if *cr > 0 {
                     parts.push(format!("CR {cr}"));
                 }
-                format!("Mixto ({})", parts.join(", "))
+                crate::trf!("Mixto ({})", _0 = parts.join(", "))
             }
         }
     }

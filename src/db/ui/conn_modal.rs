@@ -22,8 +22,8 @@ pub enum Side {
 impl Side {
     pub fn label(self) -> &'static str {
         match self {
-            Side::Left => "Izquierda",
-            Side::Right => "Derecha",
+            Side::Left => crate::i18n::tr("Izquierda"),
+            Side::Right => crate::i18n::tr("Derecha"),
         }
     }
 }
@@ -36,7 +36,7 @@ fn new_id() -> String {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or(0);
-    format!("db-{millis}-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed))
+    format!("db-{millis}-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed), millis = millis)
 }
 
 /// Formulario editable de una conexión.
@@ -184,25 +184,18 @@ impl ConnectionForm {
         match self.engine {
             DbEngine::Sqlite => {
                 if self.path.trim().is_empty() {
-                    "SQLite - sin archivo".to_string()
+                    crate::i18n::tr("SQLite - sin archivo").to_string()
                 } else {
-                    format!("SQLite - {}", self.path.trim())
+                    crate::trf!("SQLite - {}", _0 = self.path.trim())
                 }
             }
             DbEngine::Postgres | DbEngine::MySql => {
                 let user = if self.user.trim().is_empty() {
-                    "(sin usuario)"
+                    crate::i18n::tr("(sin usuario)")
                 } else {
                     self.user.trim()
                 };
-                format!(
-                    "{} - {}@{}:{}/{}",
-                    self.engine.name(),
-                    user,
-                    self.host.trim(),
-                    self.port.trim(),
-                    self.database.trim()
-                )
+                format!("{} - {}@{}:{}/{}", self.engine.name(), user, self.host.trim(), self.port.trim(), self.database.trim())
             }
         }
     }
@@ -253,7 +246,7 @@ impl ConnectionForm {
         match self.engine {
             DbEngine::Sqlite => {
                 if self.path.trim().is_empty() {
-                    return Err("Indica el archivo de la base SQLite.".to_string());
+                    return Err(crate::i18n::tr("Indica el archivo de la base SQLite.").to_string());
                 }
                 profile.path = Some(self.path.trim().to_string());
                 profile.host.clear();
@@ -261,18 +254,18 @@ impl ConnectionForm {
             }
             DbEngine::Postgres | DbEngine::MySql => {
                 if self.host.trim().is_empty() {
-                    return Err("Indica el host de la base de datos.".to_string());
+                    return Err(crate::i18n::tr("Indica el host de la base de datos.").to_string());
                 }
                 let port = self
                     .port
                     .trim()
                     .parse::<u16>()
-                    .map_err(|_| "El puerto no es un número válido.".to_string())?;
+                    .map_err(|_| crate::i18n::tr("El puerto no es un número válido.").to_string())?;
                 if port == 0 {
-                    return Err("El puerto debe ser mayor que cero.".to_string());
+                    return Err(crate::i18n::tr("El puerto debe ser mayor que cero.").to_string());
                 }
                 if self.database.trim().is_empty() {
-                    return Err("Indica el nombre de la base de datos.".to_string());
+                    return Err(crate::i18n::tr("Indica el nombre de la base de datos.").to_string());
                 }
                 profile.host = self.host.trim().to_string();
                 profile.port = port;
@@ -298,21 +291,21 @@ impl ConnectionForm {
 
         if self.ssh_enabled && self.engine != DbEngine::Sqlite {
             if self.ssh_host.trim().is_empty() {
-                return Err("Indica el host del servidor SSH.".to_string());
+                return Err(crate::i18n::tr("Indica el host del servidor SSH.").to_string());
             }
             if self.ssh_user.trim().is_empty() {
-                return Err("Indica el usuario SSH.".to_string());
+                return Err(crate::i18n::tr("Indica el usuario SSH.").to_string());
             }
             let ssh_port = self
                 .ssh_port
                 .trim()
                 .parse::<u16>()
-                .map_err(|_| "El puerto SSH no es un número válido.".to_string())?;
+                .map_err(|_| crate::i18n::tr("El puerto SSH no es un número válido.").to_string())?;
             if ssh_port == 0 {
-                return Err("El puerto SSH debe ser mayor que cero.".to_string());
+                return Err(crate::i18n::tr("El puerto SSH debe ser mayor que cero.").to_string());
             }
             if self.ssh_auth == SshAuth::Key && self.ssh_key_path.trim().is_empty() {
-                return Err("Indica la clave privada del túnel SSH.".to_string());
+                return Err(crate::i18n::tr("Indica la clave privada del túnel SSH.").to_string());
             }
             let mut ssh = SshTunnelProfile::new(self.ssh_host.trim(), self.ssh_user.trim());
             ssh.port = ssh_port;
@@ -332,9 +325,9 @@ impl ConnectionForm {
                     .ssh_db_port
                     .trim()
                     .parse::<u16>()
-                    .map_err(|_| "El puerto interno de la base no es válido.".to_string())?;
+                    .map_err(|_| crate::i18n::tr("El puerto interno de la base no es válido.").to_string())?;
                 if port == 0 {
-                    return Err("El puerto interno de la base debe ser mayor que cero.".to_string());
+                    return Err(crate::i18n::tr("El puerto interno de la base debe ser mayor que cero.").to_string());
                 }
                 port
             };
@@ -399,8 +392,8 @@ impl ConnModal {
 
     fn title(&self) -> String {
         match self.target {
-            ConnTarget::Side(side) => format!("Conexión - {}", side.label()),
-            ConnTarget::Manager => "Conexión - Administrador".to_string(),
+            ConnTarget::Side(side) => crate::trf!("Conexión - {}", _0 = side.label()),
+            ConnTarget::Manager => crate::i18n::tr("Conexión - Administrador").to_string(),
         }
     }
 
@@ -426,7 +419,7 @@ impl ConnModal {
                         if self.testing {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label("Probando la conexión…");
+                                ui.label(crate::i18n::tr("Probando la conexión…"));
                             });
                         }
                         if let Some(result) = &self.test_result {
@@ -434,13 +427,13 @@ impl ConnModal {
                                 Ok(text) => {
                                     ui.colored_label(
                                         egui::Color32::from_rgb(70, 190, 120),
-                                        format!("Conexión correcta. {text}"),
+                                        crate::trf!("Conexión correcta. {text}", text = text),
                                     );
                                 }
                                 Err(error) => {
                                     ui.colored_label(
                                         ui.visuals().error_fg_color,
-                                        format!("No se pudo conectar: {error}"),
+                                        crate::trf!("No se pudo conectar: {error}", error = error),
                                     );
                                 }
                             }
@@ -453,7 +446,7 @@ impl ConnModal {
                             if ui
                                 .add_enabled(
                                     !self.testing && self.form.is_ready(),
-                                    egui::Button::new("Probar conexión"),
+                                    egui::Button::new(crate::i18n::tr("Probar conexión")),
                                 )
                                 .clicked()
                             {
@@ -462,20 +455,20 @@ impl ConnModal {
                             if ui
                                 .add_enabled(
                                     !self.testing && self.form.is_ready(),
-                                    egui::Button::new("Guardar perfil"),
+                                    egui::Button::new(crate::i18n::tr("Guardar perfil")),
                                 )
                                 .clicked()
                             {
                                 action = self.action_for(ConnActionKind::Save);
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.button("Cancelar").clicked() {
+                                if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                                     action = ConnAction::Cancel;
                                 }
                                 if ui
                                     .add_enabled(
                                         !self.testing && self.form.is_ready(),
-                                        egui::Button::new("Aceptar"),
+                                        egui::Button::new(crate::i18n::tr("Aceptar")),
                                     )
                                     .clicked()
                                 {
@@ -515,21 +508,21 @@ impl ConnModal {
             .num_columns(2)
             .spacing([10.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Nombre");
+                ui.label(crate::i18n::tr("Nombre"));
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.form.name)
                             .desired_width(240.0)
-                            .hint_text("Producción, réplica…"),
+                            .hint_text(crate::i18n::tr("Producción, réplica…")),
                     );
-                    ui.checkbox(&mut self.form.remember, "Recordar perfil y contraseña")
+                    ui.checkbox(&mut self.form.remember, crate::i18n::tr("Recordar perfil y contraseña"))
                         .on_hover_text(
-                            "Guarda el perfil sin secretos y las contraseñas en el llavero del sistema.",
+                            crate::i18n::tr("Guarda el perfil sin secretos y las contraseñas en el llavero del sistema."),
                         );
                 });
                 ui.end_row();
 
-                ui.label("Motor");
+                ui.label(crate::i18n::tr("Motor"));
                 egui::ComboBox::from_id_salt("db-engine")
                     .selected_text(self.form.engine.name())
                     .show_ui(ui, |ui| {
@@ -545,14 +538,14 @@ impl ConnModal {
                 ui.end_row();
 
                 if self.form.engine == DbEngine::Sqlite {
-                    ui.label("Archivo");
+                    ui.label(crate::i18n::tr("Archivo"));
                     ui.horizontal(|ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.form.path)
                                 .desired_width(360.0)
                                 .hint_text("/ruta/a/base.sqlite"),
                         );
-                        if ui.button("Examinar…").clicked() {
+                        if ui.button(crate::i18n::tr("Examinar…")).clicked() {
                             if let Some(path) = rfd::FileDialog::new()
                                 .add_filter("SQLite", &["db", "sqlite", "sqlite3"])
                                 .pick_file()
@@ -566,14 +559,14 @@ impl ConnModal {
                     });
                     ui.end_row();
                 } else {
-                    ui.label("Host");
+                    ui.label(crate::i18n::tr("Host"));
                     ui.horizontal(|ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.form.host)
                                 .desired_width(240.0)
                                 .hint_text("localhost"),
                         );
-                        ui.label("Puerto");
+                        ui.label(crate::i18n::tr("Puerto"));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.form.port)
                                 .desired_width(72.0)
@@ -582,27 +575,27 @@ impl ConnModal {
                     });
                     ui.end_row();
 
-                    ui.label("Usuario");
+                    ui.label(crate::i18n::tr("Usuario"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.form.user)
                             .desired_width(240.0)
-                            .hint_text("usuario"),
+                            .hint_text(crate::i18n::tr("usuario")),
                     );
                     ui.end_row();
 
-                    ui.label("Contraseña");
+                    ui.label(crate::i18n::tr("Contraseña"));
                     ui.horizontal(|ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.form.password)
                                 .desired_width(240.0)
                                 .password(!self.form.show_password)
-                                .hint_text("(se usará la guardada en el llavero)"),
+                                .hint_text(crate::i18n::tr("(se usará la guardada en el llavero)")),
                         );
-                        ui.checkbox(&mut self.form.show_password, "Mostrar");
+                        ui.checkbox(&mut self.form.show_password, crate::i18n::tr("Mostrar"));
                     });
                     ui.end_row();
 
-                    ui.label("Base de datos");
+                    ui.label(crate::i18n::tr("Base de datos"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.form.database)
                             .desired_width(240.0)
@@ -610,10 +603,10 @@ impl ConnModal {
                     );
                     ui.end_row();
 
-                    ui.label("SSL/TLS");
+                    ui.label(crate::i18n::tr("SSL/TLS"));
                     egui::ComboBox::from_id_salt("db-ssl")
                         .selected_text(if self.form.ssl_mode.is_empty() {
-                            "(predeterminado)"
+                            crate::i18n::tr("(predeterminado)")
                         } else {
                             self.form.ssl_mode.as_str()
                         })
@@ -622,7 +615,7 @@ impl ConnModal {
                                 "", "disable", "prefer", "require", "verify-ca", "verify-full",
                             ] {
                                 let label = if mode.is_empty() {
-                                    "(predeterminado)"
+                                    crate::i18n::tr("(predeterminado)")
                                 } else {
                                     mode
                                 };
@@ -632,7 +625,7 @@ impl ConnModal {
                     ui.end_row();
 
                     if self.form.engine == DbEngine::MySql {
-                        ui.label("Charset");
+                        ui.label(crate::i18n::tr("Charset"));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.form.charset)
                                 .desired_width(160.0)
@@ -642,23 +635,23 @@ impl ConnModal {
                     }
                 }
 
-                ui.label("Tiempo máximo");
+                ui.label(crate::i18n::tr("Tiempo máximo"));
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::DragValue::new(&mut self.form.connect_timeout_secs)
                             .range(1..=300)
-                            .suffix(" s"),
+                            .suffix(crate::i18n::tr(" s")),
                     );
-                    ui.label(RichText::new("de conexión (1–300 s)").weak());
+                    ui.label(RichText::new(crate::i18n::tr("de conexión (1–300 s)")).weak());
                 });
                 ui.end_row();
             });
 
         if self.form.engine != DbEngine::Sqlite {
             ui.add_space(6.0);
-            ui.checkbox(&mut self.form.ssh_enabled, "Usar túnel SSH")
+            ui.checkbox(&mut self.form.ssh_enabled, crate::i18n::tr("Usar túnel SSH"))
                 .on_hover_text(
-                    "El tráfico de la base de datos viaja por un reenvío local a través de SSH.",
+                    crate::i18n::tr("El tráfico de la base de datos viaja por un reenvío local a través de SSH."),
                 );
         }
         if self.form.ssh_enabled && self.form.engine != DbEngine::Sqlite {
@@ -667,14 +660,14 @@ impl ConnModal {
                     .num_columns(2)
                     .spacing([10.0, 6.0])
                     .show(ui, |ui| {
-                        ui.label("Host SSH");
+                        ui.label(crate::i18n::tr("Host SSH"));
                         ui.horizontal(|ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.form.ssh_host)
                                     .desired_width(240.0)
                                     .hint_text("servidor.ejemplo.com"),
                             );
-                            ui.label("Puerto");
+                            ui.label(crate::i18n::tr("Puerto"));
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.form.ssh_port)
                                     .desired_width(72.0)
@@ -683,77 +676,77 @@ impl ConnModal {
                         });
                         ui.end_row();
 
-                        ui.label("Usuario SSH");
+                        ui.label(crate::i18n::tr("Usuario SSH"));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.form.ssh_user)
                                 .desired_width(240.0)
-                                .hint_text("usuario"),
+                                .hint_text(crate::i18n::tr("usuario")),
                         );
                         ui.end_row();
 
-                        ui.label("Host interno");
+                        ui.label(crate::i18n::tr("Host interno"));
                         ui.horizontal(|ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.form.ssh_db_host)
                                     .desired_width(240.0)
-                                    .hint_text("(el mismo host si se deja vacío)"),
+                                    .hint_text(crate::i18n::tr("(el mismo host si se deja vacío)")),
                             );
-                            ui.label("Puerto");
+                            ui.label(crate::i18n::tr("Puerto"));
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.form.ssh_db_port)
                                     .desired_width(72.0)
                                     .char_limit(5)
-                                    .hint_text("mismo"),
+                                    .hint_text(crate::i18n::tr("mismo")),
                             );
                         });
                         ui.end_row();
 
-                        ui.label("Autenticación");
+                        ui.label(crate::i18n::tr("Autenticación"));
                         egui::ComboBox::from_id_salt("db-ssh-auth")
                             .selected_text(match self.form.ssh_auth {
-                                SshAuth::Password => "Contraseña",
-                                SshAuth::Key => "Clave privada",
-                                SshAuth::Agent => "Agente SSH",
+                                SshAuth::Password => crate::i18n::tr("Contraseña"),
+                                SshAuth::Key => crate::i18n::tr("Clave privada"),
+                                SshAuth::Agent => crate::i18n::tr("Agente SSH"),
                             })
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(
                                     &mut self.form.ssh_auth,
                                     SshAuth::Password,
-                                    "Contraseña",
+                                    crate::i18n::tr("Contraseña"),
                                 );
                                 ui.selectable_value(
                                     &mut self.form.ssh_auth,
                                     SshAuth::Key,
-                                    "Clave privada",
+                                    crate::i18n::tr("Clave privada"),
                                 );
                                 ui.selectable_value(
                                     &mut self.form.ssh_auth,
                                     SshAuth::Agent,
-                                    "Agente SSH",
+                                    crate::i18n::tr("Agente SSH"),
                                 );
                             });
                         ui.end_row();
 
                         match self.form.ssh_auth {
                             SshAuth::Password => {
-                                ui.label("Contraseña SSH");
+                                ui.label(crate::i18n::tr("Contraseña SSH"));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.form.ssh_password)
                                         .desired_width(240.0)
                                         .password(!self.form.show_password)
-                                        .hint_text("(guardada en el llavero)"),
+                                        .hint_text(crate::i18n::tr("(guardada en el llavero)")),
                                 );
                                 ui.end_row();
                             }
                             SshAuth::Key => {
-                                ui.label("Clave privada");
+                                ui.label(crate::i18n::tr("Clave privada"));
                                 ui.horizontal(|ui| {
                                     ui.add(
                                         egui::TextEdit::singleline(&mut self.form.ssh_key_path)
                                             .desired_width(300.0)
                                             .hint_text("~/.ssh/id_ed25519"),
                                     );
-                                    if ui.button("Examinar…").clicked() {
+                                    if ui.button(crate::i18n::tr("Examinar…")).clicked() {
                                         if let Some(path) = rfd::FileDialog::new().pick_file() {
                                             self.form.ssh_key_path = path.display().to_string();
                                         }
@@ -761,18 +754,18 @@ impl ConnModal {
                                 });
                                 ui.end_row();
 
-                                ui.label("Frase de paso");
+                                ui.label(crate::i18n::tr("Frase de paso"));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.form.ssh_passphrase)
                                         .desired_width(240.0)
                                         .password(!self.form.show_password)
-                                        .hint_text("(opcional)"),
+                                        .hint_text(crate::i18n::tr("(opcional)")),
                                 );
                                 ui.end_row();
                             }
                             SshAuth::Agent => {
-                                ui.label("Agente SSH");
-                                ui.label(RichText::new("Se usará el agente del sistema.").weak());
+                                ui.label(crate::i18n::tr("Agente SSH"));
+                                ui.label(RichText::new(crate::i18n::tr("Se usará el agente del sistema.")).weak());
                                 ui.end_row();
                             }
                         }

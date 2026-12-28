@@ -13,7 +13,7 @@ impl UpdateUi {
             message: None,
             error: None,
             restart: None,
-            release_url: format!("{REPO_URL}/releases/latest"),
+            release_url: format!("{REPO_URL}/releases/latest", REPO_URL = REPO_URL),
             startup_checked: false,
             close_now: false,
         }
@@ -57,7 +57,7 @@ impl UpdateUi {
         self.error = None;
         if manual {
             self.available = None;
-            self.message = Some("Buscando la última versión publicada…".into());
+            self.message = Some(crate::i18n::tr("Buscando la última versión publicada…").into());
             self.open = true;
         }
         let tx = self.tx.clone();
@@ -86,9 +86,7 @@ impl UpdateUi {
                         Ok(None) => {
                             self.available = None;
                             if manual {
-                                self.message = Some(format!(
-                                    "No hay una versión más nueva que la actual (v{APP_VERSION})."
-                                ));
+                                self.message = Some(crate::trf!("No hay una versión más nueva que la actual (v{APP_VERSION}).", APP_VERSION = APP_VERSION));
                                 self.open = true;
                             } else {
                                 self.message = None;
@@ -192,7 +190,7 @@ impl UpdateUi {
             ctx,
             &palette,
             "update-window",
-            "Actualizaciones",
+            crate::i18n::tr("Actualizaciones"),
             egui::vec2(570.0, 440.0),
             &mut open,
             |ui| {
@@ -219,7 +217,7 @@ impl UpdateUi {
 
                     ui.add_space(16.0);
                     ui.label(
-                        RichText::new("Actualización disponible")
+                        RichText::new(crate::i18n::tr("Actualización disponible"))
                             .strong()
                             .size(20.0)
                             .color(palette.text_primary),
@@ -236,13 +234,10 @@ impl UpdateUi {
                         let date_str = if release.published_at.len() >= 10 {
                             &release.published_at[..10]
                         } else {
-                            "recientemente"
+                            crate::i18n::tr("recientemente")
                         };
                         ui.label(
-                            RichText::new(format!(
-                                "Tienes la versión v{} · Publicada el {}",
-                                APP_VERSION, date_str
-                            ))
+                            RichText::new(crate::trf!("Tienes la versión v{} · Publicada el {}", _0 = APP_VERSION, _1 = date_str))
                             .weak()
                             .size(12.0),
                         );
@@ -255,11 +250,11 @@ impl UpdateUi {
                 if checking {
                     ui.vertical_centered(|ui| {
                         ui.spinner();
-                        ui.label("Buscando actualizaciones…");
+                        ui.label(crate::i18n::tr("Buscando actualizaciones…"));
                     });
                 } else if downloading {
                     let (done, total) = progress;
-                    ui.label(RichText::new("Descargando la actualización…").strong());
+                    ui.label(RichText::new(crate::i18n::tr("Descargando la actualización…")).strong());
                     if total > 0 {
                         let fraction = (done as f32 / total as f32).clamp(0.0, 1.0);
                         ui.add(
@@ -268,23 +263,19 @@ impl UpdateUi {
                                 .desired_width(ui.available_width()),
                         );
                         ui.label(
-                            RichText::new(format!(
-                                "{} de {}",
-                                format_size(done),
-                                format_size(total)
-                            ))
+                            RichText::new(crate::trf!("{} de {}", _0 = format_size(done), _1 = format_size(total)))
                             .weak()
                             .size(10.0),
                         );
                     } else {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label(format!("{} descargados", format_size(done)));
+                            ui.label(crate::trf!("{} descargados", _0 = format_size(done)));
                         });
                     }
                 } else if let Some(release) = release.as_ref() {
                     ui.label(
-                        RichText::new("NOVEDADES")
+                        RichText::new(crate::i18n::tr("NOVEDADES"))
                             .strong()
                             .size(11.0)
                             .color(palette.text_muted),
@@ -308,7 +299,7 @@ impl UpdateUi {
                     ui.add_space(16.0);
                     ui.label(
                         RichText::new(
-                            "La actualización se descarga e instala automáticamente.\nReinicia la aplicación para aplicar los cambios.",
+                            crate::i18n::tr("La actualización se descarga e instala automáticamente.\nReinicia la aplicación para aplicar los cambios."),
                         )
                         .size(12.0)
                         .color(palette.text_secondary),
@@ -332,7 +323,7 @@ impl UpdateUi {
                     if release.is_some() && !downloading {
                         let btn_rect = ui
                             .add(
-                                egui::Button::new(RichText::new("Actualizar ahora").strong())
+                                egui::Button::new(RichText::new(crate::i18n::tr("Actualizar ahora")).strong())
                                     .fill(palette.accent)
                                     .stroke(egui::Stroke::NONE),
                             )
@@ -341,26 +332,26 @@ impl UpdateUi {
                             install = true;
                         }
 
-                        if ui.button("Más tarde").clicked() {
+                        if ui.button(crate::i18n::tr("Más tarde")).clicked() {
                             later = true;
                         }
                     }
 
                     if restart_path.is_some() {
                         if ui
-                            .add(egui::Button::new(RichText::new("Reiniciar ahora").strong()))
+                            .add(egui::Button::new(RichText::new(crate::i18n::tr("Reiniciar ahora")).strong()))
                             .clicked()
                         {
                             restart = true;
                         }
-                        if ui.button("Cerrar").clicked() {
+                        if ui.button(crate::i18n::tr("Cerrar")).clicked() {
                             later = true;
                         }
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .button(RichText::new(" Ver en GitHub").color(palette.text_secondary))
+                            .button(RichText::new(crate::i18n::tr(" Ver en GitHub")).color(palette.text_secondary))
                             .clicked()
                         {
                             open_release = true;

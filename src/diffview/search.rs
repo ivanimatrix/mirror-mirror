@@ -103,17 +103,17 @@ impl DiffView {
     pub fn goto_line(&mut self, left: bool, n: usize) -> Result<(), String> {
         let total = self.total_lines(left);
         if total == 0 {
-            return Err("El archivo está vacío".into());
+            return Err(crate::i18n::tr("El archivo está vacío").into());
         }
         if n == 0 || n > total {
-            return Err(format!("La línea debe estar entre 1 y {total}"));
+            return Err(crate::trf!("La línea debe estar entre 1 y {total}", total = total));
         }
         let row = self.rows.iter().position(|r| {
             let l = if left { r.l } else { r.r };
             l == Some(n)
         });
         let Some(row) = row else {
-            return Err("No se encontró la línea".into());
+            return Err(crate::i18n::tr("No se encontró la línea").into());
         };
         self.goto_mark = Some((left, row));
         self.focus_left = left;

@@ -22,7 +22,7 @@ pub(crate) fn ui_filter_pill(
     active: bool,
 ) -> egui::Response {
     let text = match count {
-        Some(n) => format!("{label} · {n}"),
+        Some(n) => format!("{label} · {n}", label = label, n = n),
         None => label.to_string(),
     };
     let font = egui::TextStyle::Small.resolve(ui.style());
@@ -103,17 +103,17 @@ pub(crate) fn source_panel(
 
         egui::ComboBox::new((id, "lugares"), "")
             .width(100.0)
-            .selected_text("Lugares")
+            .selected_text(crate::i18n::tr("Lugares"))
             .show_ui(ui, |ui| {
                 // Opción "Este equipo" - abre diálogo de carpeta local
-                if ui.selectable_label(false, "🖥  Este equipo").clicked() {
+                if ui.selectable_label(false, crate::i18n::tr("🖥  Este equipo")).clicked() {
                     local_folder = true;
                 }
                 ui.separator();
                 // Sitios guardados
                 if sites.is_empty() {
-                    ui.label(RichText::new("(no hay sitios guardados)").weak());
-                    ui.label(RichText::new("Menú «Administrar sitios»").weak().size(11.5));
+                    ui.label(RichText::new(crate::i18n::tr("(no hay sitios guardados)")).weak());
+                    ui.label(RichText::new(crate::i18n::tr("Menú «Administrar sitios»")).weak().size(11.5));
                 } else {
                     for (i, s) in sites.iter().enumerate() {
                         let site_label = format!("🌐  {}", s.name);
@@ -158,7 +158,7 @@ pub(crate) fn source_panel(
     } else if c.site_just_loaded {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Sitio cargado:").weak());
+            ui.label(RichText::new(crate::i18n::tr("Sitio cargado:")).weak());
             ui.label(RichText::new(&c.site_name).strong());
         });
         return SideEvent::default();
@@ -169,19 +169,19 @@ pub(crate) fn source_panel(
     if c.kind != SrcKind::Local {
         // Host y Puerto en una línea
         ui.horizontal(|ui| {
-            ui.label("Host");
+            ui.label(crate::i18n::tr("Host"));
             ui.add(
                 egui::TextEdit::singleline(&mut c.host)
                     .desired_width(180.0)
                     .hint_text("servidor.com"),
             );
-            ui.label("Puerto");
+            ui.label(crate::i18n::tr("Puerto"));
             ui.add(egui::TextEdit::singleline(&mut c.port).desired_width(50.0));
         });
 
         // Usuario y autenticación
         ui.horizontal(|ui| {
-            ui.label("Usuario");
+            ui.label(crate::i18n::tr("Usuario"));
             ui.add(egui::TextEdit::singleline(&mut c.user).desired_width(120.0));
             if c.kind == SrcKind::Sftp {
                 egui::ComboBox::new((id, "auth"), "")
@@ -194,7 +194,7 @@ pub(crate) fn source_panel(
                     });
             }
             if c.kind == SrcKind::Ftp || c.auth == Auth::Password {
-                ui.label("Contraseña");
+                ui.label(crate::i18n::tr("Contraseña"));
                 let show_id = egui::Id::new((id, "show_pw"));
                 let mut show = ui
                     .ctx()
@@ -205,8 +205,8 @@ pub(crate) fn source_panel(
                         .desired_width(130.0),
                 );
                 if ui
-                    .small_button(if show { "Ocultar" } else { "Ver" })
-                    .on_hover_text("Mostrar u ocultar la contraseña")
+                    .small_button(if show { crate::i18n::tr("Ocultar") } else { crate::i18n::tr("Ver") })
+                    .on_hover_text(crate::i18n::tr("Mostrar u ocultar la contraseña"))
                     .clicked()
                 {
                     show = !show;
@@ -218,14 +218,14 @@ pub(crate) fn source_panel(
         // Clave SSH y frase si es SFTP con clave
         if c.kind == SrcKind::Sftp && c.auth == Auth::Key {
             ui.horizontal(|ui| {
-                ui.label("Clave");
+                ui.label(crate::i18n::tr("Clave"));
                 ui.add(egui::TextEdit::singleline(&mut c.key_path).desired_width(220.0));
-                if ui.button("Elegir…").clicked() {
+                if ui.button(crate::i18n::tr("Elegir…")).clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_file() {
                         c.key_path = p.display().to_string();
                     }
                 }
-                ui.label("Frase");
+                ui.label(crate::i18n::tr("Frase"));
                 let show_id = egui::Id::new((id, "show_phrase"));
                 let mut show = ui
                     .ctx()
@@ -236,8 +236,8 @@ pub(crate) fn source_panel(
                         .desired_width(110.0),
                 );
                 if ui
-                    .small_button(if show { "Ocultar" } else { "Ver" })
-                    .on_hover_text("Mostrar u ocultar la frase de la clave")
+                    .small_button(if show { crate::i18n::tr("Ocultar") } else { crate::i18n::tr("Ver") })
+                    .on_hover_text(crate::i18n::tr("Mostrar u ocultar la frase de la clave"))
                     .clicked()
                 {
                     show = !show;
@@ -250,24 +250,21 @@ pub(crate) fn source_panel(
         if c.kind == SrcKind::Ftp || c.auth != Auth::Agent {
             ui.checkbox(
                 &mut c.remember_pw,
-                format!(
-                    "Recordar contraseña (con la sesión) en {}",
-                    profiles::keyring_backend()
-                ),
+                crate::trf!("Recordar contraseña (con la sesión) en {}", _0 = profiles::keyring_backend()),
             )
                 .on_hover_text(
-                    "Se guarda cifrada en el almacén de secretos del sistema cuando guardas la sesión.\nSe rellena sola al cargarla.",
+                    crate::i18n::tr("Se guarda cifrada en el almacén de secretos del sistema cuando guardas la sesión.\nSe rellena sola al cargarla."),
                 );
         }
 
         if c.kind == SrcKind::Ftp {
-            ui.checkbox(&mut c.secure, "FTPS (TLS explícito)")
+            ui.checkbox(&mut c.secure, crate::i18n::tr("FTPS (TLS explícito)"))
                 .on_hover_text(
-                    "Cifra la conexión y las credenciales con TLS y verifica el certificado del servidor.",
+                    crate::i18n::tr("Cifra la conexión y las credenciales con TLS y verifica el certificado del servidor."),
                 );
             if !c.secure {
                 ui.label(
-                    RichText::new("FTP no cifra la conexión (la contraseña viaja en claro). Activa FTPS o usa SFTP si el servidor lo permite.")
+                    RichText::new(crate::i18n::tr("FTP no cifra la conexión (la contraseña viaja en claro). Activa FTPS o usa SFTP si el servidor lo permite."))
                         .size(11.0)
                         .color(warn_color(ui.visuals().dark_mode)),
                 );
@@ -291,41 +288,41 @@ pub(crate) fn git_card(
         if let Some(desc) = remote {
             chip(
                 ui,
-                "servidor remoto",
+                crate::i18n::tr("servidor remoto"),
                 ui.visuals().widgets.inactive.bg_fill,
                 ui.visuals().text_color(),
             );
             ui.label(RichText::new(desc).weak().size(11.5));
             ui.label(
-                RichText::new("La información de git no está disponible en conexiones remotas")
+                RichText::new(crate::i18n::tr("La información de git no está disponible en conexiones remotas"))
                     .weak()
                     .size(11.0),
             );
             return;
         }
         let Some(g) = info else {
-            ui.label(RichText::new("Sin repositorio git").weak());
+            ui.label(RichText::new(crate::i18n::tr("Sin repositorio git")).weak());
             return;
         };
         let current = g.snapshot.clone().unwrap_or_else(|| g.head.clone());
 
         ui.horizontal_wrapped(|ui| {
             let title = if let Some(s) = &g.snapshot {
-                format!("rama: {s}")
+                crate::trf!("rama: {s}", s = s)
             } else if g.detached {
-                format!("HEAD desacoplado ({})", g.head)
+                crate::trf!("HEAD desacoplado ({})", _0 = g.head)
             } else {
-                format!("rama: {}", g.head)
+                crate::trf!("rama: {}", _0 = g.head)
             };
             chip(ui, &title, accent(dark), Color32::WHITE);
             if g.snapshot.is_some() {
                 ui.label(
-                    RichText::new(format!("tu carpeta de trabajo está en «{}»", g.head))
+                    RichText::new(crate::trf!("tu carpeta de trabajo está en «{}»", _0 = g.head))
                         .weak()
                         .size(12.0),
                 );
                 ui.label(
-                    RichText::new("las copias hacia esta rama se guardan como un commit")
+                    RichText::new(crate::i18n::tr("las copias hacia esta rama se guardan como un commit"))
                         .weak()
                         .size(11.5),
                 );
@@ -337,17 +334,17 @@ pub(crate) fn git_card(
                     .and_then(|b| b.ahead_behind)
                 {
                     if a + b > 0 {
-                        ui.label(format!("{a} por delante, {b} por detrás"));
+                        ui.label(crate::trf!("{a} por delante, {b} por detrás", a = a, b = b));
                     }
                 }
                 let n = g.dirty.len();
                 if n > 0 {
                     ui.label(
-                        RichText::new(format!("{n} cambios sin confirmar"))
+                        RichText::new(crate::trf!("{n} cambios sin confirmar", n = n))
                             .color(warn_color(ui.visuals().dark_mode)),
                     );
                 } else {
-                    ui.label(RichText::new("Sin cambios pendientes").weak());
+                    ui.label(RichText::new(crate::i18n::tr("Sin cambios pendientes")).weak());
                 }
             }
         });
@@ -360,13 +357,10 @@ pub(crate) fn git_card(
             if snap != &g.head {
                 ui.horizontal(|ui| {
                     if ui
-                        .button(format!("Checkout de «{snap}» en la carpeta de trabajo"))
-                        .on_hover_text(format!(
-                            "Cambia la carpeta de trabajo de «{}» a «{snap}» (git checkout). \
+                        .button(crate::trf!("Checkout de «{snap}» en la carpeta de trabajo", snap = snap))
+                        .on_hover_text(crate::trf!("Cambia la carpeta de trabajo de «{}» a «{snap}» (git checkout). \
                              La comparación entre ramas no cambia. Si hay cambios que se \
-                             sobrescribirían, no se toca nada.",
-                            g.head
-                        ))
+                             sobrescribirían, no se toca nada.", _0 = g.head, snap = snap))
                         .clicked()
                     {
                         clicked = Some(GitCardAction::CheckoutWorktree);
@@ -377,32 +371,32 @@ pub(crate) fn git_card(
         if g.branches.len() > 1 || g.snapshot.is_some() {
             // Lista desplegable para elegir la rama que se carga en este lado.
             let current_label = if let Some(s) = &g.snapshot {
-                format!("{s} (recibe commits)")
+                crate::trf!("{s} (recibe commits)", s = s)
             } else {
                 current.clone()
             };
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Rama:").weak());
+                ui.label(RichText::new(crate::i18n::tr("Rama:")).weak());
                 egui::ComboBox::from_id_salt(id)
                     .selected_text(current_label)
                     .width(220.0)
                     .show_ui(ui, |ui| {
                         for b in &g.branches {
                             let label = if b.is_head && g.snapshot.is_some() {
-                                format!("{} (carpeta de trabajo)", b.name)
+                                crate::trf!("{} (carpeta de trabajo)", _0 = b.name)
                             } else {
                                 b.name.clone()
                             };
                             let hint = if b.is_head && g.snapshot.is_some() {
-                                "Volver a la carpeta de trabajo"
+                                crate::i18n::tr("Volver a la carpeta de trabajo")
                             } else if b.name == current {
-                                "Rama cargada"
+                                crate::i18n::tr("Rama cargada")
                             } else {
-                                "Cargar esta rama"
+                                crate::i18n::tr("Cargar esta rama")
                             };
                             let resp = ui
                                 .selectable_label(b.name == current, label)
-                                .on_hover_text(format!("{}\n{hint}", b.summary));
+                                .on_hover_text(format!("{}\n{hint}", b.summary, hint = hint));
                             if resp.clicked() {
                                 clicked = Some(GitCardAction::Load(b.name.clone()));
                             }

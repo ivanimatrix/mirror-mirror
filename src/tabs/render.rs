@@ -37,7 +37,7 @@ pub(super) fn side_panel(
     out: &mut SideOut,
     remote_profiles: &[Profile],
 ) {
-    let title = if left { "Izquierda" } else { "Derecha" };
+    let title = if left { crate::i18n::tr("Izquierda") } else { crate::i18n::tr("Derecha") };
     let syntax = if left {
         d.syntax_l.clone()
     } else {
@@ -71,15 +71,15 @@ pub(super) fn side_panel(
     let has_text = d.note.is_none();
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(d.dirty(left) && !busy && can && d.editable_now(), egui::Button::new("Guardar cambios"))
-            .on_hover_text("Guarda los cambios de este archivo (Ctrl+S). Se activa solo si hay cambios pendientes.")
+            .add_enabled(d.dirty(left) && !busy && can && d.editable_now(), egui::Button::new(crate::i18n::tr("Guardar cambios")))
+            .on_hover_text(crate::i18n::tr("Guarda los cambios de este archivo (Ctrl+S). Se activa solo si hay cambios pendientes."))
             .clicked()
         {
             out.save = true;
         }
         if ui
-            .add_enabled(has_text, egui::Button::new("Buscar"))
-            .on_hover_text("Buscar texto en este archivo (Ctrl+F)")
+            .add_enabled(has_text, egui::Button::new(crate::i18n::tr("Buscar")))
+            .on_hover_text(crate::i18n::tr("Buscar texto en este archivo (Ctrl+F)"))
             .clicked()
         {
             let s = d.search_mut(left);
@@ -87,8 +87,8 @@ pub(super) fn side_panel(
             s.focus = s.open;
         }
         if ui
-            .add_enabled(has_text, egui::Button::new("Ir a línea"))
-            .on_hover_text("Ir a una línea de este archivo (Ctrl+G)")
+            .add_enabled(has_text, egui::Button::new(crate::i18n::tr("Ir a línea")))
+            .on_hover_text(crate::i18n::tr("Ir a una línea de este archivo (Ctrl+G)"))
             .clicked()
         {
             let s = d.search_mut(left);
@@ -111,11 +111,11 @@ pub(super) fn search_bar(ui: &mut Ui, d: &mut DiffView, left: bool) {
     {
         let s = d.search_mut(left);
         ui.horizontal(|ui| {
-            ui.label("Buscar:");
+            ui.label(crate::i18n::tr("Buscar:"));
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut s.query)
                     .desired_width(150.0)
-                    .hint_text("texto…"),
+                    .hint_text(crate::i18n::tr("texto…")),
             );
             if s.focus {
                 resp.request_focus();
@@ -130,26 +130,26 @@ pub(super) fn search_bar(ui: &mut Ui, d: &mut DiffView, left: bool) {
             }
             if ui
                 .checkbox(&mut s.case, "Aa")
-                .on_hover_text("Distinguir mayúsculas y minúsculas")
+                .on_hover_text(crate::i18n::tr("Distinguir mayúsculas y minúsculas"))
                 .changed()
             {
                 changed = true;
             }
-            if icon_only(ui, Icon::ArrowU, "Coincidencia anterior").clicked() {
+            if icon_only(ui, Icon::ArrowU, crate::i18n::tr("Coincidencia anterior")).clicked() {
                 step = Some(false);
             }
-            if icon_only(ui, Icon::ArrowD, "Coincidencia siguiente").clicked() {
+            if icon_only(ui, Icon::ArrowD, crate::i18n::tr("Coincidencia siguiente")).clicked() {
                 step = Some(true);
             }
             let label = if s.query.is_empty() {
                 String::new()
             } else if s.matches.is_empty() {
-                "Sin resultados".to_string()
+                crate::i18n::tr("Sin resultados").to_string()
             } else {
-                format!("{} de {}", s.cur.map_or(0, |c| c + 1), s.matches.len())
+                crate::trf!("{} de {}", _0 = s.cur.map_or(0, |c| c + 1), _1 = s.matches.len())
             };
             ui.label(RichText::new(label).weak().size(12.0));
-            if icon_only(ui, Icon::Close, "Cerrar la búsqueda").clicked() {
+            if icon_only(ui, Icon::Close, crate::i18n::tr("Cerrar la búsqueda")).clicked() {
                 close = true;
             }
         });
@@ -173,11 +173,11 @@ pub(super) fn goto_bar(ui: &mut Ui, d: &mut DiffView, left: bool) {
     {
         let s = d.search_mut(left);
         ui.horizontal(|ui| {
-            ui.label("Ir a línea:");
+            ui.label(crate::i18n::tr("Ir a línea:"));
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut s.goto_text)
                     .desired_width(80.0)
-                    .hint_text(format!("1 a {total}")),
+                    .hint_text(crate::trf!("1 a {total}", total = total)),
             );
             if s.goto_focus {
                 resp.request_focus();
@@ -189,10 +189,10 @@ pub(super) fn goto_bar(ui: &mut Ui, d: &mut DiffView, left: bool) {
             if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 go = true;
             }
-            if ui.button("Ir").clicked() {
+            if ui.button(crate::i18n::tr("Ir")).clicked() {
                 go = true;
             }
-            if icon_only(ui, Icon::Close, "Cerrar").clicked() {
+            if icon_only(ui, Icon::Close, crate::i18n::tr("Cerrar")).clicked() {
                 close = true;
             }
         });
@@ -200,7 +200,7 @@ pub(super) fn goto_bar(ui: &mut Ui, d: &mut DiffView, left: bool) {
     if go {
         let result = match d.search(left).goto_text.trim().parse::<usize>() {
             Ok(n) => d.goto_line(left, n),
-            Err(_) => Err("Escribe un número de línea".to_string()),
+            Err(_) => Err(crate::i18n::tr("Escribe un número de línea").to_string()),
         };
         d.search_mut(left).goto_err = result.err();
     }
@@ -249,9 +249,7 @@ fn path_field(
                 .truncate()
                 .sense(egui::Sense::click()),
             )
-            .on_hover_text(format!(
-                "{key}\nHaz clic para editar la ruta y ver sugerencias del directorio."
-            ));
+            .on_hover_text(crate::trf!("{key}\nHaz clic para editar la ruta y ver sugerencias del directorio.", key = key));
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
         }
@@ -422,7 +420,7 @@ pub(super) fn pane_header(
                         .inner_margin(egui::Margin::symmetric(4.0, 1.0))
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new("Modified")
+                                RichText::new(crate::i18n::tr("Modified"))
                                     .size(9.5)
                                     .color(palette.diff_mod_fg),
                             );
@@ -435,32 +433,32 @@ pub(super) fn pane_header(
                     .inner_margin(egui::Margin::symmetric(4.0, 1.0))
                     .show(ui, |ui| {
                         ui.label(
-                            RichText::new(if rw { "Read/Write" } else { "Read-Only" })
+                            RichText::new(if rw { crate::i18n::tr("Read/Write") } else { crate::i18n::tr("Read-Only") })
                                 .size(9.5)
                                 .color(palette.text_secondary),
                         );
                     });
                 if !f.exists {
                     ui.label(
-                        RichText::new("(no existe)")
+                        RichText::new(crate::i18n::tr("(no existe)"))
                             .color(warn_color(ui.visuals().dark_mode))
                             .size(10.5),
                     );
                 }
-                ui.menu_button("Cambiar archivo", |ui| {
-                    if ui.button("Elegir archivo local…").clicked() {
+                ui.menu_button(crate::i18n::tr("Cambiar archivo"), |ui| {
+                    if ui.button(crate::i18n::tr("Elegir archivo local…")).clicked() {
                         if let Some(p) = rfd::FileDialog::new().pick_file() {
                             out = Some(FileChange::Local(p));
                         }
                         ui.close_menu();
                     }
-                    if f.spec.is_remote() && ui.button("Ruta en el servidor…").clicked() {
+                    if f.spec.is_remote() && ui.button(crate::i18n::tr("Ruta en el servidor…")).clicked() {
                         out = Some(FileChange::Server);
                         ui.close_menu();
                     }
                     if !sites.is_empty() {
                         ui.separator();
-                        ui.menu_button("Desde un sitio guardado", |ui| {
+                        ui.menu_button(crate::i18n::tr("Desde un sitio guardado"), |ui| {
                             for (i, site) in sites.iter().enumerate() {
                                 let kind = match site.kind.as_str() {
                                     "sftp" => "SFTP",
@@ -468,9 +466,9 @@ pub(super) fn pane_header(
                                     _ => "local",
                                 };
                                 if ui
-                            .button(format!("{} ({kind})", site.name))
+                            .button(format!("{} ({kind})", site.name, kind = kind))
                             .on_hover_text(
-                                "Pide la ruta del archivo en este sitio y lo carga en este lado",
+                                crate::i18n::tr("Pide la ruta del archivo en este sitio y lo carga en este lado"),
                             )
                             .clicked()
                         {
@@ -490,8 +488,8 @@ pub(super) fn pane_header(
                     ui.label(RichText::new(eol).size(10.5).color(palette.text_secondary));
                     ui.label(RichText::new("|").size(10.5).color(palette.border_strong));
                     let enc = match info {
-                        Some(i) if !i.utf8 => "No UTF-8",
-                        Some(i) if i.bom => "UTF-8 BOM",
+                        Some(i) if !i.utf8 => crate::i18n::tr("No UTF-8"),
+                        Some(i) if i.bom => crate::i18n::tr("UTF-8 BOM"),
                         Some(_) => "UTF-8",
                         None => "—",
                     };
@@ -525,25 +523,25 @@ pub(super) fn meta_fields(d: &DiffView, left: bool) -> Option<[String; 7]> {
     let i = d.info(left)?;
     let eol = d.eol_now(left).unwrap_or(i.eol).label();
     let eol = if d.dirty(left) {
-        format!("{eol} (al guardar)")
+        crate::trf!("{eol} (al guardar)", eol = eol)
     } else {
         eol
     };
     let fin = if d.final_newline_now(left).unwrap_or(i.final_newline) {
-        "Con salto de línea final"
+        crate::i18n::tr("Con salto de línea final")
     } else {
-        "Sin salto de línea final"
+        crate::i18n::tr("Sin salto de línea final")
     };
     let enc = if !i.utf8 {
-        "No es UTF-8"
+        crate::i18n::tr("No es UTF-8")
     } else if i.bom {
-        "UTF-8 con BOM"
+        crate::i18n::tr("UTF-8 con BOM")
     } else {
         "UTF-8"
     };
     let modified = fmt_time(i.stat.modified);
     Some([
-        format!("{} ({} bytes)", human(i.stat.size), i.stat.size),
+        crate::trf!("{} ({} bytes)", _0 = human(i.stat.size), _1 = i.stat.size),
         if modified.is_empty() {
             "—".into()
         } else {
@@ -567,7 +565,7 @@ pub(super) fn meta_section(
     out_l: &mut SideOut,
     out_r: &mut SideOut,
 ) {
-    egui::CollapsingHeader::new("Metadatos y saltos de línea")
+    egui::CollapsingHeader::new(crate::i18n::tr("Metadatos y saltos de línea"))
         .default_open(true)
         .show(ui, |ui| {
             let total = ui.available_width();
@@ -600,7 +598,7 @@ fn side_meta_body(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &mut Si
     let normal = ui.visuals().text_color();
     match &mine {
         None => {
-            ui.label(RichText::new("El archivo no existe todavía.").weak());
+            ui.label(RichText::new(crate::i18n::tr("El archivo no existe todavía.")).weak());
         }
         Some(vals) => {
             egui::Grid::new(gid)
@@ -615,7 +613,7 @@ fn side_meta_body(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &mut Si
                         } else {
                             normal
                         };
-                        ui.label(*name);
+                        ui.label(crate::i18n::tr(name));
                         ui.label(RichText::new(&vals[k]).color(color));
                         ui.end_row();
                     }
@@ -625,24 +623,24 @@ fn side_meta_body(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &mut Si
     let ok = d.editable_now() && can && d.info(left).is_some();
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(ok, egui::Button::new("Pasar a LF"))
-            .on_hover_text("Convierte los saltos de línea a LF (Unix y macOS) al guardar")
+            .add_enabled(ok, egui::Button::new(crate::i18n::tr("Pasar a LF")))
+            .on_hover_text(crate::i18n::tr("Convierte los saltos de línea a LF (Unix y macOS) al guardar"))
             .clicked()
         {
             out.meta = Some(MetaAct::Eol(left, "\n"));
         }
         if ui
-            .add_enabled(ok, egui::Button::new("Pasar a CRLF"))
-            .on_hover_text("Convierte los saltos de línea a CRLF (Windows) al guardar")
+            .add_enabled(ok, egui::Button::new(crate::i18n::tr("Pasar a CRLF")))
+            .on_hover_text(crate::i18n::tr("Convierte los saltos de línea a CRLF (Windows) al guardar"))
             .clicked()
         {
             out.meta = Some(MetaAct::Eol(left, "\r\n"));
         }
         let trailing = d.final_newline_now(left).unwrap_or(true);
         let text = if trailing {
-            "Quitar salto final"
+            crate::i18n::tr("Quitar salto final")
         } else {
-            "Poner salto final"
+            crate::i18n::tr("Poner salto final")
         };
         if ui.add_enabled(ok, egui::Button::new(text)).clicked() {
             out.meta = Some(MetaAct::Trail(left, !trailing));
@@ -674,12 +672,7 @@ mod tests {
         assert!(matches[0].is_dir);
         assert_eq!(
             matches[0].full,
-            format!(
-                "{}{}Proyectos{}",
-                dir.display(),
-                std::path::MAIN_SEPARATOR,
-                std::path::MAIN_SEPARATOR
-            )
+            format!("{}{}Proyectos{}", dir.display(), std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR)
         );
         assert_eq!(
             matches[1].full,
@@ -687,12 +680,7 @@ mod tests {
         );
 
         // Al escribir dentro de la carpeta completa se listan sus hijos.
-        let inside = format!(
-            "{}{}Proyectos{}/",
-            dir.display(),
-            std::path::MAIN_SEPARATOR,
-            std::path::MAIN_SEPARATOR
-        );
+        let inside = format!("{}{}Proyectos{}/", dir.display(), std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR);
         let qi = path_query(&spec, &inside).unwrap();
         assert_eq!(qi.prefix, "");
         assert_eq!(list_local_dir(&qi.dir).len(), 0);
@@ -704,7 +692,7 @@ mod tests {
         let spec = Spec::Sftp(crate::remote::ConnInfo {
             host: "servidor".into(),
             port: 22,
-            user: "usuario".into(),
+            user: crate::i18n::tr("usuario").into(),
             password: String::new(),
             auth: crate::remote::Auth::Password,
             key_path: String::new(),
@@ -729,8 +717,8 @@ mod tests {
         let matches = path_matches(&edit, &q);
         let names: Vec<&str> = matches.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, vec!["lib", "listado.php"]);
-        assert_eq!(matches[0].full, format!("{base}/tramites/lib/"));
-        assert_eq!(matches[1].full, format!("{base}/tramites/listado.php"));
+        assert_eq!(matches[0].full, format!("{base}/tramites/lib/", base = base));
+        assert_eq!(matches[1].full, format!("{base}/tramites/listado.php", base = base));
 
         // Una ruta relativa también sugiere y conserva la forma escrita.
         let rel = "tramites/li";

@@ -40,8 +40,8 @@ impl App {
         {
             let sites = &self.sites;
             ui.columns(2, |c| {
-                ev_l = source_panel(&mut c[0], "izq", "Izquierda", &mut self.cfg_l, sites);
-                ev_r = source_panel(&mut c[1], "der", "Derecha  ", &mut self.cfg_r, sites);
+                ev_l = source_panel(&mut c[0], "izq", crate::i18n::tr("Izquierda"), &mut self.cfg_l, sites);
+                ev_r = source_panel(&mut c[1], "der", crate::i18n::tr("Derecha  "), &mut self.cfg_r, sites);
             });
         }
         {
@@ -104,7 +104,7 @@ impl App {
             // carpeta/origen válido.
             let both_loaded = self.cfg_l.to_spec().is_ok() && self.cfg_r.to_spec().is_ok();
             let can_compare = !busy && both_loaded;
-            let response = ui_primary_button(ui, &palette, "Comparar", can_compare);
+            let response = ui_primary_button(ui, &palette, crate::i18n::tr("Comparar"), can_compare);
             #[cfg(test)]
             {
                 self.dbg.compare_button = Some(response.rect);
@@ -118,22 +118,22 @@ impl App {
             if has_comparison {
                 let can_refresh = !busy && self.spec_l.is_some() && self.spec_r.is_some();
                 if ui
-                    .add_enabled(can_refresh, egui::Button::new("Refrescar"))
-                    .on_hover_text("Repite la comparación con las carpetas ya cargadas (F5)")
+                    .add_enabled(can_refresh, egui::Button::new(crate::i18n::tr("Refrescar")))
+                    .on_hover_text(crate::i18n::tr("Repite la comparación con las carpetas ya cargadas (F5)"))
                     .clicked()
                 {
                     refresh = true;
                 }
                 if ui
-                    .add_enabled(can_refresh && !busy, egui::Button::new("Sincronizar…"))
-                    .on_hover_text("Simula (dry-run) y aplica cambios entre los dos lados (Ctrl+Mayús+S)")
+                    .add_enabled(can_refresh && !busy, egui::Button::new(crate::i18n::tr("Sincronizar…")))
+                    .on_hover_text(crate::i18n::tr("Simula (dry-run) y aplica cambios entre los dos lados (Ctrl+Mayús+S)"))
                     .clicked()
                 {
                     sync = true;
                 }
             }
             if busy {
-                let stop = egui::Button::new(RichText::new("Cancelar").color(palette.accent_text))
+                let stop = egui::Button::new(RichText::new(crate::i18n::tr("Cancelar")).color(palette.accent_text))
                     .fill(palette.diff_del_fg);
                 if ui.add(stop).clicked() {
                     cancel = true;
@@ -143,27 +143,27 @@ impl App {
                 let pending = self.entries.iter().filter(|e| e.pending).count();
                 if self.scanning && pending > 0 {
                     ui.label(
-                        RichText::new(format!("Verificando contenido: {pending} pendientes"))
+                        RichText::new(crate::trf!("Verificando contenido: {pending} pendientes", pending = pending))
                             .size(11.0)
                             .color(palette.text_secondary),
                     );
                 }
             }
-            if ui.add_enabled(!busy, egui::Button::new("Intercambiar")).clicked() {
+            if ui.add_enabled(!busy, egui::Button::new(crate::i18n::tr("Intercambiar"))).clicked() {
                 self.swap_sides();
             }
             if ui
-                .add_enabled(!busy, egui::Button::new("Comparar archivos…"))
-                .on_hover_text("Elige dos archivos cualesquiera y ábrelos en una pestaña")
+                .add_enabled(!busy, egui::Button::new(crate::i18n::tr("Comparar archivos…")))
+                .on_hover_text(crate::i18n::tr("Elige dos archivos cualesquiera y ábrelos en una pestaña"))
                 .clicked()
             {
                 pick_files = true;
             }
             if ui
-                .add_enabled(!busy, egui::Button::new("Comparar ramas…"))
+                .add_enabled(!busy, egui::Button::new(crate::i18n::tr("Comparar ramas…")))
                 .on_hover_text(
-                    "Compara la misma carpeta entre dos ramas de git y permite pasar \
-                     diferencias de una a otra creando un commit",
+                    crate::i18n::tr("Compara la misma carpeta entre dos ramas de git y permite pasar \
+                     diferencias de una a otra creando un commit"),
                 )
                 .clicked()
             {
@@ -178,20 +178,20 @@ impl App {
                 if ui_filter_pill(
                     ui,
                     &palette,
-                    "Solo diferencias",
+                    crate::i18n::tr("Solo diferencias"),
                     Some(diff_count),
                     self.only_diff,
                 )
-                .on_hover_text("Muestra únicamente las filas con diferencias")
+                .on_hover_text(crate::i18n::tr("Muestra únicamente las filas con diferencias"))
                 .clicked()
                 {
                     self.only_diff = !self.only_diff;
                 }
                 ui.add_enabled_ui(self.only_diff, |ui| {
-                    if ui_filter_pill(ui, &palette, "Solo contenido", None, self.content_only)
+                    if ui_filter_pill(ui, &palette, crate::i18n::tr("Solo contenido"), None, self.content_only)
                         .on_hover_text(
-                            "Con «Solo diferencias», oculta además los archivos que solo cambian en\n\
-                             saltos de línea o en metadatos: deja únicamente diferencias de contenido.",
+                            crate::i18n::tr("Con «Solo diferencias», oculta además los archivos que solo cambian en\n\
+                             saltos de línea o en metadatos: deja únicamente diferencias de contenido."),
                         )
                         .clicked()
                     {
@@ -206,26 +206,26 @@ impl App {
             // lados están cargados (para poder ajustarlas antes de comparar) o
             // cuando ya hay una comparación generada.
             if both_loaded || has_comparison {
-                ui.checkbox(&mut self.meta_check, "Metadatos").on_hover_text(
-                    "Detectar diferencias de metadatos: marca con otro color y otro icono los archivos que tienen el mismo contenido pero distinta\nfecha o permisos, y los que solo difieren en saltos de línea. Aplica a la siguiente comparación.",
+                ui.checkbox(&mut self.meta_check, crate::i18n::tr("Metadatos")).on_hover_text(
+                    crate::i18n::tr("Detectar diferencias de metadatos: marca con otro color y otro icono los archivos que tienen el mismo contenido pero distinta\nfecha o permisos, y los que solo difieren en saltos de línea. Aplica a la siguiente comparación."),
                 );
                 let excl_count_l = crate::scan::parse_text_exclusions(&self.text_exclusions_l).len() + self.diff_exclusions_l.len();
                 let excl_count_r = crate::scan::parse_text_exclusions(&self.text_exclusions_r).len() + self.diff_exclusions_r.len();
                 let total_excl = excl_count_l + excl_count_r;
                 let excluded_count = self.entries.iter().filter(|e| e.excluded).count();
                 let label = if total_excl == 0 {
-                    "Exclusiones…".to_string()
+                    crate::i18n::tr("Exclusiones…").to_string()
                 } else if excluded_count > 0 {
-                    format!("Exclusiones ({total_excl}) · {excluded_count} filtrados…")
+                    crate::trf!("Exclusiones ({total_excl}) · {excluded_count} filtrados…", total_excl = total_excl, excluded_count = excluded_count)
                 } else {
-                    format!("Exclusiones ({total_excl})…")
+                    crate::trf!("Exclusiones ({total_excl})…", total_excl = total_excl)
                 };
                 if ui
                     .button(label)
                     .on_hover_text(
-                        "Oculta los archivos cuya única diferencia de contenido sea uno de los textos indicados \
+                        crate::i18n::tr("Oculta los archivos cuya única diferencia de contenido sea uno de los textos indicados \
                          o cuyas diferencias coincidan con los criterios por diferencias. \
-                         Cada panel tiene sus propias exclusiones.",
+                         Cada panel tiene sus propias exclusiones."),
                     )
                     .clicked()
                 {

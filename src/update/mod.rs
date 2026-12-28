@@ -128,10 +128,10 @@ fn select_asset(release: &Release, target: TargetOs, appimage: bool) -> Option<A
 
 fn parse_release(json: &str) -> Result<Release, String> {
     let raw: GithubRelease =
-        serde_json::from_str(json).map_err(|e| format!("respuesta de GitHub no válida: {e}"))?;
+        serde_json::from_str(json).map_err(|e| crate::trf!("respuesta de GitHub no válida: {e}", e = e))?;
     let version = normalize_version(&raw.tag_name);
     if version.is_empty() {
-        return Err("GitHub devolvió un release sin versión".into());
+        return Err(crate::i18n::tr("GitHub devolvió un release sin versión").into());
     }
     Ok(Release {
         version,
@@ -177,7 +177,7 @@ fn is_newer(latest: &str, current: &str) -> bool {
 
 fn agent() -> Result<ureq::Agent, String> {
     let connector =
-        native_tls::TlsConnector::new().map_err(|e| format!("No se pudo inicializar TLS: {e}"))?;
+        native_tls::TlsConnector::new().map_err(|e| crate::trf!("No se pudo inicializar TLS: {e}", e = e))?;
     Ok(ureq::AgentBuilder::new()
         .user_agent(concat!("mirror-mirror/", env!("CARGO_PKG_VERSION")))
         .timeout_connect(Duration::from_secs(10))
@@ -191,16 +191,16 @@ fn agent() -> Result<ureq::Agent, String> {
 fn http_error(error: ureq::Error) -> String {
     match error {
         ureq::Error::Status(403, _) => {
-            "GitHub limitó las consultas (error 403). Inténtalo de nuevo más tarde.".into()
+            crate::i18n::tr("GitHub limitó las consultas (error 403). Inténtalo de nuevo más tarde.").into()
         }
         ureq::Error::Status(404, _) => {
-            "No se encontró información del release en GitHub (error 404).".into()
+            crate::i18n::tr("No se encontró información del release en GitHub (error 404).").into()
         }
         ureq::Error::Status(code, response) => {
-            format!("GitHub respondió {}: {}", code, response.status_text())
+            crate::trf!("GitHub respondió {}: {}", _0 = code, _1 = response.status_text())
         }
         ureq::Error::Transport(error) => {
-            format!("No se pudo conectar con GitHub: {error}")
+            crate::trf!("No se pudo conectar con GitHub: {error}", error = error)
         }
     }
 }
@@ -215,7 +215,7 @@ fn check_latest() -> Result<Option<Release>, String> {
         .map_err(http_error)?;
     let body = response
         .into_string()
-        .map_err(|e| format!("No se pudo leer la respuesta de GitHub: {e}"))?;
+        .map_err(|e| crate::trf!("No se pudo leer la respuesta de GitHub: {e}", e = e))?;
     let release = parse_release(&body)?;
     Ok(is_newer(&release.version, APP_VERSION).then_some(release))
 }
@@ -228,10 +228,7 @@ fn download_and_install(
     let appimage = std::env::var_os("APPIMAGE");
     let target = TargetOs::current();
     let asset = select_asset(release, target, appimage.is_some()).ok_or_else(|| {
-        format!(
-            "Este release no incluye un archivo para este sistema. Descárgalo desde {}.",
-            release.html_url
-        )
+        crate::trf!("Este release no incluye un archivo para este sistema. Descárgalo desde {}.", _0 = release.html_url)
     })?;
 
     let response = agent()?.get(&asset.url).call().map_err(http_error)?;
@@ -250,7 +247,7 @@ fn download_and_install(
     loop {
         let read = reader
             .read(&mut buffer)
-            .map_err(|e| format!("Error al descargar la actualización: {e}"))?;
+            .map_err(|e| crate::trf!("Error al descargar la actualización: {e}", e = e))?;
         if read == 0 {
             break;
         }
@@ -262,18 +259,14 @@ fn download_and_install(
     }
     progress(data.len() as u64, total);
     if data.is_empty() {
-        return Err("La descarga de la actualización está vacía".into());
+        return Err(crate::i18n::tr("La descarga de la actualización está vacía").into());
     }
     if !encoded && total > 0 && data.len() as u64 != total {
-        return Err(format!(
-            "La descarga quedó incompleta ({} de {}).",
-            format_size(data.len() as u64),
-            format_size(total)
-        ));
+        return Err(crate::trf!("La descarga quedó incompleta ({} de {}).", _0 = format_size(data.len() as u64), _1 = format_size(total)));
     }
     if !has_executable_magic(target, &data) {
         return Err(
-            "El archivo descargado no parece un ejecutable válido para este sistema.".into(),
+            crate::i18n::tr("El archivo descargado no parece un ejecutable válido para este sistema.").into(),
         );
     }
 
@@ -310,7 +303,7 @@ fn install(
             let path = match appimage {
                 Some(path) => PathBuf::from(path),
                 None => std::env::current_exe()
-                    .map_err(|e| format!("No se pudo localizar la aplicación: {e}"))?,
+                    .map_err(|e| crate::trf!("No se pudo localizar la aplicación: {e}", e = e))?,
             };
             match replace_unix(&path, data, release)? {
                 InstallOutcome::Replaced { restart, message } => {
@@ -329,19 +322,13 @@ fn install(
 fn replace_unix(path: &Path, data: &[u8], release: &Release) -> Result<InstallOutcome, String> {
     let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let parent = target.parent().ok_or_else(|| {
-        format!(
-            "No se pudo determinar la carpeta de instalación de {}",
-            target.display()
-        )
+        crate::trf!("No se pudo determinar la carpeta de instalación de {}", _0 = target.display())
     })?;
     let temp = parent.join(format!(".mirror-mirror-update-{}", std::process::id()));
     if let Err(error) = fs::write(&temp, data) {
         return Ok(InstallOutcome::Manual {
             url: release.html_url.clone(),
-            message: format!(
-                "No se pudo escribir la actualización en {}: {error}. Descarga el release e instálalo manualmente.",
-                parent.display()
-            ),
+            message: crate::trf!("No se pudo escribir la actualización en {}: {error}. Descarga el release e instálalo manualmente.", _0 = parent.display(), error = error),
         });
     }
     #[cfg(unix)]
@@ -353,18 +340,12 @@ fn replace_unix(path: &Path, data: &[u8], release: &Release) -> Result<InstallOu
         let _ = fs::remove_file(&temp);
         return Ok(InstallOutcome::Manual {
             url: release.html_url.clone(),
-            message: format!(
-                "No se pudo reemplazar {}: {error}. Descarga el release e instálalo manualmente.",
-                target.display()
-            ),
+            message: crate::trf!("No se pudo reemplazar {}: {error}. Descarga el release e instálalo manualmente.", _0 = target.display(), error = error),
         });
     }
     Ok(InstallOutcome::Replaced {
         restart: target,
-        message: format!(
-            "Actualización {} descargada e instalada. Reinicia la aplicación para usarla.",
-            release.version
-        ),
+        message: crate::trf!("Actualización {} descargada e instalada. Reinicia la aplicación para usarla.", _0 = release.version),
     })
 }
 
@@ -372,7 +353,7 @@ fn replace_unix(path: &Path, data: &[u8], release: &Release) -> Result<InstallOu
 fn install_windows(_data: &[u8], release: &Release) -> Result<InstallOutcome, String> {
     Ok(InstallOutcome::Manual {
         url: release.html_url.clone(),
-        message: "La actualización automática de Windows no está disponible en este sistema."
+        message: crate::i18n::tr("La actualización automática de Windows no está disponible en este sistema.")
             .into(),
     })
 }
@@ -380,10 +361,10 @@ fn install_windows(_data: &[u8], release: &Release) -> Result<InstallOutcome, St
 #[cfg(windows)]
 fn install_windows(data: &[u8], release: &Release) -> Result<InstallOutcome, String> {
     let exe =
-        std::env::current_exe().map_err(|e| format!("No se pudo localizar la aplicación: {e}"))?;
+        std::env::current_exe().map_err(|e| crate::trf!("No se pudo localizar la aplicación: {e}", e = e))?;
     let folder = exe
         .parent()
-        .ok_or_else(|| format!("No se pudo determinar la carpeta de {}", exe.display()))?;
+        .ok_or_else(|| crate::trf!("No se pudo determinar la carpeta de {}", _0 = exe.display()))?;
 
     // Detección de carpetas protegidas en Windows (Program Files)
     let program_files = std::env::var("ProgramFiles").unwrap_or_default();
@@ -414,7 +395,7 @@ fn migrate_and_install(
 
     // Directorio destino: %LOCALAPPDATA%\Programs\MirrorMirror
     let local_appdata =
-        std::env::var("LOCALAPPDATA").map_err(|_| "No se pudo obtener LOCALAPPDATA".to_string())?;
+        std::env::var("LOCALAPPDATA").map_err(|_| crate::i18n::tr("No se pudo obtener LOCALAPPDATA").to_string())?;
     let target_dir = Path::new(&local_appdata)
         .join("Programs")
         .join("MirrorMirror");
@@ -422,15 +403,11 @@ fn migrate_and_install(
 
     // Crear directorio destino
     fs::create_dir_all(&target_dir)
-        .map_err(|e| format!("No se pudo crear {}: {}", target_dir.display(), e))?;
+        .map_err(|e| crate::trf!("No se pudo crear {}: {}", _0 = target_dir.display(), _1 = e))?;
 
     // Escribir el nuevo ejecutable en el destino
     fs::write(&target_exe, data).map_err(|e| {
-        format!(
-            "No se pudo escribir la actualización en {}: {}",
-            target_exe.display(),
-            e
-        )
+        crate::trf!("No se pudo escribir la actualización en {}: {}", _0 = target_exe.display(), _1 = e)
     })?;
 
     // Copiar archivos auxiliares (icono, etc.) si existen
@@ -446,19 +423,18 @@ fn migrate_and_install(
 
     // Actualizar/crear accesos directos en Start Menu y Desktop
     if let Err(e) = create_shortcuts(&target_exe) {
-        eprintln!("Advertencia: no se pudieron crear accesos directos: {e}");
+        eprintln!("{}", crate::trf!("Advertencia: no se pudieron crear accesos directos: {e}", e = e));
     }
 
     // Registrar en "Apps & features" (opcional, para desinstalador limpio)
     if let Err(e) = register_uninstaller(&target_dir, &target_exe, release) {
-        eprintln!("Advertencia: no se pudo registrar desinstalador: {e}");
+        eprintln!("{}", crate::trf!("Advertencia: no se pudo registrar desinstalador: {e}", e = e));
     }
 
     // Preparar script de migración: cerrar app actual, lanzar nueva desde LOCALAPPDATA
     let script =
         std::env::temp_dir().join(format!("mirror-mirror-migrate-{}.ps1", std::process::id()));
-    let script_body = format!(
-        r#"$ErrorActionPreference = 'SilentlyContinue'
+    let script_body = format!(r#"$ErrorActionPreference = 'SilentlyContinue'
 Wait-Process -Id {pid}
 Start-Sleep -Milliseconds 500
 # Lanzar la nueva versión desde LOCALAPPDATA
@@ -466,13 +442,12 @@ Start-Process -FilePath {new_exe} -WindowStyle Hidden
 # Opcional: intentar limpiar la instalación antigua (requiere admin, ignorar errores)
 # Remove-Item -LiteralPath {old_folder} -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $PSCommandPath -Force
-"#,
+"#
         pid = std::process::id(),
         new_exe = ps_literal(&target_exe),
-        old_folder = ps_literal(current_folder),
-    );
+        old_folder = ps_literal(current_folder),);
     fs::write(&script, script_body)
-        .map_err(|e| format!("No se pudo crear script de migración: {e}"))?;
+        .map_err(|e| crate::trf!("No se pudo crear script de migración: {e}", e = e))?;
 
     let mut command = std::process::Command::new("powershell.exe");
     command
@@ -485,19 +460,13 @@ Remove-Item -LiteralPath $PSCommandPath -Force
 
     match command.spawn() {
         Ok(_) => Ok(InstallOutcome::Restarting {
-            message: format!(
-                "Actualización {} descargada. Se ha migrado la instalación a tu perfil de usuario.\nLa aplicación se cerrará y se reiniciará desde la nueva ubicación.",
-                release.version
-            ),
+            message: crate::trf!("Actualización {} descargada. Se ha migrado la instalación a tu perfil de usuario.\nLa aplicación se cerrará y se reiniciará desde la nueva ubicación.", _0 = release.version),
         }),
         Err(error) => {
             let _ = fs::remove_file(&script);
             Ok(InstallOutcome::Manual {
                 url: release.html_url.clone(),
-                message: format!(
-                    "No se pudo iniciar la migración: {error}. La nueva versión está en {}.",
-                    target_dir.display()
-                ),
+                message: crate::trf!("No se pudo iniciar la migración: {error}. La nueva versión está en {}.", error = error, _0 = target_dir.display()),
             })
         }
     }
@@ -516,17 +485,13 @@ fn normal_windows_install(
     if let Err(error) = fs::write(&new_exe, data) {
         return Ok(InstallOutcome::Manual {
             url: release.html_url.clone(),
-            message: format!(
-                "No se pudo preparar la actualización en {}: {error}. Descarga el release e instálalo manualmente.",
-                folder.display()
-            ),
+            message: crate::trf!("No se pudo preparar la actualización en {}: {error}. Descarga el release e instálalo manualmente.", _0 = folder.display(), error = error),
         });
     }
 
     let script =
         std::env::temp_dir().join(format!("mirror-mirror-update-{}.ps1", std::process::id()));
-    let script_body = format!(
-        r#"$ErrorActionPreference = 'SilentlyContinue'
+    let script_body = format!(r#"$ErrorActionPreference = 'SilentlyContinue'
 Wait-Process -Id {pid}
 Start-Sleep -Milliseconds 700
 $ok = $false
@@ -539,18 +504,15 @@ if (Test-Path -LiteralPath {old_exe}) {{
     Start-Process -FilePath {old_exe}
 }}
 Remove-Item -LiteralPath $PSCommandPath -Force
-"#,
+"#
         pid = std::process::id(),
         new_exe = ps_literal(&new_exe),
-        old_exe = ps_literal(exe),
-    );
+        old_exe = ps_literal(exe),);
     if let Err(error) = fs::write(&script, script_body) {
         let _ = fs::remove_file(&new_exe);
         return Ok(InstallOutcome::Manual {
             url: release.html_url.clone(),
-            message: format!(
-                "No se pudo preparar el reinicio de la actualización: {error}. Descarga el release e instálalo manualmente."
-            ),
+            message: crate::trf!("No se pudo preparar el reinicio de la actualización: {error}. Descarga el release e instálalo manualmente.", error = error),
         });
     }
 
@@ -564,19 +526,14 @@ Remove-Item -LiteralPath $PSCommandPath -Force
         .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     match command.spawn() {
         Ok(_) => Ok(InstallOutcome::Restarting {
-            message: format!(
-                "Actualización {} descargada. La aplicación se cerrará y se reiniciará con la nueva versión.",
-                release.version
-            ),
+            message: crate::trf!("Actualización {} descargada. La aplicación se cerrará y se reiniciará con la nueva versión.", _0 = release.version),
         }),
         Err(error) => {
             let _ = fs::remove_file(&new_exe);
             let _ = fs::remove_file(&script);
             Ok(InstallOutcome::Manual {
                 url: release.html_url.clone(),
-                message: format!(
-                    "No se pudo iniciar el actualizador: {error}. Descarga el release e instálalo manualmente."
-                ),
+                message: crate::trf!("No se pudo iniciar el actualizador: {error}. Descarga el release e instálalo manualmente.", error = error),
             })
         }
     }
@@ -586,8 +543,7 @@ Remove-Item -LiteralPath $PSCommandPath -Force
 fn create_shortcuts(target_exe: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     // Usar PowerShell para crear shortcuts (más simple que COM desde Rust)
-    let script = format!(
-        r#"$ErrorActionPreference = 'SilentlyContinue'
+    let script = format!(r#"$ErrorActionPreference = 'SilentlyContinue'
 $ws = New-Object -ComObject WScript.Shell
 # Start Menu
 $sm = [Environment]::GetFolderPath('StartMenu')
@@ -601,14 +557,10 @@ $lnk = $ws.CreateShortcut("$dt\Mirror Mirror.lnk")
 $lnk.TargetPath = '{target}'
 $lnk.IconLocation = '{target},0'
 $lnk.Save()
-"#,
-        target = target_exe.to_string_lossy().replace('\\', "\\\\")
-    );
+"#
+        target = target_exe.to_string_lossy().replace('\\', "\\\\"),);
 
-    let ps_script = std::env::temp_dir().join(format!(
-        "mirror-mirror-shortcuts-{}.ps1",
-        std::process::id()
-    ));
+    let ps_script = std::env::temp_dir().join(format!("mirror-mirror-shortcuts-{}.ps1", std::process::id()));
     fs::write(&ps_script, script).map_err(|e| e.to_string())?;
 
     let mut cmd = std::process::Command::new("powershell.exe");

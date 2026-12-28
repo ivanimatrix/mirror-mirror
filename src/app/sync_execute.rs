@@ -41,10 +41,7 @@ pub(crate) fn execute_sync_plan(
             return Err(CANCELLED.into());
         }
         let Some(from) = &item.rename_from else {
-            report.errors.push(format!(
-                "{}: renombrado sin ruta de origen",
-                item.rel.display()
-            ));
+            report.errors.push(crate::trf!("{}: renombrado sin ruta de origen", _0 = item.rel.display()));
             continue;
         };
         let dst_fs: &mut dyn Fs = if item.rename_in_left {
@@ -109,7 +106,7 @@ pub(crate) fn execute_sync_plan(
             if let Err(err) = dst_fs.remove_dir(&item.rel) {
                 report
                     .errors
-                    .push(format!("{} (carpeta): {}", item.rel.display(), err));
+                    .push(crate::trf!("{} (carpeta): {}", _0 = item.rel.display(), _1 = err));
             } else {
                 report.dirs += 1;
             }

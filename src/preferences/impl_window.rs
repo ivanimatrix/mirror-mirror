@@ -3,9 +3,9 @@ use super::*;
 /// Nombre visible de cada modo de densidad.
 fn density_label(mode: DensityMode) -> &'static str {
     match mode {
-        DensityMode::Compact => "Compacta",
-        DensityMode::Balanced => "Equilibrada",
-        DensityMode::Comfortable => "Cómoda",
+        DensityMode::Compact => crate::i18n::tr("Compacta"),
+        DensityMode::Balanced => crate::i18n::tr("Equilibrada"),
+        DensityMode::Comfortable => crate::i18n::tr("Cómoda"),
     }
 }
 
@@ -27,7 +27,7 @@ impl App {
             ctx,
             &palette,
             "preferences-window",
-            "Preferencias",
+            crate::i18n::tr("Preferencias"),
             vec2(720.0, 500.0),
             &mut open,
             |ui| {
@@ -38,10 +38,10 @@ impl App {
                         vec2(198.0, body_height),
                         Layout::top_down(Align::LEFT),
                         |ui| {
-                            ui.label(RichText::new("Secciones").strong().size(11.0));
+                            ui.label(RichText::new(crate::i18n::tr("Secciones")).strong().size(11.0));
                             ui.add_space(6.0);
                             if ui
-                                .selectable_label(self.preferences_section == 0, "General")
+                                .selectable_label(self.preferences_section == 0, crate::i18n::tr("General"))
                                 .clicked()
                             {
                                 self.preferences_section = 0;
@@ -49,7 +49,7 @@ impl App {
                             if ui
                                 .selectable_label(
                                     self.preferences_section == 1,
-                                    "Comparar Carpetas",
+                                    crate::i18n::tr("Comparar Carpetas"),
                                 )
                                 .clicked()
                             {
@@ -58,7 +58,7 @@ impl App {
                             if ui
                                 .selectable_label(
                                     self.preferences_section == 2,
-                                    "Comparar archivos",
+                                    crate::i18n::tr("Comparar archivos"),
                                 )
                                 .clicked()
                             {
@@ -66,15 +66,12 @@ impl App {
                             }
                             ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
                                 ui.label(
-                                    RichText::new(format!(
-                                        "Mirror Mirror {}",
-                                        env!("CARGO_PKG_VERSION")
-                                    ))
+                                    RichText::new(crate::trf!("Mirror Mirror {}", _0 = env!("CARGO_PKG_VERSION")))
                                     .weak()
                                     .size(10.0),
                                 );
                                 ui.label(
-                                    RichText::new("Las preferencias se guardan solas.")
+                                    RichText::new(crate::i18n::tr("Las preferencias se guardan solas."))
                                         .weak()
                                         .size(9.5),
                                 );
@@ -104,7 +101,7 @@ impl App {
                         ui.colored_label(ui.visuals().error_fg_color, error);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Cerrar").clicked() {
+                        if ui.button(crate::i18n::tr("Cerrar")).clicked() {
                             close = true;
                         }
                     });
@@ -128,9 +125,9 @@ impl App {
         };
         let border = ui.visuals().widgets.noninteractive.bg_stroke.color;
 
-        ui.heading("General");
+        ui.heading(crate::i18n::tr("General"));
         ui.label(
-            RichText::new("Apariencia y opciones básicas de la aplicación.")
+            RichText::new(crate::i18n::tr("Apariencia y opciones básicas de la aplicación."))
                 .weak()
                 .size(11.0),
         );
@@ -143,14 +140,14 @@ impl App {
             .inner_margin(Margin::symmetric(12.0, 10.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Apariencia").strong().size(12.5));
-                ui.label(RichText::new("Selecciona el tema de la aplicación.").size(11.5));
+                ui.label(RichText::new(crate::i18n::tr("Apariencia")).strong().size(12.5));
+                ui.label(RichText::new(crate::i18n::tr("Selecciona el tema de la aplicación.")).size(11.5));
                 ui.add_space(8.0);
                 let mut selected = self.dark;
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut selected, false, "Claro");
+                    ui.radio_value(&mut selected, false, crate::i18n::tr("Claro"));
                     ui.add_space(14.0);
-                    ui.radio_value(&mut selected, true, "Oscuro");
+                    ui.radio_value(&mut selected, true, crate::i18n::tr("Oscuro"));
                 });
                 if selected != self.dark {
                     self.dark = selected;
@@ -166,9 +163,9 @@ impl App {
                 }
 
                 ui.add_space(12.0);
-                ui.label(RichText::new("Densidad").strong().size(12.5));
+                ui.label(RichText::new(crate::i18n::tr("Densidad")).strong().size(12.5));
                 ui.label(
-                    RichText::new("Altura de filas, tamaño de texto y espaciado de la interfaz.")
+                    RichText::new(crate::i18n::tr("Altura de filas, tamaño de texto y espaciado de la interfaz."))
                         .size(11.5),
                 );
                 ui.add_space(8.0);
@@ -200,12 +197,36 @@ impl App {
                     self.invalidate_file_layouts();
                     self.save_preferences();
                 }
+
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(8.0);
+                ui.label(RichText::new(crate::i18n::tr("Idioma")).strong().size(12.5));
+                ui.label(
+                    RichText::new(crate::i18n::tr("Idioma de todos los textos e items de la interfaz.")).size(11.5),
+                );
+                ui.add_space(8.0);
+                let mut language = self.language;
+                egui::ComboBox::from_id_salt("preferences-language")
+                    .selected_text(language.native_name())
+                    .width(200.0)
+                    .show_ui(ui, |ui| {
+                        for option in Language::ALL {
+                            ui.selectable_value(&mut language, option, option.native_name());
+                        }
+                    });
+                if language != self.language {
+                    self.language = language;
+                    crate::i18n::set_language(language);
+                    self.save_preferences();
+                    ctx.request_repaint();
+                }
             });
 
         ui.add_space(10.0);
         ui.label(
             RichText::new(
-                "El tema elegido se aplica al instante y se recordará al volver a abrir la aplicación.",
+                crate::i18n::tr("El tema elegido se aplica al instante y se recordará al volver a abrir la aplicación."),
             )
             .weak()
             .size(10.5),
@@ -221,9 +242,9 @@ impl App {
         };
         let border = ui.visuals().widgets.noninteractive.bg_stroke.color;
 
-        ui.heading("Comparar Carpetas");
+        ui.heading(crate::i18n::tr("Comparar Carpetas"));
         ui.label(
-            RichText::new("Apariencia del árbol de carpetas en los paneles izquierdo y derecho.")
+            RichText::new(crate::i18n::tr("Apariencia del árbol de carpetas en los paneles izquierdo y derecho."))
                 .weak()
                 .size(11.0),
         );
@@ -236,10 +257,10 @@ impl App {
             .inner_margin(Margin::symmetric(12.0, 10.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Elegir fuente del árbol").strong().size(12.5));
+                ui.label(RichText::new(crate::i18n::tr("Elegir fuente del árbol")).strong().size(12.5));
                 ui.label(
                     RichText::new(
-                        "Elige una fuente instalada en este equipo. La vista previa usa el tamaño actual.",
+                        crate::i18n::tr("Elige una fuente instalada en este equipo. La vista previa usa el tamaño actual."),
                     )
                     .size(11.5),
                 );
@@ -248,7 +269,7 @@ impl App {
                 let selected_text = self
                     .tree_font_name
                     .clone()
-                    .unwrap_or_else(|| "Predeterminada".to_string());
+                    .unwrap_or_else(|| crate::i18n::tr("Predeterminada").to_string());
                 let mut choice_path = self.tree_font_path.clone();
                 let mut choice_index = self.tree_font_index;
                 let mut changed = false;
@@ -259,7 +280,7 @@ impl App {
                         .width(310.0)
                         .show_ui(ui, |ui| {
                             if ui
-                                .selectable_value(&mut choice_path, None, "Predeterminada")
+                                .selectable_value(&mut choice_path, None, crate::i18n::tr("Predeterminada"))
                                 .clicked()
                             {
                                 choice_index = 0;
@@ -283,10 +304,10 @@ impl App {
                         });
                     if self.font_scanning {
                         ui.spinner();
-                        ui.label(RichText::new("Buscando fuentes…").weak().size(10.0));
+                        ui.label(RichText::new(crate::i18n::tr("Buscando fuentes…")).weak().size(10.0));
                     } else if ui
-                        .small_button("Volver a detectar")
-                        .on_hover_text("Vuelve a leer las fuentes instaladas en el sistema")
+                        .small_button(crate::i18n::tr("Volver a detectar"))
+                        .on_hover_text(crate::i18n::tr("Vuelve a leer las fuentes instaladas en el sistema"))
                         .clicked()
                     {
                         self.restart_font_scan(ctx);
@@ -296,7 +317,7 @@ impl App {
                 if self.font_scanning {
                     ui.label(
                         RichText::new(
-                            "Leyendo las fuentes del sistema. Puedes seguir usando la predeterminada.",
+                            crate::i18n::tr("Leyendo las fuentes del sistema. Puedes seguir usando la predeterminada."),
                         )
                         .weak()
                         .size(10.0),
@@ -304,7 +325,7 @@ impl App {
                 } else if self.font_choices.as_ref().is_some_and(Vec::is_empty) {
                     ui.label(
                         RichText::new(
-                            "No se detectaron fuentes instaladas; se usará la fuente predeterminada.",
+                            crate::i18n::tr("No se detectaron fuentes instaladas; se usará la fuente predeterminada."),
                         )
                         .weak()
                         .size(10.0),
@@ -327,7 +348,7 @@ impl App {
                 }
 
                 ui.add_space(10.0);
-                ui.label(RichText::new("Vista previa").strong().size(10.5));
+                ui.label(RichText::new(crate::i18n::tr("Vista previa")).strong().size(10.5));
                 Frame::none()
                     .fill(ui.visuals().extreme_bg_color)
                     .stroke(Stroke::new(1.0_f32, border))
@@ -336,7 +357,7 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(
-                            RichText::new("Carpeta de ejemplo")
+                            RichText::new(crate::i18n::tr("Carpeta de ejemplo"))
                                 .font(self.tree_font())
                                 .color(ui.visuals().text_color()),
                         );
@@ -357,8 +378,8 @@ impl App {
             .inner_margin(Margin::symmetric(12.0, 10.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Tamaño de la fuente").strong().size(12.5));
-                ui.label(RichText::new("Se aplica al texto de las filas del árbol.").size(11.5));
+                ui.label(RichText::new(crate::i18n::tr("Tamaño de la fuente")).strong().size(12.5));
+                ui.label(RichText::new(crate::i18n::tr("Se aplica al texto de las filas del árbol.")).size(11.5));
                 ui.add_space(6.0);
                 let mut size = self.tree_font_size;
                 let response = ui.add(
@@ -378,7 +399,7 @@ impl App {
         ui.add_space(8.0);
         ui.label(
             RichText::new(
-                "La fuente y el tamaño afectan a los dos paneles del comparador de carpetas y se guardan automáticamente.",
+                crate::i18n::tr("La fuente y el tamaño afectan a los dos paneles del comparador de carpetas y se guardan automáticamente."),
             )
             .weak()
             .size(10.5),

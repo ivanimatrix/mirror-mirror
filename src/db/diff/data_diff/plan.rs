@@ -25,7 +25,7 @@ pub fn build_plan(
 ) -> Result<DataDiffPlan, DbError> {
     if left_table.kind != TableKind::Table || right_table.kind != TableKind::Table {
         return Err(DbError::DataDiff(
-            "el data diff solo compara tablas, no vistas".into(),
+            crate::i18n::tr("el data diff solo compara tablas, no vistas").into(),
         ));
     }
 
@@ -84,14 +84,11 @@ pub fn build_plan(
     excluded_blobs.sort();
 
     if columns.is_empty() {
-        return Err(DbError::DataDiff(format!(
-            "las tablas '{}' y '{}' no comparten columnas",
-            left_table.name, right_table.name
-        )));
+        return Err(DbError::DataDiff(crate::trf!("las tablas '{}' y '{}' no comparten columnas", _0 = left_table.name, _1 = right_table.name)));
     }
     if columns.len() > usize::from(u16::MAX) {
         return Err(DbError::DataDiff(
-            "la tabla tiene demasiadas columnas para el diff".into(),
+            crate::i18n::tr("la tabla tiene demasiadas columnas para el diff").into(),
         ));
     }
 
@@ -112,9 +109,7 @@ pub fn build_plan(
                     .iter()
                     .find(|name| options.excluded_columns.contains(name))
                 {
-                    return Err(DbError::DataDiff(format!(
-                        "la clave manual '{excluded}' está excluida de la comparación"
-                    )));
+                    return Err(DbError::DataDiff(crate::trf!("la clave manual '{excluded}' está excluida de la comparación", excluded = excluded)));
                 }
                 key
             }
@@ -126,25 +121,17 @@ pub fn build_plan(
         .iter()
         .map(|name| {
             let left_column = left_columns.get(name.as_str()).ok_or_else(|| {
-                DbError::DataDiff(format!(
-                    "la columna de clave '{name}' no existe a la izquierda"
-                ))
+                DbError::DataDiff(crate::trf!("la columna de clave '{name}' no existe a la izquierda", name = name))
             })?;
             let right_column = right_columns.get(name.as_str()).ok_or_else(|| {
-                DbError::DataDiff(format!(
-                    "la columna de clave '{name}' no existe a la derecha"
-                ))
+                DbError::DataDiff(crate::trf!("la columna de clave '{name}' no existe a la derecha", name = name))
             })?;
             validate_key_type(&left_column.data_type, name)?;
             validate_key_type(&right_column.data_type, name)?;
             let left_family = key_family(&left_column.data_type);
             let right_family = key_family(&right_column.data_type);
             if left_family != right_family {
-                return Err(DbError::DataDiff(format!(
-                    "la columna de clave '{name}' tiene tipos incompatibles entre los dos lados ({} vs {})",
-                    left_column.data_type.canonical_name(),
-                    right_column.data_type.canonical_name()
-                )));
+                return Err(DbError::DataDiff(crate::trf!("la columna de clave '{name}' tiene tipos incompatibles entre los dos lados ({} vs {})", name = name, _0 = left_column.data_type.canonical_name(), _1 = right_column.data_type.canonical_name())));
             }
             Ok(KeyColumn {
                 name: name.clone(),
@@ -363,10 +350,7 @@ fn resolve_filter(
                 .map(|(_, column)| column)
         })
         .ok_or_else(|| {
-            DbError::DataDiff(format!(
-                "la columna de filtro '{}' no existe en el lado {side}",
-                filter.column
-            ))
+            DbError::DataDiff(crate::trf!("la columna de filtro '{}' no existe en el lado {side}", _0 = filter.column, side = side))
         })?;
     let value = if filter.operator.needs_value() {
         let raw = filter.value.as_deref().unwrap_or("");
@@ -387,9 +371,7 @@ fn parse_filter_value(
     column: &str,
 ) -> Result<FilterValue, DbError> {
     let error = |expected: &str| {
-        DbError::DataDiff(format!(
-            "el valor '{raw}' del filtro de '{column}' no es un {expected} válido"
-        ))
+        DbError::DataDiff(crate::trf!("el valor '{raw}' del filtro de '{column}' no es un {expected} válido", raw = raw, column = column, expected = expected))
     };
     Ok(match data_type {
         CanonicalType::Boolean => match raw.trim().to_ascii_lowercase().as_str() {
@@ -415,7 +397,7 @@ fn parse_filter_value(
             FilterValue::Decimal(raw.trim().parse().map_err(|_| error("decimal"))?)
         }
         CanonicalType::Float32 | CanonicalType::Float64 => {
-            FilterValue::Float(raw.trim().parse().map_err(|_| error("número"))?)
+            FilterValue::Float(raw.trim().parse().map_err(|_| error(crate::i18n::tr("número")))?)
         }
         CanonicalType::Date => FilterValue::Date(
             chrono::NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
@@ -440,15 +422,10 @@ fn parse_filter_value(
             sqlx::types::Uuid::parse_str(raw.trim()).map_err(|_| error("UUID"))?,
         ),
         CanonicalType::Json => {
-            return Err(DbError::DataDiff(format!(
-                "los filtros sobre la columna JSON '{column}' no están soportados; usa una consulta personalizada"
-            )))
+            return Err(DbError::DataDiff(crate::trf!("los filtros sobre la columna JSON '{column}' no están soportados; usa una consulta personalizada", column = column)))
         }
         CanonicalType::Blob | CanonicalType::Unknown(_) => {
-            return Err(DbError::DataDiff(format!(
-                "los filtros sobre la columna '{column}' ({}) no están soportados",
-                data_type.canonical_name()
-            )))
+            return Err(DbError::DataDiff(crate::trf!("los filtros sobre la columna '{column}' ({}) no están soportados", column = column, _0 = data_type.canonical_name())))
         }
         CanonicalType::Varchar(_) | CanonicalType::Text => FilterValue::Text(raw.to_string()),
     })
@@ -463,10 +440,7 @@ fn validate_key_type(data_type: &CanonicalType, column: &str) -> Result<(), DbEr
             | CanonicalType::Json
             | CanonicalType::Unknown(_)
     ) {
-        return Err(DbError::DataDiff(format!(
-            "la columna de clave '{column}' tiene un tipo no soportado para el merge-join: {}",
-            data_type.canonical_name()
-        )));
+        return Err(DbError::DataDiff(crate::trf!("la columna de clave '{column}' tiene un tipo no soportado para el merge-join: {}", column = column, _0 = data_type.canonical_name())));
     }
     Ok(())
 }

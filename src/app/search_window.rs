@@ -78,7 +78,7 @@ impl App {
             ctx,
             &palette,
             "search-window",
-            "Buscar carpetas y archivos",
+            crate::i18n::tr("Buscar carpetas y archivos"),
             egui::vec2(w, h),
             &mut open,
             |ui| {
@@ -91,20 +91,20 @@ impl App {
 
                 // Campo de búsqueda.
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Buscar").strong().size(11.5));
+                    ui.label(RichText::new(crate::i18n::tr("Buscar")).strong().size(11.5));
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut p.query)
                             .desired_width(ui.available_width() - 50.0)
                             .hint_text(if p.regex {
-                                "Expresión regular…"
+                                crate::i18n::tr("Expresión regular…")
                             } else {
-                                "Nombre o ruta…"
+                                crate::i18n::tr("Nombre o ruta…")
                             }),
                     );
                     if focus {
                         resp.request_focus();
                     }
-                    ui.label(RichText::new("Ctrl+F").weak().size(10.0));
+                    ui.label(RichText::new(crate::i18n::tr("Ctrl+F")).weak().size(10.0));
                 });
 
                 // Resultados filtrados (para el contador y la lista).
@@ -164,33 +164,33 @@ impl App {
                 // Filtros.
                 let mut filters_changed = false;
                 ui.horizontal(|ui| {
-                    filters_changed |= ui.selectable_value(&mut p.kind, 0, "Todo").changed();
-                    filters_changed |= ui.selectable_value(&mut p.kind, 1, "Carpetas").changed();
-                    filters_changed |= ui.selectable_value(&mut p.kind, 2, "Archivos").changed();
+                    filters_changed |= ui.selectable_value(&mut p.kind, 0, crate::i18n::tr("Todo")).changed();
+                    filters_changed |= ui.selectable_value(&mut p.kind, 1, crate::i18n::tr("Carpetas")).changed();
+                    filters_changed |= ui.selectable_value(&mut p.kind, 2, crate::i18n::tr("Archivos")).changed();
                     ui.separator();
                     let diff_col = status_text(Status::Different, dark);
-                    let label = RichText::new("Solo diferencias")
+                    let label = RichText::new(crate::i18n::tr("Solo diferencias"))
                         .size(11.0)
                         .color(if p.only_diff { diff_col } else { ui.visuals().text_color() });
                     if ui
                         .selectable_label(p.only_diff, label)
-                        .on_hover_text("Muestra solo lo que cambia entre lados")
+                        .on_hover_text(crate::i18n::tr("Muestra solo lo que cambia entre lados"))
                         .clicked()
                     {
                         p.only_diff = !p.only_diff;
                         filters_changed = true;
                     }
-                    filters_changed |= ui.checkbox(&mut p.both, "Ambos paneles").changed();
+                    filters_changed |= ui.checkbox(&mut p.both, crate::i18n::tr("Ambos paneles")).changed();
                     filters_changed |= ui
-                        .checkbox(&mut p.exact, "Coincidencia exacta")
+                        .checkbox(&mut p.exact, crate::i18n::tr("Coincidencia exacta"))
                         .changed();
                     filters_changed |= ui
-                        .checkbox(&mut p.regex, "Regex")
-                        .on_hover_text("Interpreta la consulta como expresión regular (sin distinguir mayúsculas)")
+                        .checkbox(&mut p.regex, crate::i18n::tr("Regex"))
+                        .on_hover_text(crate::i18n::tr("Interpreta la consulta como expresión regular (sin distinguir mayúsculas)"))
                         .changed();
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
-                            RichText::new(format!("{} coincidencias", shown.len()))
+                            RichText::new(crate::trf!("{} coincidencias", _0 = shown.len()))
                                 .weak()
                                 .size(10.0),
                         );
@@ -249,9 +249,9 @@ impl App {
                     ui.allocate_ui_with_layout(vec2(lw, body_h), Layout::top_down(Align::LEFT), |ui| {
                         ui.set_min_height(body_h);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("RESULTADOS").strong().size(9.5).color(ui.visuals().weak_text_color()));
+                            ui.label(RichText::new(crate::i18n::tr("RESULTADOS")).strong().size(9.5).color(ui.visuals().weak_text_color()));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(RichText::new("ordenados por relevancia").weak().size(9.5));
+                                ui.label(RichText::new(crate::i18n::tr("ordenados por relevancia")).weak().size(9.5));
                             });
                         });
                         ui.add_space(2.0);
@@ -316,10 +316,10 @@ impl App {
                                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                     status_badge(ui, status, has_diff, dark);
                                                     if m.right {
-                                                        side_tag(ui, "DER", status_text(Status::RightOnly, dark));
+                                                        side_tag(ui, crate::i18n::tr("DER"), status_text(Status::RightOnly, dark));
                                                     }
                                                     if m.left {
-                                                        side_tag(ui, "IZQ", status_text(Status::LeftOnly, dark));
+                                                        side_tag(ui, crate::i18n::tr("IZQ"), status_text(Status::LeftOnly, dark));
                                                     }
                                                 });
                                             });
@@ -356,7 +356,7 @@ impl App {
                                 if shown.is_empty() {
                                     ui.add_space(6.0);
                                     ui.label(
-                                        RichText::new("Sin coincidencias con los filtros actuales.")
+                                        RichText::new(crate::i18n::tr("Sin coincidencias con los filtros actuales."))
                                             .weak()
                                             .size(10.5),
                                     );
@@ -367,11 +367,11 @@ impl App {
                     // ── Vista previa ──
                     ui.allocate_ui_with_layout(vec2(rw, body_h), Layout::top_down(Align::LEFT), |ui| {
                         ui.set_min_height(body_h);
-                        ui.label(RichText::new("VISTA PREVIA").strong().size(9.5).color(ui.visuals().weak_text_color()));
+                        ui.label(RichText::new(crate::i18n::tr("VISTA PREVIA")).strong().size(9.5).color(ui.visuals().weak_text_color()));
                         ui.add_space(2.0);
                         let sel = shown.iter().position(|&x| x == p.sel).map(|pos| &p.matches[shown[pos]]);
                         let Some(m) = sel else {
-                            ui.label(RichText::new("Selecciona un resultado para ver su vista previa.").weak().size(10.5));
+                            ui.label(RichText::new(crate::i18n::tr("Selecciona un resultado para ver su vista previa.")).weak().size(10.5));
                             return;
                         };
                         current_match = Some(m.clone());
@@ -404,10 +404,10 @@ impl App {
                                     paint_icon(ui.painter(), ir, icon, ui.visuals().weak_text_color());
                                     ui.label(RichText::new(&name).strong().size(12.0));
                                     if m.left {
-                                        side_tag(ui, "IZQ", status_text(Status::LeftOnly, dark));
+                                        side_tag(ui, crate::i18n::tr("IZQ"), status_text(Status::LeftOnly, dark));
                                     }
                                     if m.right {
-                                        side_tag(ui, "DER", status_text(Status::RightOnly, dark));
+                                        side_tag(ui, crate::i18n::tr("DER"), status_text(Status::RightOnly, dark));
                                     }
                                     status_badge(ui, status, has_diff, dark);
                                 });
@@ -455,20 +455,18 @@ impl App {
                                     let blocks = lines.iter().filter(|l| l.kind == 3).count() + 1;
                                     let changed = lines.iter().filter(|l| l.kind != 3).count();
                                     ui.label(
-                                        RichText::new(format!(
-                                            "Solo diferencias · {blocks} bloques · {changed} líneas"
-                                        ))
+                                        RichText::new(crate::trf!("Solo diferencias · {blocks} bloques · {changed} líneas", blocks = blocks, changed = changed))
                                         .weak()
                                         .size(9.0),
                                     );
                                 }
                                 let content_h = (ui.available_height() - 74.0).max(140.0);
                                 let nothing = if m.is_dir {
-                                    "Carpeta: sin diferencias de contenido que mostrar."
+                                    crate::i18n::tr("Carpeta: sin diferencias de contenido que mostrar.")
                                 } else if both {
-                                    "Sin diferencias de contenido (o no se pudo leer algún lado)."
+                                    crate::i18n::tr("Sin diferencias de contenido (o no se pudo leer algún lado).")
                                 } else {
-                                    "Sin contenido disponible para la vista previa."
+                                    crate::i18n::tr("Sin contenido disponible para la vista previa.")
                                 };
                                 Frame::none()
                                     .fill(ui.visuals().extreme_bg_color)
@@ -516,10 +514,7 @@ impl App {
                                                                 let onum = line.old.map(|n| n.to_string()).unwrap_or_default();
                                                                 let rnum = line.new.map(|n| n.to_string()).unwrap_or_default();
                                                                 ui.label(
-                                                                    RichText::new(format!(
-                                                                        "{:>4} {:>4} {}{}",
-                                                                        onum, rnum, sign, line.text
-                                                                    ))
+                                                                    RichText::new(format!("{:>4} {:>4} {}{}", onum, rnum, sign, line.text))
                                                                     .monospace()
                                                                     .size(9.5)
                                                                     .color(fg),
@@ -533,18 +528,12 @@ impl App {
                                 ui.horizontal(|ui| {
                                     ui.vertical(|ui| {
                                         ui.label(
-                                            RichText::new(format!(
-                                                "Tamaño  {}",
-                                                size_line(m.is_dir, size_l, size_r)
-                                            ))
+                                            RichText::new(crate::trf!("Tamaño  {}", _0 = size_line(m.is_dir, size_l, size_r)))
                                             .weak()
                                             .size(10.0),
                                         );
                                         ui.label(
-                                            RichText::new(format!(
-                                                "Estado  {}",
-                                                status_label(status, has_diff)
-                                            ))
+                                            RichText::new(crate::trf!("Estado  {}", _0 = status_label(status, has_diff)))
                                             .color(if status == Status::Same && !has_diff {
                                                 ui.visuals().weak_text_color()
                                             } else {
@@ -565,7 +554,7 @@ impl App {
                                             .add_enabled(
                                                 both && !m.is_dir,
                                                 egui::Button::new(
-                                                    RichText::new("Abrir diferencias")
+                                                    RichText::new(crate::i18n::tr("Abrir diferencias"))
                                                         .strong()
                                                         .color(Color32::WHITE),
                                                 )
@@ -584,9 +573,9 @@ impl App {
                                         }
                                         if let Some(from_left) = can_copy {
                                             let label = if from_left {
-                                                "Copiar a la derecha"
+                                                crate::i18n::tr("Copiar a la derecha")
                                             } else {
-                                                "Copiar a la izquierda"
+                                                crate::i18n::tr("Copiar a la izquierda")
                                             };
                                             if ui.button(label).clicked() {
                                                 copy = Some(from_left);
@@ -601,18 +590,18 @@ impl App {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("↑↓ navegar · Enter abre diferencias · Esc cierra")
+                        RichText::new(crate::i18n::tr("↑↓ navegar · Enter abre diferencias · Esc cierra"))
                             .weak()
                             .size(10.0),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
-                            .add_enabled(!shown.is_empty(), egui::Button::new("Ir al elemento"))
+                            .add_enabled(!shown.is_empty(), egui::Button::new(crate::i18n::tr("Ir al elemento")))
                             .clicked()
                         {
                             accept = Some(p.matches[p.sel].clone());
                         }
-                        if ui.button("Cancelar").clicked() {
+                        if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                             close = true;
                         }
                     });

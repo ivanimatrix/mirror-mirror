@@ -201,7 +201,7 @@ pub(super) fn paint_fold_marker(
         y += dash * 2.0;
     }
     let label =
-        format!("⋯ {hidden_count} identical lines collapsed (lines {start_line}-{end_line}) ⋯");
+        crate::trf!("⋯ {hidden_count} identical lines collapsed (lines {start_line}-{end_line}) ⋯", hidden_count = hidden_count, start_line = start_line, end_line = end_line);
     p.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -219,7 +219,7 @@ pub(super) fn paint_fold_marker(
         vec2(78.0, bh),
     );
     let mut hit = (false, false);
-    for (r, txt, idx) in [(expand, "Expand 10 ↑↓", 0), (show_all, "Show All", 1)] {
+    for (r, txt, idx) in [(expand, crate::i18n::tr("Expand 10 ↑↓"), 0), (show_all, crate::i18n::tr("Show All"), 1)] {
         let resp = ui
             .interact(
                 r,

@@ -33,17 +33,17 @@ impl DataSide {
                 .postgres()
                 .cloned()
                 .map(DataSide::Postgres)
-                .ok_or_else(|| DbError::DataDiff("el pool no es de PostgreSQL".into())),
+                .ok_or_else(|| DbError::DataDiff(crate::i18n::tr("el pool no es de PostgreSQL").into())),
             DbEngine::MySql => pool
                 .mysql()
                 .cloned()
                 .map(DataSide::MySql)
-                .ok_or_else(|| DbError::DataDiff("el pool no es de MySQL".into())),
+                .ok_or_else(|| DbError::DataDiff(crate::i18n::tr("el pool no es de MySQL").into())),
             DbEngine::Sqlite => pool
                 .sqlite()
                 .cloned()
                 .map(DataSide::Sqlite)
-                .ok_or_else(|| DbError::DataDiff("el pool no es de SQLite".into())),
+                .ok_or_else(|| DbError::DataDiff(crate::i18n::tr("el pool no es de SQLite").into())),
         }
     }
 
@@ -245,17 +245,17 @@ pub async fn run_data_diff(
     check_cancel(cancel)?;
     if plan.columns.is_empty() {
         return Err(DbError::DataDiff(
-            "no hay columnas para comparar datos".into(),
+            crate::i18n::tr("no hay columnas para comparar datos").into(),
         ));
     }
     if plan.columns.len() > usize::from(u16::MAX) {
         return Err(DbError::DataDiff(
-            "la tabla tiene demasiadas columnas para el diff".into(),
+            crate::i18n::tr("la tabla tiene demasiadas columnas para el diff").into(),
         ));
     }
     if plan.mode == DiffMode::Merge && plan.key.is_empty() {
         return Err(DbError::DataDiff(
-            "el modo merge requiere una clave de ordenamiento".into(),
+            crate::i18n::tr("el modo merge requiere una clave de ordenamiento").into(),
         ));
     }
     let options = plan.options.clone().sanitized();
@@ -331,7 +331,7 @@ async fn run_merge(
             None => break,
             Some(Ordering::Less) => {
                 let row = current_left.take().ok_or_else(|| {
-                    DbError::DataDiff("fila izquierda ausente en el merge".into())
+                    DbError::DataDiff(crate::i18n::tr("fila izquierda ausente en el merge").into())
                 })?;
                 stats.left_only += 1;
                 stats.total_left += 1;
@@ -352,7 +352,7 @@ async fn run_merge(
             Some(Ordering::Greater) => {
                 let row = current_right
                     .take()
-                    .ok_or_else(|| DbError::DataDiff("fila derecha ausente en el merge".into()))?;
+                    .ok_or_else(|| DbError::DataDiff(crate::i18n::tr("fila derecha ausente en el merge").into()))?;
                 stats.right_only += 1;
                 stats.total_right += 1;
                 if !sender.push(RowDiff::RightOnly(row)).await? {
@@ -371,11 +371,11 @@ async fn run_merge(
             }
             Some(Ordering::Equal) => {
                 let left_row = current_left.take().ok_or_else(|| {
-                    DbError::DataDiff("fila izquierda ausente en el merge".into())
+                    DbError::DataDiff(crate::i18n::tr("fila izquierda ausente en el merge").into())
                 })?;
                 let right_row = current_right
                     .take()
-                    .ok_or_else(|| DbError::DataDiff("fila derecha ausente en el merge".into()))?;
+                    .ok_or_else(|| DbError::DataDiff(crate::i18n::tr("fila derecha ausente en el merge").into()))?;
                 stats.total_left += 1;
                 stats.total_right += 1;
 
@@ -459,9 +459,7 @@ async fn next_stream_row(
     let mut pk = Vec::with_capacity(key_indices.len());
     for &index in key_indices {
         let value = values.get(index).cloned().ok_or_else(|| {
-            DbError::DataDiff(format!(
-                "la clave de '{table}' apunta a una columna fuera de la proyección"
-            ))
+            DbError::DataDiff(crate::trf!("la clave de '{table}' apunta a una columna fuera de la proyección", table = table))
         })?;
         pk.push(value);
     }

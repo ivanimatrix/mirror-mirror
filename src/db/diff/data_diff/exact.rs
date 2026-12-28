@@ -51,20 +51,14 @@ impl ExactStore {
             std::process::id()
         ));
         fs::create_dir_all(&dir).map_err(|error| {
-            DbError::DataDiff(format!(
-                "no se pudo crear el almacén temporal exacto {}: {error}",
-                dir.display()
-            ))
+            DbError::DataDiff(crate::trf!("no se pudo crear el almacén temporal exacto {}: {error}", _0 = dir.display(), error = error))
         })?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|error| {
                 let _ = fs::remove_dir_all(&dir);
-                DbError::DataDiff(format!(
-                    "no se pudieron restringir los permisos de {}: {error}",
-                    dir.display()
-                ))
+                DbError::DataDiff(crate::trf!("no se pudieron restringir los permisos de {}: {error}", _0 = dir.display(), error = error))
             })?;
         }
         Ok(Self {
@@ -83,10 +77,7 @@ impl ExactStore {
         SqliteConnection::connect_with(&options)
             .await
             .map_err(|error| {
-                DbError::DataDiff(format!(
-                    "no se pudo abrir el almacén temporal exacto {}: {error}",
-                    self.path.display()
-                ))
+                DbError::DataDiff(crate::trf!("no se pudo abrir el almacén temporal exacto {}: {error}", _0 = self.path.display(), error = error))
             })
     }
 }
@@ -200,7 +191,7 @@ pub async fn run_exact(
         match ordering {
             std::cmp::Ordering::Less => {
                 let row = next_left.take().ok_or_else(|| {
-                    DbError::DataDiff("fila izquierda ausente en el modo exacto".into())
+                    DbError::DataDiff(crate::i18n::tr("fila izquierda ausente en el modo exacto").into())
                 })?;
                 stats.left_only += 1;
                 if !sender
@@ -213,7 +204,7 @@ pub async fn run_exact(
             }
             std::cmp::Ordering::Greater => {
                 let row = next_right.take().ok_or_else(|| {
-                    DbError::DataDiff("fila derecha ausente en el modo exacto".into())
+                    DbError::DataDiff(crate::i18n::tr("fila derecha ausente en el modo exacto").into())
                 })?;
                 stats.right_only += 1;
                 if !sender
@@ -320,6 +311,6 @@ async fn next_exact(
     let values: Vec<u8> = row.try_get("payload")?;
     let hash = hash
         .try_into()
-        .map_err(|_| DbError::DataDiff("hash corrupto en el modo exacto".to_string()))?;
+        .map_err(|_| DbError::DataDiff(crate::i18n::tr("hash corrupto en el modo exacto").to_string()))?;
     Ok(Some(ExactRow { hash, values }))
 }

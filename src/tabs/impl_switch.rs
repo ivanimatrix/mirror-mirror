@@ -48,12 +48,12 @@ impl App {
         match target {
             ViewTarget::Database => {
                 self.db_compare_open = true;
-                self.msg = "Comparación de bases de datos".into();
+                self.msg = crate::i18n::tr("Comparación de bases de datos").into();
             }
             ViewTarget::Folders => {
                 self.db_compare_open = false;
                 self.db_ui.leave();
-                self.msg = "Listo".into();
+                self.msg = crate::i18n::tr("Listo").into();
                 if self.stale {
                     self.stale = false;
                     self.refresh(ctx);
@@ -92,10 +92,7 @@ impl App {
                 let mut fs = remote::connect(&file.spec)?;
                 let prev = if existed {
                     Some(fs.read(&file.rel, COPY_MAX).map_err(|e| {
-                        format!(
-                            "No se pudo respaldar «{}» antes de guardar: {e}",
-                            file.rel.display()
-                        )
+                        crate::trf!("No se pudo respaldar «{}» antes de guardar: {e}", _0 = file.rel.display(), e = e)
                     })?)
                 } else {
                     None
@@ -140,12 +137,12 @@ impl App {
             return;
         };
         let target_name = match target {
-            ViewTarget::Database => "la comparación de bases de datos",
-            ViewTarget::Folders => "la comparación de carpetas",
+            ViewTarget::Database => crate::i18n::tr("la comparación de bases de datos"),
+            ViewTarget::Folders => crate::i18n::tr("la comparación de carpetas"),
         };
         let dirty = self.dirty_tabs();
         let mut decision: Option<SwitchDecision> = None;
-        egui::Window::new("Cambios sin guardar")
+        egui::Window::new(crate::i18n::tr("Cambios sin guardar"))
             .collapsible(false)
             .fixed_size([480.0, 320.0])
             .vscroll(true)
@@ -153,30 +150,28 @@ impl App {
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_max_width(460.0);
-                ui.label(format!(
-                    "Para pasar a {target_name} se cerrarán las pestañas de archivos abiertas."
-                ));
+                ui.label(crate::trf!("Para pasar a {target_name} se cerrarán las pestañas de archivos abiertas.", target_name = target_name));
                 ui.add_space(6.0);
-                ui.label(RichText::new("Archivos con cambios sin guardar:").strong());
+                ui.label(RichText::new(crate::i18n::tr("Archivos con cambios sin guardar:")).strong());
                 for (_, title, dl, dr) in &dirty {
                     let sides = match (dl, dr) {
-                        (true, true) => "ambos lados",
-                        (true, false) => "lado izquierdo",
-                        (false, true) => "lado derecho",
-                        _ => "sin cambios",
+                        (true, true) => crate::i18n::tr("ambos lados"),
+                        (true, false) => crate::i18n::tr("lado izquierdo"),
+                        (false, true) => crate::i18n::tr("lado derecho"),
+                        _ => crate::i18n::tr("sin cambios"),
                     };
-                    ui.label(format!("• {title} ({sides})"));
+                    ui.label(format!("• {title} ({sides})", title = title, sides = sides));
                 }
                 ui.add_space(8.0);
-                ui.label("¿Qué quieres hacer con estos cambios?");
+                ui.label(crate::i18n::tr("¿Qué quieres hacer con estos cambios?"));
                 ui.horizontal(|ui| {
-                    if ui.button("Guardar y continuar").clicked() {
+                    if ui.button(crate::i18n::tr("Guardar y continuar")).clicked() {
                         decision = Some(SwitchDecision::Save);
                     }
-                    if ui.button("Descartar y continuar").clicked() {
+                    if ui.button(crate::i18n::tr("Descartar y continuar")).clicked() {
                         decision = Some(SwitchDecision::Discard);
                     }
-                    if ui.button("Cancelar").clicked() {
+                    if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                         decision = Some(SwitchDecision::Cancel);
                     }
                 });
@@ -185,13 +180,13 @@ impl App {
             Some(SwitchDecision::Save) => {
                 if self.busy() {
                     self.msg =
-                        "Espera a que termine la operación en curso antes de guardar y cambiar de vista"
+                        crate::i18n::tr("Espera a que termine la operación en curso antes de guardar y cambiar de vista")
                             .into();
                 } else if let Some(vs) = self.view_switch.take() {
                     match self.save_dirty_tabs_blocking(ctx) {
                         Ok(_) => self.apply_view_switch(vs.target, ctx),
                         Err(e) => {
-                            self.msg = format!("No se pudieron guardar todos los cambios: {e}");
+                            self.msg = crate::trf!("No se pudieron guardar todos los cambios: {e}", e = e);
                         }
                     }
                 }

@@ -1,6 +1,7 @@
 //! Preferencias de la aplicación: tema, fuente del árbol y su persistencia.
 
 pub use crate::ui::{DensityMode, ThemeMode};
+use crate::i18n::Language;
 use crate::App;
 use eframe::egui::{
     self, vec2, Align, Color32, Frame, Layout, Margin, RichText, Slider, Stroke, Ui,
@@ -23,6 +24,9 @@ pub struct Preferences {
     /// Densidad de la interfaz (alturas de fila, fuentes y espaciados).
     #[serde(default = "default_density_mode")]
     pub density_mode: DensityMode,
+    /// Idioma de la interfaz.
+    #[serde(default)]
+    pub language: Language,
     /// Ruta del archivo de la fuente elegida para el árbol de carpetas.
     #[serde(default)]
     pub tree_font_path: Option<String>,
@@ -75,6 +79,7 @@ impl Default for Preferences {
             dark: default_dark(),
             theme_mode: default_theme_mode(),
             density_mode: default_density_mode(),
+            language: Language::Es,
             tree_font_path: None,
             tree_font_name: None,
             tree_font_index: 0,
@@ -125,7 +130,7 @@ impl Preferences {
     /// Guarda las preferencias en la carpeta de configuración.
     pub fn save(&self) -> Result<(), String> {
         let path = preferences_file()
-            .ok_or_else(|| "no se encontró la carpeta de configuración".to_string())?;
+            .ok_or_else(|| crate::i18n::tr("no se encontró la carpeta de configuración").to_string())?;
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }

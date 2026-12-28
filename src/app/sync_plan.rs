@@ -203,14 +203,11 @@ pub(crate) fn compute_sync_plan(
     let commit_message = if branches.is_empty() {
         String::new()
     } else {
-        format!(
-            "Sincronizar cambios desde {src_desc} en {}",
-            branches
+        crate::trf!("Sincronizar cambios desde {src_desc} en {}", src_desc = src_desc, _0 = branches
                 .iter()
                 .map(|b| format!("«{b}»"))
                 .collect::<Vec<_>>()
-                .join(", ")
-        )
+                .join(", "))
     };
     Ok(SyncPlan {
         items,

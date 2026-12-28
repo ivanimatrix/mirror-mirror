@@ -10,6 +10,7 @@ mod tests {
         assert!(preferences.dark);
         assert_eq!(preferences.theme_mode, ThemeMode::Dark);
         assert_eq!(preferences.density_mode, DensityMode::Balanced);
+        assert_eq!(preferences.language, Language::Es);
         assert!(preferences.tree_font_path.is_none());
         assert_eq!(preferences.tree_font_size, 13.0);
         assert!(preferences.file_font_path.is_none());
@@ -22,6 +23,7 @@ mod tests {
             dark: false,
             theme_mode: ThemeMode::Light,
             density_mode: DensityMode::Compact,
+            language: Language::Fr,
             tree_font_path: Some("/ruta/fuente.ttf".into()),
             tree_font_name: Some("Fuente de prueba".into()),
             tree_font_index: 2,
@@ -36,6 +38,7 @@ mod tests {
         assert!(!restored.dark);
         assert_eq!(restored.theme_mode, ThemeMode::Light);
         assert_eq!(restored.density_mode, DensityMode::Compact);
+        assert_eq!(restored.language, Language::Fr);
         assert_eq!(restored.tree_font_path.as_deref(), Some("/ruta/fuente.ttf"));
         assert_eq!(restored.tree_font_name.as_deref(), Some("Fuente de prueba"));
         assert_eq!(restored.tree_font_index, 2);

@@ -24,7 +24,7 @@ pub(crate) fn connect_git(dir: &Path, branch: &str) -> Result<GitFs, String> {
     let repo = Repository::discover(dir).map_err(|e| format!("git: {e}"))?;
     let wd = repo
         .workdir()
-        .ok_or("El repositorio no tiene carpeta de trabajo")?
+        .ok_or(crate::i18n::tr("El repositorio no tiene carpeta de trabajo"))?
         .canonicalize()
         .map_err(|e| e.to_string())?;
     let base = dir.canonicalize().map_err(|e| e.to_string())?;
@@ -36,11 +36,11 @@ pub(crate) fn connect_git(dir: &Path, branch: &str) -> Result<GitFs, String> {
     let empty_tree = repo
         .treebuilder(None)
         .and_then(|b| b.write())
-        .map_err(|e| format!("git: no se pudo crear un árbol vacío: {e}"))?;
+        .map_err(|e| crate::trf!("git: no se pudo crear un árbol vacío: {e}", e = e))?;
     let (tree, time) = {
         let b = repo
             .find_branch(branch, BranchType::Local)
-            .map_err(|e| format!("Rama «{branch}»: {e}"))?;
+            .map_err(|e| crate::trf!("Rama «{branch}»: {e}", branch = branch, e = e))?;
         let commit = b.get().peel_to_commit().map_err(|e| e.to_string())?;
         let time = UNIX_EPOCH + Duration::from_secs(commit.time().seconds().max(0) as u64);
         let root = commit.tree().map_err(|e| e.to_string())?;
@@ -53,8 +53,9 @@ pub(crate) fn connect_git(dir: &Path, branch: &str) -> Result<GitFs, String> {
                 // vacía y las copias la crearán.
                 Err(_) => empty_tree,
                 Ok(_) => {
-                    return Err(format!(
-                        "En la rama «{branch}» hay un archivo donde se esperaba la carpeta"
+                    return Err(crate::trf!(
+                        "En la rama «{branch}» hay un archivo donde se esperaba la carpeta",
+                        branch = branch
                     ))
                 }
             }
@@ -80,7 +81,7 @@ fn git_rel(rel: &Path) -> Result<String, String> {
         match c {
             std::path::Component::Normal(p) => parts.push(p.to_string_lossy().to_string()),
             std::path::Component::CurDir => {}
-            _ => return Err("Ruta no válida para una rama de git".into()),
+            _ => return Err(crate::i18n::tr("Ruta no válida para una rama de git").into()),
         }
     }
     Ok(parts.join("/"))
@@ -331,7 +332,7 @@ impl Fs for GitFs {
                         Ok(data.clone())
                     }
                 }
-                None => Err(format!("{} no existe en la rama", rel.display())),
+                None => Err(crate::trf!("{} no existe en la rama", _0 = rel.display())),
             };
         }
         let tree = self.repo.find_tree(self.tree).map_err(|e| e.to_string())?;
@@ -364,7 +365,7 @@ impl Fs for GitFs {
 
     fn remove_dir(&mut self, rel: &Path) -> Result<(), String> {
         if rel.as_os_str().is_empty() {
-            return Err("No se puede borrar la carpeta raíz de una rama".into());
+            return Err(crate::i18n::tr("No se puede borrar la carpeta raíz de una rama").into());
         }
         let files = self.tree_files(rel)?;
         // Lo escrito en esta misma operación bajo la carpeta desaparece: se
@@ -437,7 +438,7 @@ impl Fs for GitFs {
             .repo
             .find_reference(&refname)
             .and_then(|r| r.peel_to_commit())
-            .map_err(|e| format!("Rama «{}»: {e}", self.branch))?;
+            .map_err(|e| crate::trf!("Rama «{}»: {e}", _0 = self.branch, e = e))?;
         let parent_tree = parent.tree().map_err(|e| e.to_string())?;
 
         let head_is_branch = self
@@ -448,10 +449,10 @@ impl Fs for GitFs {
             .as_deref()
             == Some(self.branch.as_str());
         if head_is_branch && worktree_dirty(&self.repo) {
-            return Err(format!(
+            return Err(crate::trf!(
                 "La rama «{}» es la carpeta de trabajo y tiene cambios sin confirmar. \
                  Confírmalos o guárdalos antes de aplicar cambios.",
-                self.branch
+                _0 = self.branch
             ));
         }
 
@@ -512,12 +513,12 @@ impl Fs for GitFs {
             cb.safe();
             self.repo
                 .checkout_tree(&obj, Some(&mut cb))
-                .map_err(|e| format!("No se pudo actualizar la carpeta de trabajo: {e}"))?;
+                .map_err(|e| crate::trf!("No se pudo actualizar la carpeta de trabajo: {e}", e = e))?;
         }
         let oid = self
             .repo
             .commit(Some(&refname), &sig, &sig, &message, &tree, &[&parent])
-            .map_err(|e| format!("No se pudo crear el commit: {e}"))?;
+            .map_err(|e| crate::trf!("No se pudo crear el commit: {e}", e = e))?;
         self.tree = if self.sub.as_os_str().is_empty() {
             tree_id
         } else {

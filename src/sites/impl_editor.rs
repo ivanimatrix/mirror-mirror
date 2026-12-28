@@ -19,9 +19,9 @@ impl App {
                         let Some(ed) = self.site_editor.as_mut() else {
                             ui.add_space(24.0);
                             ui.vertical_centered(|ui| {
-                                ui.label(RichText::new("Selecciona un sitio de la lista").strong().size(12.5));
+                                ui.label(RichText::new(crate::i18n::tr("Selecciona un sitio de la lista")).strong().size(12.5));
                                 ui.label(
-                                    RichText::new("o agrega uno nuevo con «+ Agregar sitio…».")
+                                    RichText::new(crate::i18n::tr("o agrega uno nuevo con «+ Agregar sitio…»."))
                                         .weak()
                                         .size(11.0),
                                 );
@@ -31,9 +31,9 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(if ed.index.is_some() {
-                                    "Editar sitio"
+                                    crate::i18n::tr("Editar sitio")
                                 } else {
-                                    "Agregar sitio"
+                                    crate::i18n::tr("Agregar sitio")
                                 })
                                 .strong()
                                 .size(14.0),
@@ -53,7 +53,7 @@ impl App {
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
-                                    RichText::new("Los cambios se guardan en sites.json")
+                                    RichText::new(crate::i18n::tr("Los cambios se guardan en sites.json"))
                                         .weak()
                                         .size(9.5),
                                 );
@@ -69,15 +69,15 @@ impl App {
                             .show(ui, |ui| {
                                 // Nombre | Protocolo
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("Nombre").size(10.5).weak());
+                                    ui.label(RichText::new(crate::i18n::tr("Nombre")).size(10.5).weak());
                                     ui.add(
                                         egui::TextEdit::singleline(&mut ed.name)
                                             .desired_width(230.0)
-                                            .hint_text("Mi servidor"),
+                                            .hint_text(crate::i18n::tr("Mi servidor")),
                                     );
                                 });
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("Protocolo").size(10.5).weak());
+                                    ui.label(RichText::new(crate::i18n::tr("Protocolo")).size(10.5).weak());
                                     ui.horizontal(|ui| {
                                         ui.selectable_value(&mut ed.cfg.kind, SrcKind::Sftp, "SFTP");
                                         ui.selectable_value(&mut ed.cfg.kind, SrcKind::Ftp, "FTP");
@@ -86,7 +86,7 @@ impl App {
                                 ui.end_row();
                                 // Host | Puerto
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("Host").size(10.5).weak());
+                                    ui.label(RichText::new(crate::i18n::tr("Host")).size(10.5).weak());
                                     ui.add(
                                         egui::TextEdit::singleline(&mut ed.cfg.host)
                                             .desired_width(230.0)
@@ -94,16 +94,16 @@ impl App {
                                     );
                                 });
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("Puerto").size(10.5).weak());
+                                    ui.label(RichText::new(crate::i18n::tr("Puerto")).size(10.5).weak());
                                     ui.horizontal(|ui| {
                                         ui.add(
                                             egui::TextEdit::singleline(&mut ed.cfg.port)
                                                 .desired_width(60.0),
                                         );
                                         let (txt, col) = if ed.cfg.kind == SrcKind::Sftp {
-                                            ("Cifrado", Color32::from_rgb(70, 150, 95))
+                                            (crate::i18n::tr("Cifrado"), Color32::from_rgb(70, 150, 95))
                                         } else {
-                                            ("Sin cifrar", warn_color(dark))
+                                            (crate::i18n::tr("Sin cifrar"), warn_color(dark))
                                         };
                                         ui.label(RichText::new(txt).size(9.5).color(col));
                                     });
@@ -111,32 +111,32 @@ impl App {
                                 ui.end_row();
                                 // Usuario | Carpeta remota
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("Usuario").size(10.5).weak());
+                                    ui.label(RichText::new(crate::i18n::tr("Usuario")).size(10.5).weak());
                                     ui.add(
                                         egui::TextEdit::singleline(&mut ed.cfg.user)
                                             .desired_width(200.0),
                                     );
                                 });
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("Carpeta remota").size(10.5).weak());
+                                    ui.label(RichText::new(crate::i18n::tr("Carpeta remota")).size(10.5).weak());
                                     ui.horizontal(|ui| {
                                         ui.add(
                                             egui::TextEdit::singleline(&mut ed.cfg.remote_path)
                                                 .desired_width(220.0)
                                                 .hint_text("/srv/proyecto"),
                                         );
-                                        ui.label(RichText::new("vacío = inicio").weak().size(9.0));
+                                        ui.label(RichText::new(crate::i18n::tr("vacío = inicio")).weak().size(9.0));
                                     });
                                 });
                                 ui.end_row();
                                 // Autenticación (SFTP) | (vacío)
                                 if ed.cfg.kind == SrcKind::Sftp {
                                     ui.vertical(|ui| {
-                                        ui.label(RichText::new("Autenticación").size(10.5).weak());
+                                        ui.label(RichText::new(crate::i18n::tr("Autenticación")).size(10.5).weak());
                                         ui.horizontal(|ui| {
-                                            ui.selectable_value(&mut ed.cfg.auth, Auth::Password, "Contraseña");
-                                            ui.selectable_value(&mut ed.cfg.auth, Auth::Key, "Clave privada");
-                                            ui.selectable_value(&mut ed.cfg.auth, Auth::Agent, "Agente SSH");
+                                            ui.selectable_value(&mut ed.cfg.auth, Auth::Password, crate::i18n::tr("Contraseña"));
+                                            ui.selectable_value(&mut ed.cfg.auth, Auth::Key, crate::i18n::tr("Clave privada"));
+                                            ui.selectable_value(&mut ed.cfg.auth, Auth::Agent, crate::i18n::tr("Agente SSH"));
                                         });
                                     });
                                     ui.label("");
@@ -144,30 +144,30 @@ impl App {
                                 }
                                 if ed.cfg.kind == SrcKind::Sftp && ed.cfg.auth == Auth::Key {
                                     ui.vertical(|ui| {
-                                        ui.label(RichText::new("Clave privada").size(10.5).weak());
+                                        ui.label(RichText::new(crate::i18n::tr("Clave privada")).size(10.5).weak());
                                         ui.horizontal(|ui| {
                                             ui.add(
                                                 egui::TextEdit::singleline(&mut ed.cfg.key_path)
                                                     .desired_width(200.0)
                                                     .hint_text("~/.ssh/id_ed25519"),
                                             );
-                                            if ui.button("Elegir…").clicked() {
+                                            if ui.button(crate::i18n::tr("Elegir…")).clicked() {
                                                 if let Some(p) = rfd::FileDialog::new().pick_file() {
                                                     ed.cfg.key_path = p.display().to_string();
                                                 }
                                             }
                                             if !ed.cfg.key_path.trim().is_empty() {
                                                 let (txt, col) = if key_file_exists(&ed.cfg.key_path) {
-                                                    ("existe", Color32::from_rgb(70, 150, 95))
+                                                    (crate::i18n::tr("existe"), Color32::from_rgb(70, 150, 95))
                                                 } else {
-                                                    ("no existe", warn_color(dark))
+                                                    (crate::i18n::tr("no existe"), warn_color(dark))
                                                 };
                                                 ui.label(RichText::new(txt).size(9.5).color(col));
                                             }
                                         });
                                     });
                                     ui.vertical(|ui| {
-                                        ui.label(RichText::new("Frase de la clave").size(10.5).weak());
+                                        ui.label(RichText::new(crate::i18n::tr("Frase de la clave")).size(10.5).weak());
                                         ui.horizontal(|ui| {
                                             ui.add(
                                                 egui::TextEdit::singleline(&mut ed.cfg.passphrase)
@@ -176,11 +176,11 @@ impl App {
                                             );
                                             if ui
                                                 .small_button(if ed.show_passphrase {
-                                                    "Ocultar"
+                                                    crate::i18n::tr("Ocultar")
                                                 } else {
-                                                    "Ver"
+                                                    crate::i18n::tr("Ver")
                                                 })
-                                                .on_hover_text("Mostrar u ocultar la frase de la clave")
+                                                .on_hover_text(crate::i18n::tr("Mostrar u ocultar la frase de la clave"))
                                                 .clicked()
                                             {
                                                 ed.show_passphrase = !ed.show_passphrase;
@@ -190,7 +190,7 @@ impl App {
                                     ui.end_row();
                                 } else if ed.cfg.kind == SrcKind::Ftp || ed.cfg.auth == Auth::Password {
                                     ui.vertical(|ui| {
-                                        ui.label(RichText::new("Contraseña").size(10.5).weak());
+                                        ui.label(RichText::new(crate::i18n::tr("Contraseña")).size(10.5).weak());
                                         ui.horizontal(|ui| {
                                             ui.add(
                                                 egui::TextEdit::singleline(&mut ed.cfg.password)
@@ -199,11 +199,11 @@ impl App {
                                             );
                                             if ui
                                                 .small_button(if ed.show_password {
-                                                    "Ocultar"
+                                                    crate::i18n::tr("Ocultar")
                                                 } else {
-                                                    "Ver"
+                                                    crate::i18n::tr("Ver")
                                                 })
-                                                .on_hover_text("Mostrar u ocultar la contraseña")
+                                                .on_hover_text(crate::i18n::tr("Mostrar u ocultar la contraseña"))
                                                 .clicked()
                                             {
                                                 ed.show_password = !ed.show_password;
@@ -219,13 +219,10 @@ impl App {
                         } else {
                             ui.checkbox(
                                 &mut ed.cfg.remember_pw,
-                                format!(
-                                    "Guardar la contraseña en {}",
-                                    profiles::keyring_backend()
-                                ),
+                                crate::trf!("Guardar la contraseña en {}", _0 = profiles::keyring_backend()),
                             )
                             .on_hover_text(
-                                "Se guarda cifrada en el almacén de secretos del sistema, nunca en sites.json.",
+                                crate::i18n::tr("Se guarda cifrada en el almacén de secretos del sistema, nunca en sites.json."),
                             );
                         }
                         // Aviso de seguridad.
@@ -237,23 +234,20 @@ impl App {
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.label(
-                                    RichText::new(format!(
-                                        "La contraseña se guarda cifrada en {}, nunca en sites.json. Si eliges clave privada o agente SSH no hace falta escribir la contraseña.",
-                                        profiles::keyring_backend()
-                                    ))
+                                    RichText::new(crate::trf!("La contraseña se guarda cifrada en {}, nunca en sites.json. Si eliges clave privada o agente SSH no hace falta escribir la contraseña.", _0 = profiles::keyring_backend()))
                                     .weak()
                                     .size(10.0),
                                 );
                             });
                         if ed.cfg.kind == SrcKind::Ftp {
-                            ui.checkbox(&mut ed.cfg.secure, "FTPS (TLS explícito)")
+                            ui.checkbox(&mut ed.cfg.secure, crate::i18n::tr("FTPS (TLS explícito)"))
                                 .on_hover_text(
-                                    "Cifra la conexión y las credenciales con TLS y verifica el certificado del servidor.",
+                                    crate::i18n::tr("Cifra la conexión y las credenciales con TLS y verifica el certificado del servidor."),
                                 );
                             if !ed.cfg.secure {
                                 ui.label(
                                     RichText::new(
-                                        "FTP no cifra la conexión (la contraseña viaja en claro). Activa FTPS o usa SFTP si el servidor lo permite.",
+                                        crate::i18n::tr("FTP no cifra la conexión (la contraseña viaja en claro). Activa FTPS o usa SFTP si el servidor lo permite."),
                                     )
                                     .size(10.0)
                                     .color(warn_color(dark)),
@@ -277,13 +271,13 @@ impl App {
                                             ui.set_width(ui.available_width());
                                             ui.horizontal(|ui| {
                                                 ui.label(
-                                                    RichText::new(format!("Conexión correcta · {desc}"))
+                                                    RichText::new(crate::trf!("Conexión correcta · {desc}", desc = desc))
                                                         .size(10.5)
                                                         .color(Color32::from_rgb(90, 180, 120)),
                                                 );
                                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                     ui.label(
-                                                        RichText::new("probado hace un momento")
+                                                        RichText::new(crate::i18n::tr("probado hace un momento"))
                                                             .weak()
                                                             .size(9.0),
                                                     );
@@ -299,17 +293,11 @@ impl App {
                                                 .size(10.5),
                                         );
                                         if ui
-                                            .button(format!(
-                                                "Confiar en la clave de «{}»",
-                                                info.host
-                                            ))
+                                            .button(crate::trf!("Confiar en la clave de «{}»", _0 = info.host))
                                             .clicked()
                                         {
                                             crate::ssh::approve(&info);
-                                            self.site_test = Some(Err(format!(
-                                                "Huella {} aprobada. Pulsa «Probar conexión» para guardarla.",
-                                                info.fingerprint
-                                            )));
+                                            self.site_test = Some(Err(crate::trf!("Huella {} aprobada. Pulsa «Probar conexión» para guardarla.", _0 = info.fingerprint)));
                                         }
                                     } else if let Some((host, port, message)) =
                                         crate::remote::parse_host_key_mismatch(&e)
@@ -320,26 +308,20 @@ impl App {
                                                 .size(10.5),
                                         );
                                         if ui
-                                            .button(format!(
-                                                "Actualizar clave de «{host}»"
-                                            ))
+                                            .button(crate::trf!("Actualizar clave de «{host}»", host = host))
                                             .clicked()
                                         {
                                             self.site_test = Some(
                                                 match crate::remote::forget_host_key(&host, port)
                                                 {
-                                                    Ok(()) => Err(format!(
-                                                        "Clave de «{host}» olvidada. Pulsa «Probar conexión» para guardar la nueva."
-                                                    )),
+                                                    Ok(()) => Err(crate::trf!("Clave de «{host}» olvidada. Pulsa «Probar conexión» para guardar la nueva.", host = host)),
                                                     Err(error) => Err(error),
                                                 },
                                             );
                                         }
                                     } else {
                                         ui.label(
-                                            RichText::new(format!(
-                                                "No se pudo conectar: {e}"
-                                            ))
+                                            RichText::new(crate::trf!("No se pudo conectar: {e}", e = e))
                                             .color(warn_color(dark))
                                             .size(10.5),
                                         );
@@ -357,7 +339,7 @@ impl App {
                             let testing = self.site_testing;
                             let test = ui.add_enabled(
                                 !testing,
-                                egui::Button::new(if testing { "Probando…" } else { "Probar conexión" }),
+                                egui::Button::new(if testing { crate::i18n::tr("Probando…") } else { crate::i18n::tr("Probar conexión") }),
                             );
                             if test.clicked() {
                                 test_cfg = Some(ed.cfg.clone());
@@ -368,10 +350,7 @@ impl App {
                                 .and_then(|s| s.last_used.clone())
                             {
                                 ui.label(
-                                    RichText::new(format!(
-                                        "Última conexión: {}",
-                                        site_used_label(&Some(last))
-                                    ))
+                                    RichText::new(crate::trf!("Última conexión: {}", _0 = site_used_label(&Some(last))))
                                     .weak()
                                     .size(9.5),
                                 );
@@ -380,7 +359,7 @@ impl App {
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new("Guardar sitio").strong().color(Color32::WHITE),
+                                            RichText::new(crate::i18n::tr("Guardar sitio")).strong().color(Color32::WHITE),
                                         )
                                         .fill(accent)
                                         .min_size(vec2(120.0, 26.0)),
@@ -389,7 +368,7 @@ impl App {
                                 {
                                     save = true;
                                 }
-                                if ui.button("Cancelar").clicked() {
+                                if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                                     cancel = true;
                                 }
                             });

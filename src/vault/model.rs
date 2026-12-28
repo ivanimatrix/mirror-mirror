@@ -226,11 +226,11 @@ impl ConnectionProfile {
     /// Nombre legible del protocolo.
     pub fn protocol_label(&self) -> &'static str {
         match self {
-            Self::LocalPath { .. } => "Carpeta local",
-            Self::Sftp(_) => "SFTP (SSH)",
+            Self::LocalPath { .. } => crate::i18n::tr("Carpeta local"),
+            Self::Sftp(_) => crate::i18n::tr("SFTP (SSH)"),
             Self::Ftp(_) => "FTP",
-            Self::GitRepo { .. } => "Rama de git",
-            Self::Database(_) => "Base de datos",
+            Self::GitRepo { .. } => crate::i18n::tr("Rama de git"),
+            Self::Database(_) => crate::i18n::tr("Base de datos"),
         }
     }
 
@@ -261,36 +261,36 @@ impl ConnectionProfile {
         match self {
             Self::Sftp(profile) => match profile.auth {
                 ConnectionAuth::Password => vec![CredentialRef {
-                    label: "Contraseña",
+                    label: crate::i18n::tr("Contraseña"),
                     account: site_key(&profile.meta.name),
                     database: false,
                 }],
                 ConnectionAuth::Key => vec![CredentialRef {
-                    label: "Frase de paso de la clave",
+                    label: crate::i18n::tr("Frase de paso de la clave"),
                     account: site_key(&profile.meta.name),
                     database: false,
                 }],
                 ConnectionAuth::Agent => Vec::new(),
             },
             Self::Ftp(profile) => vec![CredentialRef {
-                label: "Contraseña",
+                label: crate::i18n::tr("Contraseña"),
                 account: site_key(&profile.meta.name),
                 database: false,
             }],
             Self::Database(profile) => {
                 let mut credentials = vec![CredentialRef {
-                    label: "Contraseña de base de datos",
+                    label: crate::i18n::tr("Contraseña de base de datos"),
                     account: database_key(&profile.id, "db-password"),
                     database: true,
                 }];
                 if profile.ssh_tunnel.is_some() {
                     credentials.push(CredentialRef {
-                        label: "Contraseña SSH",
+                        label: crate::i18n::tr("Contraseña SSH"),
                         account: database_key(&profile.id, "ssh-password"),
                         database: true,
                     });
                     credentials.push(CredentialRef {
-                        label: "Frase de paso de la clave",
+                        label: crate::i18n::tr("Frase de paso de la clave"),
                         account: database_key(&profile.id, "ssh-passphrase"),
                         database: true,
                     });

@@ -84,8 +84,8 @@ pub enum KeylessMode {
 impl KeylessMode {
     pub fn label(self) -> &'static str {
         match self {
-            KeylessMode::Exact => "exacta (multiconjunto)",
-            KeylessMode::Checksum => "checksum (probabilística)",
+            KeylessMode::Exact => crate::i18n::tr("exacta (multiconjunto)"),
+            KeylessMode::Checksum => crate::i18n::tr("checksum (probabilística)"),
         }
     }
 }
@@ -114,10 +114,10 @@ pub enum BlobMode {
 impl BlobMode {
     pub fn label(self) -> &'static str {
         match self {
-            BlobMode::Exclude => "excluir",
-            BlobMode::Size => "solo tamaño",
-            BlobMode::Hash => "hash (recomendado)",
-            BlobMode::Full => "contenido completo",
+            BlobMode::Exclude => crate::i18n::tr("excluir"),
+            BlobMode::Size => crate::i18n::tr("solo tamaño"),
+            BlobMode::Hash => crate::i18n::tr("hash (recomendado)"),
+            BlobMode::Full => crate::i18n::tr("contenido completo"),
         }
     }
 
@@ -125,16 +125,16 @@ impl BlobMode {
     pub fn description(self) -> &'static str {
         match self {
             BlobMode::Exclude => {
-                "Los BLOB no se leen ni se comparan: tampoco se sincronizan. Las columnas BLOB quedan fuera del diff."
+                crate::i18n::tr("Los BLOB no se leen ni se comparan: tampoco se sincronizan. Las columnas BLOB quedan fuera del diff.")
             }
             BlobMode::Size => {
-                "Solo se compara la longitud: dos BLOB del mismo tamaño se consideran iguales aunque su contenido difiera."
+                crate::i18n::tr("Solo se compara la longitud: dos BLOB del mismo tamaño se consideran iguales aunque su contenido difiera.")
             }
             BlobMode::Hash => {
-                "BLOB pequeños por contenido y grandes por longitud + BLAKE3. El contenido de los grandes no se muestra ni se sincroniza."
+                crate::i18n::tr("BLOB pequeños por contenido y grandes por longitud + BLAKE3. El contenido de los grandes no se muestra ni se sincroniza.")
             }
             BlobMode::Full => {
-                "Se lee y compara el contenido completo, también en DML. Puede consumir mucha memoria con BLOB grandes."
+                crate::i18n::tr("Se lee y compara el contenido completo, también en DML. Puede consumir mucha memoria con BLOB grandes.")
             }
         }
     }
@@ -478,10 +478,7 @@ impl DataDiffPlan {
                     .iter()
                     .position(|column| column.name == key.name)
                     .ok_or_else(|| {
-                        DbError::DataDiff(format!(
-                            "la clave '{}' no está en la proyección de columnas",
-                            key.name
-                        ))
+                        DbError::DataDiff(crate::trf!("la clave '{}' no está en la proyección de columnas", _0 = key.name))
                     })
             })
             .collect()

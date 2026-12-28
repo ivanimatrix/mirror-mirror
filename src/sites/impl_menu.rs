@@ -3,21 +3,21 @@ impl App {
     pub fn menu_bar(&mut self, ui: &mut Ui) {
         let mut act: Option<MenuAct> = None;
         egui::menu::bar(ui, |ui| {
-            ui.menu_button("Archivo", |ui| {
-                ui.menu_button("Nueva comparación", |ui| {
-                    if ui.button("Comparar carpetas").clicked() {
+            ui.menu_button(crate::i18n::tr("Archivo"), |ui| {
+                ui.menu_button(crate::i18n::tr("Nueva comparación"), |ui| {
+                    if ui.button(crate::i18n::tr("Comparar carpetas")).clicked() {
                         act = Some(MenuAct::NewFolder);
                         ui.close_menu();
                     }
-                    if ui.button("Comparar archivos").clicked() {
+                    if ui.button(crate::i18n::tr("Comparar archivos")).clicked() {
                         act = Some(MenuAct::NewFiles);
                         ui.close_menu();
                     }
-                    if ui.button("Comparar ramas de git").clicked() {
+                    if ui.button(crate::i18n::tr("Comparar ramas de git")).clicked() {
                         act = Some(MenuAct::NewBranches);
                         ui.close_menu();
                     }
-                    if ui.button("Comparar base de datos").clicked() {
+                    if ui.button(crate::i18n::tr("Comparar base de datos")).clicked() {
                         act = Some(MenuAct::NewDatabase);
                         ui.close_menu();
                     }
@@ -26,39 +26,39 @@ impl App {
                 // Sesiones
                 let has_session = Self::is_filled(&self.cfg_l) && Self::is_filled(&self.cfg_r);
                 if ui
-                    .add_enabled(has_session, egui::Button::new("Guardar sesión"))
+                    .add_enabled(has_session, egui::Button::new(crate::i18n::tr("Guardar sesión")))
                     .clicked()
                 {
                     act = Some(MenuAct::SaveSession);
                     ui.close_menu();
                 }
                 if ui
-                    .add_enabled(has_session, egui::Button::new("Guardar sesión como…"))
+                    .add_enabled(has_session, egui::Button::new(crate::i18n::tr("Guardar sesión como…")))
                     .clicked()
                 {
                     act = Some(MenuAct::SaveSessionAs);
                     ui.close_menu();
                 }
-                if ui.button("Administrar sesiones…").clicked() {
+                if ui.button(crate::i18n::tr("Administrar sesiones…")).clicked() {
                     act = Some(MenuAct::ManageSessions);
                     ui.close_menu();
                 }
                 ui.separator();
-                if ui.button("Guardar workspace…").clicked() {
+                if ui.button(crate::i18n::tr("Guardar workspace…")).clicked() {
                     act = Some(MenuAct::SaveWorkspace);
                     ui.close_menu();
                 }
-                if ui.button("Guardar workspace como…").clicked() {
+                if ui.button(crate::i18n::tr("Guardar workspace como…")).clicked() {
                     act = Some(MenuAct::SaveWorkspaceAs);
                     ui.close_menu();
                 }
-                if ui.button("Abrir workspace…").clicked() {
+                if ui.button(crate::i18n::tr("Abrir workspace…")).clicked() {
                     act = Some(MenuAct::OpenWorkspace);
                     ui.close_menu();
                 }
-                ui.menu_button("Workspaces recientes", |ui| {
+                ui.menu_button(crate::i18n::tr("Workspaces recientes"), |ui| {
                     if self.recent_workspaces.is_empty() {
-                        ui.label(RichText::new("(no hay workspaces recientes)").weak());
+                        ui.label(RichText::new(crate::i18n::tr("(no hay workspaces recientes)")).weak());
                     } else {
                         for (index, recent) in self.recent_workspaces.iter().enumerate() {
                             let button = ui.button(&recent.name);
@@ -70,43 +70,43 @@ impl App {
                     }
                 });
                 ui.separator();
-                if ui.button("Preferencias").clicked() {
+                if ui.button(crate::i18n::tr("Preferencias")).clicked() {
                     act = Some(MenuAct::Preferences);
                     ui.close_menu();
                 }
                 ui.separator();
-                if ui.button("Salir").clicked() {
+                if ui.button(crate::i18n::tr("Salir")).clicked() {
                     act = Some(MenuAct::Quit);
                     ui.close_menu();
                 }
             });
-            ui.menu_button("Editar", |ui| {
-                if ui.button("Intercambiar lados").clicked() {
+            ui.menu_button(crate::i18n::tr("Editar"), |ui| {
+                if ui.button(crate::i18n::tr("Intercambiar lados")).clicked() {
                     std::mem::swap(&mut self.cfg_l, &mut self.cfg_r);
                     ui.close_menu();
                 }
             });
-            ui.menu_button("Administrar sitios", |ui| {
-                if ui.button("Agregar sitio…").clicked() {
+            ui.menu_button(crate::i18n::tr("Administrar sitios"), |ui| {
+                if ui.button(crate::i18n::tr("Agregar sitio…")).clicked() {
                     act = Some(MenuAct::AddSite);
                     ui.close_menu();
                 }
-                if ui.button("Administrar sitios…").clicked() {
+                if ui.button(crate::i18n::tr("Administrar sitios…")).clicked() {
                     act = Some(MenuAct::Manage);
                     ui.close_menu();
                 }
                 ui.separator();
                 if self.sites.is_empty() {
-                    ui.label(RichText::new("(no hay sitios guardados)").weak());
+                    ui.label(RichText::new(crate::i18n::tr("(no hay sitios guardados)")).weak());
                 } else {
-                    ui.label(RichText::new("Cargar un sitio en:").weak().size(12.0));
+                    ui.label(RichText::new(crate::i18n::tr("Cargar un sitio en:")).weak().size(12.0));
                     for (i, s) in self.sites.iter().enumerate() {
                         ui.menu_button(&s.name, |ui| {
-                            if ui.button("El lado izquierdo").clicked() {
+                            if ui.button(crate::i18n::tr("El lado izquierdo")).clicked() {
                                 act = Some(MenuAct::Load(i, true));
                                 ui.close_menu();
                             }
-                            if ui.button("El lado derecho").clicked() {
+                            if ui.button(crate::i18n::tr("El lado derecho")).clicked() {
                                 act = Some(MenuAct::Load(i, false));
                                 ui.close_menu();
                             }
@@ -114,32 +114,32 @@ impl App {
                     }
                 }
             });
-            ui.menu_button("Administrar base de datos", |ui| {
-                if ui.button("Nueva conexión…").clicked() {
+            ui.menu_button(crate::i18n::tr("Administrar base de datos"), |ui| {
+                if ui.button(crate::i18n::tr("Nueva conexión…")).clicked() {
                     act = Some(MenuAct::NewDatabaseConnection);
                     ui.close_menu();
                 }
-                if ui.button("Administrar conexiones…").clicked() {
+                if ui.button(crate::i18n::tr("Administrar conexiones…")).clicked() {
                     act = Some(MenuAct::ManageDatabases);
                     ui.close_menu();
                 }
             });
-            ui.menu_button("Herramientas", |ui| {
-                if ui.button("Comparar binarios (hexadecimal)…").clicked() {
+            ui.menu_button(crate::i18n::tr("Herramientas"), |ui| {
+                if ui.button(crate::i18n::tr("Comparar binarios (hexadecimal)…")).clicked() {
                     self.tools.hex_open = true;
                     ui.close_menu();
                 }
-                if ui.button("Comparar imágenes…").clicked() {
+                if ui.button(crate::i18n::tr("Comparar imágenes…")).clicked() {
                     self.tools.image_open = true;
                     ui.close_menu();
                 }
             });
-            ui.menu_button("Ayuda", |ui| {
-                if ui.button("Información General").clicked() {
+            ui.menu_button(crate::i18n::tr("Ayuda"), |ui| {
+                if ui.button(crate::i18n::tr("Información General")).clicked() {
                     act = Some(MenuAct::ShowGeneralInfo);
                     ui.close_menu();
                 }
-                if ui.button("Revisar actualizaciones…").clicked() {
+                if ui.button(crate::i18n::tr("Revisar actualizaciones…")).clicked() {
                     act = Some(MenuAct::CheckUpdates);
                     ui.close_menu();
                 }
@@ -172,7 +172,7 @@ impl App {
                     t.label.clear();
                 }
                 self.active = 0;
-                self.msg = "Nueva comparación: elige una carpeta a cada lado".into();
+                self.msg = crate::i18n::tr("Nueva comparación: elige una carpeta a cada lado").into();
             }
             Some(MenuAct::NewFiles) => {
                 if self.db_compare_open {

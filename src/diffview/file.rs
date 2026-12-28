@@ -342,32 +342,32 @@ impl DiffView {
         };
         let mut out = vec![];
         if self.content_differs() {
-            out.push("contenido");
+            out.push(crate::i18n::tr("contenido"));
         }
         if let (Some(x), Some(y)) = (self.eol_now(true), self.eol_now(false)) {
             if x.class() != y.class() {
-                out.push("saltos de línea");
+                out.push(crate::i18n::tr("saltos de línea"));
             }
         }
         if let (Some(x), Some(y)) = (self.final_newline_now(true), self.final_newline_now(false)) {
             if x != y {
-                out.push("salto de línea final");
+                out.push(crate::i18n::tr("salto de línea final"));
             }
         }
         if a.utf8 != b.utf8 || a.bom != b.bom {
-            out.push("codificación");
+            out.push(crate::i18n::tr("codificación"));
         }
         if a.stat.size != b.stat.size {
-            out.push("tamaño");
+            out.push(crate::i18n::tr("tamaño"));
         }
         if let (Some(x), Some(y)) = (a.stat.mode, b.stat.mode) {
             if x != y {
-                out.push("permisos");
+                out.push(crate::i18n::tr("permisos"));
             }
         }
         if let (Some(x), Some(y)) = (a.stat.modified, b.stat.modified) {
             if x != y {
-                out.push("fecha de modificación");
+                out.push(crate::i18n::tr("fecha de modificación"));
             }
         }
         out

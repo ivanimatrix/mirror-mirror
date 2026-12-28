@@ -31,7 +31,7 @@ impl App {
         self.host_key_prompt = None;
         self.host_key_approval = None;
         self.pending = Some((sl.clone(), sr.clone()));
-        self.msg = "Conectando y comparando…".into();
+        self.msg = crate::i18n::tr("Conectando y comparando…").into();
         let deep = self.deep;
         let meta_check = self.meta_check;
         let exclusions_l = crate::scan::parse_text_exclusions(&self.text_exclusions_l);
@@ -46,9 +46,9 @@ impl App {
                 let hr = s.spawn(|| remote::connect(&sr));
                 (
                     hl.join()
-                        .unwrap_or_else(|_| Err("Falló la conexión izquierda".into())),
+                        .unwrap_or_else(|_| Err(crate::i18n::tr("Falló la conexión izquierda").into())),
                     hr.join()
-                        .unwrap_or_else(|_| Err("Falló la conexión derecha".into())),
+                        .unwrap_or_else(|_| Err(crate::i18n::tr("Falló la conexión derecha").into())),
                 )
             });
             let result = match (fl, fr) {
@@ -81,8 +81,8 @@ impl App {
                     }
                     result
                 }
-                (Err(e), _) => Err(format!("Izquierda: {e}")),
-                (_, Err(e)) => Err(format!("Derecha: {e}")),
+                (Err(e), _) => Err(crate::trf!("Izquierda: {e}", e = e)),
+                (_, Err(e)) => Err(crate::trf!("Derecha: {e}", e = e)),
             };
 
             // Handle error case - send Error message
@@ -115,7 +115,7 @@ impl App {
                             self.entries = entries;
                             self.entries_version = self.entries_version.wrapping_add(1);
                             self.content_cache = None;
-                            self.msg = "Listado recibido, verificando contenido…".into();
+                            self.msg = crate::i18n::tr("Listado recibido, verificando contenido…").into();
                             self.fill_trees_from_entries();
                             self.tree_mode = false; // Fixed: align folders immediately upon listing
                             ctx.request_repaint();
@@ -144,7 +144,7 @@ impl App {
                                 .count();
                             let pre = std::mem::take(&mut self.carry_msg);
                             self.msg =
-                                format!("{pre}Comparación terminada: {n} archivos con diferencias");
+                                crate::trf!("{pre}Comparación terminada: {n} archivos con diferencias", pre = pre, n = n);
                             self.entries = res.entries;
                             self.entries_version = self.entries_version.wrapping_add(1);
                             self.content_cache = None;
@@ -176,7 +176,7 @@ impl App {
                                 self.host_key_approval = Some(info);
                             } else {
                                 self.pending = None;
-                                self.msg = format!("Error: {e}");
+                                self.msg = crate::trf!("Error: {e}", e = e);
                             }
                             ctx.request_repaint();
                         }
@@ -201,37 +201,27 @@ impl App {
                     self.pending_undo = None;
                     if matches!(self.op_kind, OpKind::Manage) {
                         // La operación pudo dejar cambios a medias: se vuelve a comparar.
-                        self.carry_msg = format!("Error: {e}. ");
+                        self.carry_msg = crate::trf!("Error: {e}. ", e = e);
                         self.msg = self.carry_msg.clone();
                         self.refresh(ctx);
                     } else {
-                        self.msg = format!("Error: {e}");
+                        self.msg = crate::trf!("Error: {e}", e = e);
                     }
                 }
                 Ok(OpOutcome::Copy(rep)) => {
                     let commits = if rep.commits.is_empty() {
                         String::new()
                     } else {
-                        format!(
-                            "Commit: {}. ",
-                            rep.commits
+                        crate::trf!("Commit: {}. ", _0 = rep.commits
                                 .iter()
                                 .map(|c| &c[..7.min(c.len())])
                                 .collect::<Vec<_>>()
-                                .join(", ")
-                        )
+                                .join(", "))
                     };
                     self.carry_msg = if rep.errors.is_empty() {
-                        format!(
-                            "Copiado: {} archivos, {} carpetas. {commits}",
-                            rep.files, rep.dirs
-                        )
+                        crate::trf!("Copiado: {} archivos, {} carpetas. {commits}", _0 = rep.files, _1 = rep.dirs, commits = commits)
                     } else {
-                        format!(
-                            "Copiado con {} errores (primero: {}). {commits}",
-                            rep.errors.len(),
-                            rep.errors[0]
-                        )
+                        crate::trf!("Copiado con {} errores (primero: {}). {commits}", _0 = rep.errors.len(), _1 = rep.errors[0], commits = commits)
                     };
                     self.msg = self.carry_msg.clone();
                     self.refresh(ctx);
@@ -244,7 +234,7 @@ impl App {
                 }) => self.on_saved(prev, commit_id, head_branch, target_branch, ctx),
                 Ok(OpOutcome::Restored) => self.on_restored(ctx),
                 Ok(OpOutcome::Managed(msg)) => {
-                    self.carry_msg = format!("{msg}. ");
+                    self.carry_msg = format!("{msg}. ", msg = msg);
                     self.msg = self.carry_msg.clone();
                     self.selected.clear();
                     self.last_clicked = None;

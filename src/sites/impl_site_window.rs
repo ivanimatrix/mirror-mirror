@@ -29,7 +29,7 @@ impl App {
             ctx,
             &palette,
             "sites-window",
-            "Administrar sitios",
+            crate::i18n::tr("Administrar sitios"),
             egui::vec2(w, h),
             &mut open,
             |ui| {
@@ -38,13 +38,9 @@ impl App {
 
                 // Cabecera.
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Administrar sitios").strong().size(16.0));
+                    ui.label(RichText::new(crate::i18n::tr("Administrar sitios")).strong().size(16.0));
                     ui.label(
-                        RichText::new(format!(
-                            "{} sitios guardados · las contraseñas van a {}",
-                            self.sites.len(),
-                            profiles::keyring_backend()
-                        ))
+                        RichText::new(crate::trf!("{} sitios guardados · las contraseñas van a {}", _0 = self.sites.len(), _1 = profiles::keyring_backend()))
                         .weak()
                         .size(10.5),
                     );
@@ -65,20 +61,20 @@ impl App {
                             ui.set_min_height(body_h);
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.site_search)
-                                    .hint_text("Buscar sitio…")
+                                    .hint_text(crate::i18n::tr("Buscar sitio…"))
                                     .desired_width(f32::INFINITY),
                             );
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("SITIOS")
+                                    RichText::new(crate::i18n::tr("SITIOS"))
                                         .strong()
                                         .size(9.5)
                                         .color(ui.visuals().weak_text_color()),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
-                                        RichText::new("ordenados por nombre").weak().size(9.5),
+                                        RichText::new(crate::i18n::tr("ordenados por nombre")).weak().size(9.5),
                                     );
                                 });
                             });
@@ -108,9 +104,9 @@ impl App {
                                         ui.add_space(8.0);
                                         ui.label(
                                             RichText::new(if self.sites.is_empty() {
-                                                "Todavía no hay sitios. Pulsa «Agregar sitio…»."
+                                                crate::i18n::tr("Todavía no hay sitios. Pulsa «Agregar sitio…».")
                                             } else {
-                                                "Ningún sitio coincide con la búsqueda."
+                                                crate::i18n::tr("Ningún sitio coincide con la búsqueda.")
                                             })
                                             .weak()
                                             .size(11.0),
@@ -187,11 +183,7 @@ impl App {
                                                     );
                                                 });
                                                 ui.label(
-                                                    RichText::new(format!(
-                                                        "{}:{}",
-                                                        if host.is_empty() { "—" } else { &host },
-                                                        port
-                                                    ))
+                                                    RichText::new(format!("{}:{}", if host.is_empty() { "—" } else { &host }, port))
                                                     .monospace()
                                                     .size(10.0)
                                                     .weak(),
@@ -236,9 +228,9 @@ impl App {
                             ui.label(
                                 RichText::new(match sel {
                                     Some(i) => {
-                                        format!("Sitio seleccionado: {}", self.sites[i].name)
+                                        crate::trf!("Sitio seleccionado: {}", _0 = self.sites[i].name)
                                     }
-                                    None => "Ningún sitio seleccionado".to_string(),
+                                    None => crate::i18n::tr("Ningún sitio seleccionado").to_string(),
                                 })
                                 .weak()
                                 .size(10.5),
@@ -249,7 +241,7 @@ impl App {
                                 if ui
                                     .add_enabled(
                                         sel.is_some(),
-                                        egui::Button::new("Cargar en izquierda")
+                                        egui::Button::new(crate::i18n::tr("Cargar en izquierda"))
                                             .min_size(vec2(bw, 26.0)),
                                     )
                                     .clicked()
@@ -261,7 +253,7 @@ impl App {
                                 if ui
                                     .add_enabled(
                                         sel.is_some(),
-                                        egui::Button::new("Cargar en derecha")
+                                        egui::Button::new(crate::i18n::tr("Cargar en derecha"))
                                             .min_size(vec2(bw, 26.0)),
                                     )
                                     .clicked()
@@ -275,7 +267,7 @@ impl App {
                                 if ui
                                     .add_enabled(
                                         sel.is_some(),
-                                        egui::Button::new("Editar sitio…").min_size(vec2(bw, 26.0)),
+                                        egui::Button::new(crate::i18n::tr("Editar sitio…")).min_size(vec2(bw, 26.0)),
                                     )
                                     .clicked()
                                 {
@@ -284,7 +276,7 @@ impl App {
                                     }
                                 }
                                 let del =
-                                    egui::Button::new("Borrar sitio…").min_size(vec2(bw, 26.0));
+                                    egui::Button::new(crate::i18n::tr("Borrar sitio…")).min_size(vec2(bw, 26.0));
                                 let del = if sel.is_some() {
                                     del.fill(if dark {
                                         Color32::from_rgb(92, 46, 46)
@@ -303,7 +295,7 @@ impl App {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new("+ Agregar sitio…")
+                                        RichText::new(crate::i18n::tr("+ Agregar sitio…"))
                                             .strong()
                                             .color(Color32::WHITE),
                                     )

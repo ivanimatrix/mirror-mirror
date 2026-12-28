@@ -20,10 +20,10 @@ impl HexSource {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
         let path = path.as_ref();
         let file = File::open(path)
-            .map_err(|error| format!("No se pudo abrir {}: {error}", path.display()))?;
+            .map_err(|error| crate::trf!("No se pudo abrir {}: {error}", _0 = path.display(), error = error))?;
         let size = file
             .metadata()
-            .map_err(|error| format!("No se pudo medir {}: {error}", path.display()))?
+            .map_err(|error| crate::trf!("No se pudo medir {}: {error}", _0 = path.display(), error = error))?
             .len();
         Ok(Self {
             path: path.to_path_buf(),
@@ -40,10 +40,10 @@ impl HexSource {
         let mut buffer = vec![0u8; available];
         self.file
             .seek(SeekFrom::Start(offset))
-            .map_err(|error| format!("No se pudo posicionar {}: {error}", self.path.display()))?;
+            .map_err(|error| crate::trf!("No se pudo posicionar {}: {error}", _0 = self.path.display(), error = error))?;
         self.file
             .read_exact(&mut buffer)
-            .map_err(|error| format!("No se pudo leer {}: {error}", self.path.display()))?;
+            .map_err(|error| crate::trf!("No se pudo leer {}: {error}", _0 = self.path.display(), error = error))?;
         Ok(buffer)
     }
 }

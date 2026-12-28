@@ -29,7 +29,7 @@ fn tree_loader_loop(
         }
         let cancel = AtomicBool::new(false);
         let res = (|| -> Result<(Vec<TreeRow>, Option<Gitignore>), String> {
-            let fs = fs.as_mut().expect("conexión abierta");
+            let fs = fs.as_mut().expect(crate::i18n::tr("conexión abierta"));
             let children = fs.list_children(&req.dir, &cancel)?;
             let gitignore = if req.dir.as_os_str().is_empty() {
                 fs.local_path(Path::new(""))
@@ -145,7 +145,7 @@ impl App {
         let spec = match cfg.to_spec() {
             Ok(s) => s,
             Err(e) => {
-                self.msg = format!("{}: {e}", if left { "Izquierda" } else { "Derecha" });
+                self.msg = format!("{}: {e}", if left { crate::i18n::tr("Izquierda") } else { crate::i18n::tr("Derecha") }, e = e);
                 return;
             }
         };
@@ -178,7 +178,7 @@ impl App {
         self.tree_filter.clear();
         self.tree_selected.clear();
         self.tree_anchor = None;
-        self.msg = "Listando carpeta…".into();
+        self.msg = crate::i18n::tr("Listando carpeta…").into();
 
         let loader = Self::spawn_tree_loader(tree_tx, left, spec, ctx);
         // Solo el primer nivel: el resto se carga al desplegar cada carpeta.
@@ -213,7 +213,7 @@ impl App {
             match msg.res {
                 Ok((rows, gitignore)) => {
                     if is_root {
-                        self.msg = format!("{} elementos en la raíz", rows.len());
+                        self.msg = crate::trf!("{} elementos en la raíz", _0 = rows.len());
                         tree.rows = rows;
                         tree.expanded.clear();
                         tree.loaded.clear();

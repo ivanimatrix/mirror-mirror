@@ -138,27 +138,27 @@ pub(crate) fn tree_side(
                         ui.spinner();
                     } else {
                         ui.label(
-                            RichText::new(format!("{} elementos", t.rows.len()))
+                            RichText::new(crate::trf!("{} elementos", _0 = t.rows.len()))
                                 .weak()
                                 .size(10.0),
                         );
                     }
                     if filtering {
                         ui.label(
-                            RichText::new(format!("{} coincidencias", matches.len()))
+                            RichText::new(crate::trf!("{} coincidencias", _0 = matches.len()))
                                 .color(tag_col)
                                 .size(10.0),
                         );
                     }
                     if info.dirty > 0 {
                         ui.label(
-                            RichText::new(format!("{} cambios", info.dirty))
+                            RichText::new(crate::trf!("{} cambios", _0 = info.dirty))
                                 .color(warn_color(ui.visuals().dark_mode))
                                 .size(10.0),
                         );
                     }
                     if let Some(branch) = &info.branch {
-                        ui.label(RichText::new(format!("rama {branch}")).weak().size(10.0));
+                        ui.label(RichText::new(crate::trf!("rama {branch}", branch = branch)).weak().size(10.0));
                     }
                     if t.gitignore.is_some() {
                         ui.checkbox(
@@ -429,9 +429,9 @@ pub(crate) fn tree_side(
                         );
                         ui.separator();
                         let copy_label = if left {
-                            "Copiar a la derecha"
+                            crate::i18n::tr("Copiar a la derecha")
                         } else {
-                            "Copiar a la izquierda"
+                            crate::i18n::tr("Copiar a la izquierda")
                         };
                         if ui
                             .add_enabled(can_other && in_this, egui::Button::new(copy_label))
@@ -442,7 +442,7 @@ pub(crate) fn tree_side(
                         }
                         if !r.is_dir
                             && ui
-                                .add_enabled(both, egui::Button::new("Ver diferencias"))
+                                .add_enabled(both, egui::Button::new(crate::i18n::tr("Ver diferencias")))
                                 .clicked()
                         {
                             actions.diff = Some(r.rel.clone());
@@ -450,7 +450,7 @@ pub(crate) fn tree_side(
                         }
                         ui.separator();
                         if ui
-                            .add_enabled(can_this, egui::Button::new("Nueva carpeta…"))
+                            .add_enabled(can_this, egui::Button::new(crate::i18n::tr("Nueva carpeta…")))
                             .clicked()
                         {
                             let parent = if r.is_dir {
@@ -470,7 +470,7 @@ pub(crate) fn tree_side(
                             ui.close_menu();
                         }
                         if ui
-                            .add_enabled(can_this, egui::Button::new("Nuevo archivo…"))
+                            .add_enabled(can_this, egui::Button::new(crate::i18n::tr("Nuevo archivo…")))
                             .clicked()
                         {
                             let parent = if r.is_dir {
@@ -491,7 +491,7 @@ pub(crate) fn tree_side(
                         }
                         ui.separator();
                         if ui
-                            .add_enabled(can_this, egui::Button::new("Renombrar…"))
+                            .add_enabled(can_this, egui::Button::new(crate::i18n::tr("Renombrar…")))
                             .clicked()
                         {
                             let name = r
@@ -514,10 +514,7 @@ pub(crate) fn tree_side(
                             if ui
                                 .add_enabled(
                                     can_this,
-                                    egui::Button::new(format!(
-                                        "Borrar selección… ({} elementos)",
-                                        selected.len()
-                                    )),
+                                    egui::Button::new(crate::trf!("Borrar selección… ({} elementos)", _0 = selected.len())),
                                 )
                                 .clicked()
                             {
@@ -525,7 +522,7 @@ pub(crate) fn tree_side(
                                 ui.close_menu();
                             }
                             if ui
-                                .add_enabled(can_this, egui::Button::new("Borrar solo este…"))
+                                .add_enabled(can_this, egui::Button::new(crate::i18n::tr("Borrar solo este…")))
                                 .clicked()
                             {
                                 actions.manage = Some(ManagePrompt {
@@ -540,7 +537,7 @@ pub(crate) fn tree_side(
                                 ui.close_menu();
                             }
                         } else if ui
-                            .add_enabled(can_this, egui::Button::new("Borrar…"))
+                            .add_enabled(can_this, egui::Button::new(crate::i18n::tr("Borrar…")))
                             .clicked()
                         {
                             actions.manage = Some(ManagePrompt {
@@ -556,14 +553,14 @@ pub(crate) fn tree_side(
                         }
                         ui.separator();
                         if ui
-                            .add_enabled(entry.is_some(), egui::Button::new("Propiedades…"))
+                            .add_enabled(entry.is_some(), egui::Button::new(crate::i18n::tr("Propiedades…")))
                             .clicked()
                         {
                             actions.properties = Some((left, r.rel.clone()));
                             ui.close_menu();
                         }
                         if ui
-                            .add_enabled(!entries.is_empty(), egui::Button::new("Sincronización…"))
+                            .add_enabled(!entries.is_empty(), egui::Button::new(crate::i18n::tr("Sincronización…")))
                             .clicked()
                         {
                             actions.sync = true;

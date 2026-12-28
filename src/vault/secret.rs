@@ -31,9 +31,9 @@ impl fmt::Display for VaultError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             VaultError::Unavailable(reason) => {
-                write!(f, "el llavero del sistema no está disponible ({reason})")
+                write!(f, "{}", crate::trf!("el llavero del sistema no está disponible ({reason})", reason = reason))
             }
-            VaultError::Backend(reason) => write!(f, "error del llavero del sistema ({reason})"),
+            VaultError::Backend(reason) => write!(f, "{}", crate::trf!("error del llavero del sistema ({reason})", reason = reason)),
         }
     }
 }
@@ -43,11 +43,11 @@ impl std::error::Error for VaultError {}
 /// Nombre del almacén de secretos del sistema operativo, para mensajes claros.
 pub fn keyring_backend() -> &'static str {
     if cfg!(target_os = "windows") {
-        "el Administrador de credenciales de Windows"
+        crate::i18n::tr("el Administrador de credenciales de Windows")
     } else if cfg!(target_os = "macos") {
-        "el Llavero de macOS"
+        crate::i18n::tr("el Llavero de macOS")
     } else {
-        "el llavero del sistema"
+        crate::i18n::tr("el llavero del sistema")
     }
 }
 
@@ -197,7 +197,7 @@ impl SecretStore {
 
 fn classify(error: keyring::Error) -> VaultError {
     match error {
-        keyring::Error::NoEntry => VaultError::Backend("no hay ninguna credencial guardada".into()),
+        keyring::Error::NoEntry => VaultError::Backend(crate::i18n::tr("no hay ninguna credencial guardada").into()),
         keyring::Error::PlatformFailure(reason) => VaultError::Unavailable(reason.to_string()),
         keyring::Error::NoStorageAccess(reason) => VaultError::Unavailable(reason.to_string()),
         other => VaultError::Backend(other.to_string()),

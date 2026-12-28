@@ -34,7 +34,7 @@ impl DbUiState {
             ctx,
             &palette,
             "db-manager",
-            "Administrar conexiones",
+            crate::i18n::tr("Administrar conexiones"),
             egui::vec2(960.0, 620.0),
             &mut open,
             |ui| {
@@ -138,7 +138,7 @@ impl DbUiState {
                                         ui,
                                         palette,
                                         &mut self.manager_search,
-                                        "Buscar conexiones...",
+                                        crate::i18n::tr("Buscar conexiones..."),
                                     );
                                     ui.add_space(10.0);
 
@@ -152,7 +152,7 @@ impl DbUiState {
                                                 ui.add_space(6.0);
                                                 ui.label(
                                                     RichText::new(
-                                                        "Todavía no hay conexiones.\nUsa «Nueva conexión…».",
+                                                        crate::i18n::tr("Todavía no hay conexiones.\nUsa «Nueva conexión…»."),
                                                     )
                                                     .weak()
                                                     .size(11.5),
@@ -161,7 +161,7 @@ impl DbUiState {
                                                 ui.add_space(6.0);
                                                 ui.label(
                                                     RichText::new(
-                                                        "Ninguna coincide con la búsqueda.",
+                                                        crate::i18n::tr("Ninguna coincide con la búsqueda."),
                                                     )
                                                     .weak()
                                                     .size(11.5),
@@ -218,7 +218,7 @@ impl DbUiState {
                                                 ui.vertical_centered(|ui| {
                                                     ui.label(
                                                         RichText::new(
-                                                            "Selecciona una conexión para ver su información.",
+                                                            crate::i18n::tr("Selecciona una conexión para ver su información."),
                                                         )
                                                         .weak()
                                                         .size(12.0),
@@ -268,13 +268,13 @@ impl DbUiState {
                                             ui.add_space(12.0);
 
                                             // Sección CONEXIÓN.
-                                            section_header(ui, palette, "CONEXIÓN");
+                                            section_header(ui, palette, crate::i18n::tr("CONEXIÓN"));
                                             ui.add_space(8.0);
                                             connection_details(ui, palette, &profile);
                                             ui.add_space(12.0);
 
                                             // Sección ESTADO.
-                                            section_header(ui, palette, "ESTADO");
+                                            section_header(ui, palette, crate::i18n::tr("ESTADO"));
                                             ui.add_space(8.0);
                                             let status = if self.manager_testing {
                                                 StatusVisual::Testing
@@ -282,27 +282,19 @@ impl DbUiState {
                                                 match &self.manager_test_result {
                                                     Some(Ok(text)) => {
                                                         let detail = text
-                                                            .strip_prefix("Conexión correcta · ")
+                                                            .strip_prefix(crate::i18n::tr("Conexión correcta · "))
                                                             .map(|rest| {
-                                                                format!(
-                                                                    "{} · {}",
-                                                                    profile.engine.name(),
-                                                                    rest
-                                                                )
+                                                                format!("{} · {}", profile.engine.name(), rest)
                                                             })
                                                             .unwrap_or_else(|| text.clone());
                                                         StatusVisual::Verified(detail)
                                                     }
                                                     Some(Err(error)) => StatusVisual::Error(
-                                                        format!("No se pudo conectar: {error}"),
+                                                        crate::trf!("No se pudo conectar: {error}", error = error),
                                                     ),
                                                     None => StatusVisual::Unverified(
                                                         known_version.as_deref().map(|version| {
-                                                            format!(
-                                                                "{} {} · Pulsa «Probar conexión» para comprobar el acceso.",
-                                                                profile.engine.name(),
-                                                                version
-                                                            )
+                                                            crate::trf!("{} {} · Pulsa «Probar conexión» para comprobar el acceso.", _0 = profile.engine.name(), _1 = version)
                                                         }),
                                                     ),
                                                 }
@@ -316,7 +308,7 @@ impl DbUiState {
                                                 if vector_button(
                                                     ui,
                                                     Icon::Sync,
-                                                    "Probar conexión",
+                                                    crate::i18n::tr("Probar conexión"),
                                                     !self.manager_testing,
                                                 )
                                                 .clicked()
@@ -326,7 +318,7 @@ impl DbUiState {
                                                 if ui
                                                     .add(
                                                         egui::Button::new(
-                                                            RichText::new("Editar…").size(12.5),
+                                                            RichText::new(crate::i18n::tr("Editar…")).size(12.5),
                                                         )
                                                         .min_size(vec2(84.0, 30.0)),
                                                     )
@@ -334,7 +326,7 @@ impl DbUiState {
                                                 {
                                                     edit_request = Some(index);
                                                 }
-                                                if danger_outline_button(ui, palette, "Eliminar")
+                                                if danger_outline_button(ui, palette, crate::i18n::tr("Eliminar"))
                                                     .clicked()
                                                 {
                                                     delete_request = Some(index);
@@ -365,10 +357,7 @@ impl DbUiState {
                                                     .show(ui, |ui| {
                                                         ui.set_width(ui.available_width());
                                                         ui.label(
-                                                            RichText::new(format!(
-                                                                "¿Eliminar la conexión «{}»?",
-                                                                profile.name
-                                                            ))
+                                                            RichText::new(crate::trf!("¿Eliminar la conexión «{}»?", _0 = profile.name))
                                                             .size(11.5)
                                                             .color(palette.text_primary),
                                                         );
@@ -377,7 +366,7 @@ impl DbUiState {
                                                             if danger_outline_button(
                                                                 ui,
                                                                 palette,
-                                                                "Sí, eliminar",
+                                                                crate::i18n::tr("Sí, eliminar"),
                                                             )
                                                             .clicked()
                                                             {
@@ -386,7 +375,7 @@ impl DbUiState {
                                                             if ui
                                                                 .add(
                                                                     egui::Button::new(
-                                                                        RichText::new("Cancelar")
+                                                                        RichText::new(crate::i18n::tr("Cancelar"))
                                                                             .size(12.5),
                                                                     )
                                                                     .min_size(vec2(84.0, 30.0)),
@@ -407,7 +396,7 @@ impl DbUiState {
                                             ui.horizontal(|ui| {
                                                 ui.spacing_mut().item_spacing.x = 8.0;
                                                 ui.label(
-                                                    RichText::new("Usar en:")
+                                                    RichText::new(crate::i18n::tr("Usar en:"))
                                                         .size(12.0)
                                                         .color(palette.text_secondary),
                                                 );
@@ -415,7 +404,7 @@ impl DbUiState {
                                                 if vector_button(
                                                     ui,
                                                     Icon::ArrowL,
-                                                    "Izquierda",
+                                                    crate::i18n::tr("Izquierda"),
                                                     true,
                                                 )
                                                 .clicked()
@@ -425,7 +414,7 @@ impl DbUiState {
                                                 if vector_button(
                                                     ui,
                                                     Icon::ArrowR,
-                                                    "Derecha",
+                                                    crate::i18n::tr("Derecha"),
                                                     true,
                                                 )
                                                 .clicked()
@@ -438,7 +427,7 @@ impl DbUiState {
                                             info_note(
                                                 ui,
                                                 palette,
-                                                "Al usarla en un lado, se comparará el esquema y los datos de esta conexión contra la conexión del otro lado.",
+                                                crate::i18n::tr("Al usarla en un lado, se comparará el esquema y los datos de esta conexión contra la conexión del otro lado."),
                                             );
                                         });
                                 });
@@ -478,9 +467,9 @@ impl DbUiState {
                         ui.set_height(footer_rect.height());
                         ui.horizontal_centered(|ui| {
                             let count_label = match self.profiles.len() {
-                                0 => "0 conexiones".to_string(),
-                                1 => "1 conexión".to_string(),
-                                n => format!("{n} conexiones"),
+                                0 => crate::i18n::tr("0 conexiones").to_string(),
+                                1 => crate::i18n::tr("1 conexión").to_string(),
+                                n => crate::trf!("{n} conexiones", n = n),
                             };
                             egui::Frame::none()
                                 .fill(palette.bg_elevated)
@@ -494,13 +483,13 @@ impl DbUiState {
                                     );
                                 });
                             ui.add_space(10.0);
-                            if primary_button(ui, palette, "Nueva conexión…").clicked() {
+                            if primary_button(ui, palette, crate::i18n::tr("Nueva conexión…")).clicked() {
                                 new_request = true;
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui
                                     .add(
-                                        egui::Button::new(RichText::new("Cerrar").size(12.5))
+                                        egui::Button::new(RichText::new(crate::i18n::tr("Cerrar")).size(12.5))
                                             .min_size(vec2(78.0, 28.0)),
                                     )
                                     .clicked()
@@ -587,13 +576,13 @@ impl DbUiState {
                     state.form = ConnectionForm::from_profile(&profile);
                     state.profile_index = Some(index);
                     state.error = None;
-                    self.status = "Perfil actualizado. Vuelve a conectar.".to_string();
+                    self.status = crate::i18n::tr("Perfil actualizado. Vuelve a conectar.").to_string();
                     if let Some(modal) = self.modal.as_mut() {
                         modal.form = ConnectionForm::from_profile(&profile);
                         modal.test_result = Some(Ok(if remember {
-                            "Perfil guardado.".to_string()
+                            crate::i18n::tr("Perfil guardado.").to_string()
                         } else {
-                            "Perfil aplicado solo en memoria.".to_string()
+                            crate::i18n::tr("Perfil aplicado solo en memoria.").to_string()
                         }));
                     }
                 }
@@ -623,7 +612,7 @@ impl DbUiState {
                     state.profile_index = index;
                     state.error = None;
                     state.status =
-                        "Perfil aplicado. Pulsa «Conectar y comparar esquema».".to_string();
+                        crate::i18n::tr("Perfil aplicado. Pulsa «Conectar y comparar esquema».").to_string();
                     self.modal = None;
                     self.tab = DbTab::Connections;
                 }
@@ -647,18 +636,18 @@ impl DbUiState {
         self.manager_testing = false;
         self.manager_test_task = None;
         self.status = if remember {
-            "Perfil guardado.".to_string()
+            crate::i18n::tr("Perfil guardado.").to_string()
         } else {
-            "Perfil actualizado solo en memoria.".to_string()
+            crate::i18n::tr("Perfil actualizado solo en memoria.").to_string()
         };
         if close_modal {
             self.modal = None;
         } else if let Some(modal) = self.modal.as_mut() {
             modal.form = ConnectionForm::from_profile(&profile);
             modal.test_result = Some(Ok(if remember {
-                "Perfil guardado.".to_string()
+                crate::i18n::tr("Perfil guardado.").to_string()
             } else {
-                "Perfil aplicado solo en memoria.".to_string()
+                crate::i18n::tr("Perfil aplicado solo en memoria.").to_string()
             }));
         }
     }
@@ -671,7 +660,7 @@ impl DbUiState {
         self.manager_test_task = Some(task);
         self.running = true;
         self.error = None;
-        self.status = format!("Probando conexión '{}'…", profile.name);
+        self.status = crate::trf!("Probando conexión '{}'…", _0 = profile.name);
         if let Some(modal) = self.modal.as_mut() {
             if modal.target == ConnTarget::Manager {
                 modal.testing = true;
@@ -712,7 +701,7 @@ impl DbUiState {
         state.profile_index = Some(index);
         // Si ya se probó antes, la versión se muestra desde el principio.
         state.version = version;
-        state.status = "Perfil cargado desde el administrador.".to_string();
+        state.status = crate::i18n::tr("Perfil cargado desde el administrador.").to_string();
         if self
             .modal
             .as_ref()
@@ -723,7 +712,7 @@ impl DbUiState {
         self.manager_open = false;
         self.open_requested = true;
         self.tab = DbTab::Connections;
-        self.status = format!("Perfil '{}' cargado en {}.", profile.name, side.label());
+        self.status = crate::trf!("Perfil '{}' cargado en {}.", _0 = profile.name, _1 = side.label());
     }
 
     pub(super) fn delete_manager_profile(&mut self, index: usize, ctx: &egui::Context) {
@@ -769,7 +758,7 @@ impl DbUiState {
             let _ = tx.send(UiMsg::ProfilesSaved(result));
             ctx.request_repaint();
         });
-        self.status = format!("Perfil '{}' eliminado.", profile.name);
+        self.status = crate::trf!("Perfil '{}' eliminado.", _0 = profile.name);
     }
 }
 
@@ -956,7 +945,7 @@ fn connection_details(ui: &mut Ui, palette: &ThemePalette, profile: &DbProfile) 
     match profile.engine {
         DbEngine::Sqlite => {
             spans.push((
-                "Archivo",
+                crate::i18n::tr("Archivo"),
                 profile
                     .path
                     .clone()
@@ -964,22 +953,22 @@ fn connection_details(ui: &mut Ui, palette: &ThemePalette, profile: &DbProfile) 
                     .unwrap_or_else(|| "—".to_string()),
             ));
             pairs.push((
-                "Tiempo de espera",
+                crate::i18n::tr("Tiempo de espera"),
                 format!("{} s", profile.connect_timeout_secs),
             ));
         }
         DbEngine::Postgres | DbEngine::MySql => {
             pairs.push((
-                "Host",
+                crate::i18n::tr("Host"),
                 if profile.host.trim().is_empty() {
                     "—".to_string()
                 } else {
                     profile.host.clone()
                 },
             ));
-            pairs.push(("Puerto", profile.port.to_string()));
+            pairs.push((crate::i18n::tr("Puerto"), profile.port.to_string()));
             pairs.push((
-                "Base de datos",
+                crate::i18n::tr("Base de datos"),
                 if profile.database.trim().is_empty() {
                     "—".to_string()
                 } else {
@@ -987,7 +976,7 @@ fn connection_details(ui: &mut Ui, palette: &ThemePalette, profile: &DbProfile) 
                 },
             ));
             pairs.push((
-                "Usuario",
+                crate::i18n::tr("Usuario"),
                 if profile.user.trim().is_empty() {
                     "—".to_string()
                 } else {
@@ -996,18 +985,18 @@ fn connection_details(ui: &mut Ui, palette: &ThemePalette, profile: &DbProfile) 
             ));
             pairs.push(("SSL", ssl_label(profile.ssl_mode.as_deref())));
             pairs.push((
-                "Tiempo de espera",
+                crate::i18n::tr("Tiempo de espera"),
                 format!("{} s", profile.connect_timeout_secs),
             ));
             if let Some(charset) = profile.params.get("charset") {
                 if !charset.trim().is_empty() {
-                    pairs.push(("Charset", charset.clone()));
+                    pairs.push((crate::i18n::tr("Charset"), charset.clone()));
                 }
             }
             if let Some(ssh) = profile.ssh_tunnel.as_ref() {
                 spans.push((
-                    "Túnel SSH",
-                    format!("Activo · {}:{} · usuario {}", ssh.host, ssh.port, ssh.user),
+                    crate::i18n::tr("Túnel SSH"),
+                    crate::trf!("Activo · {}:{} · usuario {}", _0 = ssh.host, _1 = ssh.port, _2 = ssh.user),
                 ));
             }
         }
@@ -1089,13 +1078,13 @@ fn detail_value(ui: &mut Ui, width: f32, text: &str, palette: &ThemePalette) {
 
 fn ssl_label(mode: Option<&str>) -> String {
     match mode.map(str::trim).filter(|mode| !mode.is_empty()) {
-        None => "Predeterminado".to_string(),
+        None => crate::i18n::tr("Predeterminado").to_string(),
         Some(mode) => match mode.to_lowercase().as_str() {
-            "disable" => "Deshabilitado".to_string(),
-            "prefer" => "Preferido".to_string(),
-            "require" => "Requerir".to_string(),
-            "verify-ca" => "Verificar CA".to_string(),
-            "verify-full" => "Verificar completo".to_string(),
+            "disable" => crate::i18n::tr("Deshabilitado").to_string(),
+            "prefer" => crate::i18n::tr("Preferido").to_string(),
+            "require" => crate::i18n::tr("Requerir").to_string(),
+            "verify-ca" => crate::i18n::tr("Verificar CA").to_string(),
+            "verify-full" => crate::i18n::tr("Verificar completo").to_string(),
             _ => mode.to_string(),
         },
     }
@@ -1118,31 +1107,31 @@ enum StatusKind {
 fn connection_status(ui: &mut Ui, palette: &ThemePalette, status: &StatusVisual) {
     let (title, detail, kind, title_color, detail_color) = match status {
         StatusVisual::Testing => (
-            "Probando la conexión…",
-            "Comprobando el acceso al servidor.".to_string(),
+            crate::i18n::tr("Probando la conexión…"),
+            crate::i18n::tr("Comprobando el acceso al servidor.").to_string(),
             None,
             palette.text_primary,
             palette.text_muted,
         ),
         StatusVisual::Verified(detail) => (
-            "Conexión verificada",
+            crate::i18n::tr("Conexión verificada"),
             detail.clone(),
             Some(StatusKind::Verified),
             palette.text_primary,
             palette.text_muted,
         ),
         StatusVisual::Error(detail) => (
-            "Error de conexión",
+            crate::i18n::tr("Error de conexión"),
             detail.clone(),
             Some(StatusKind::Error),
             palette.diff_del_fg,
             palette.diff_del_fg,
         ),
         StatusVisual::Unverified(version) => (
-            "Sin verificar",
+            crate::i18n::tr("Sin verificar"),
             version
                 .clone()
-                .unwrap_or_else(|| "Pulsa «Probar conexión» para comprobar el acceso.".to_string()),
+                .unwrap_or_else(|| crate::i18n::tr("Pulsa «Probar conexión» para comprobar el acceso.").to_string()),
             Some(StatusKind::Neutral),
             palette.text_secondary,
             palette.text_muted,

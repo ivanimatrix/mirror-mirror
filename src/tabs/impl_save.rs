@@ -32,10 +32,10 @@ impl App {
         self.copying = true;
         self.total = 1;
         self.progress.store(0, Ordering::Relaxed);
-        self.msg = "Guardando…".into();
+        self.msg = crate::i18n::tr("Guardando…").into();
         let ctx = ctx.clone();
         let commit_msg_for_finish = if commit_message.trim().is_empty() {
-            "Guardar archivo".to_string()
+            crate::i18n::tr("Guardar archivo").to_string()
         } else {
             commit_message
         };
@@ -51,7 +51,7 @@ impl App {
                 let mut fs = remote::connect(&file.spec)?;
                 let prev = if existed {
                     Some(fs.read(&file.rel, COPY_MAX).map_err(|e| {
-                        format!("No se pudo respaldar el archivo antes de guardar (no se guardó nada): {e}")
+                        crate::trf!("No se pudo respaldar el archivo antes de guardar (no se guardó nada): {e}", e = e)
                     })?)
                 } else {
                     None
@@ -130,7 +130,7 @@ impl App {
                     tab_id,
                     left,
                     false,
-                    "Guardar archivo".to_string(),
+                    crate::i18n::tr("Guardar archivo").to_string(),
                     ctx,
                 );
             }
@@ -205,7 +205,7 @@ impl App {
             tab_id,
             dst_left,
             true,
-            "Guardar archivo".to_string(),
+            crate::i18n::tr("Guardar archivo").to_string(),
             ctx,
         );
     }
@@ -224,7 +224,7 @@ impl App {
         self.copying = true;
         self.total = 1;
         self.progress.store(0, Ordering::Relaxed);
-        self.msg = "Restaurando…".into();
+        self.msg = crate::i18n::tr("Restaurando…").into();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let run = || -> Result<OpOutcome, String> {
@@ -241,7 +241,7 @@ impl App {
                     // El archivo no existía antes de guardar: se vuelve a borrar.
                     None => fs.remove_file(&file.rel)?,
                 }
-                fs.finish("Deshacer guardado")?;
+                fs.finish(crate::i18n::tr("Deshacer guardado"))?;
                 Ok(OpOutcome::Restored)
             };
             let _ = tx.send(run());
@@ -290,11 +290,8 @@ impl App {
         // plano únicamente la fila de la carpeta afectada.
         self.spawn_entry_refresh_for(&ps.file, ctx);
         let msg = match &commit_id {
-            Some(id) => format!(
-                "Archivo guardado (commit {}). Puedes revertirlo con «Deshacer guardado».",
-                id.chars().take(7).collect::<String>()
-            ),
-            None => "Archivo guardado. Puedes revertirlo con «Deshacer guardado».".to_string(),
+            Some(id) => crate::trf!("Archivo guardado (commit {}). Puedes revertirlo con «Deshacer guardado».", _0 = id.chars().take(7).collect::<String>()),
+            None => crate::i18n::tr("Archivo guardado. Puedes revertirlo con «Deshacer guardado».").to_string(),
         };
         self.msg = msg;
     }
@@ -319,17 +316,17 @@ impl App {
                 self.spawn_entry_refresh_for(&rec.file, ctx);
             }
         }
-        self.msg = "Guardado deshecho: el archivo volvió a su contenido anterior".into();
+        self.msg = crate::i18n::tr("Guardado deshecho: el archivo volvió a su contenido anterior").into();
     }
 
     /// Elige dos archivos cualesquiera y los abre en una pestaña.
     pub fn pick_two_files(&mut self, ctx: &egui::Context) {
         if let Some(a) = rfd::FileDialog::new()
-            .set_title("Archivo de la izquierda")
+            .set_title(crate::i18n::tr("Archivo de la izquierda"))
             .pick_file()
         {
             if let Some(b) = rfd::FileDialog::new()
-                .set_title("Archivo de la derecha")
+                .set_title(crate::i18n::tr("Archivo de la derecha"))
                 .pick_file()
             {
                 self.open_tab(local_ref(&a), local_ref(&b), ctx);

@@ -66,7 +66,7 @@ where
     if let Some(dir) = path.parent() {
         if !dir.as_os_str().is_empty() {
             fs::create_dir_all(dir)
-                .map_err(|error| format!("No se pudo crear {}: {error}", dir.display()))?;
+                .map_err(|error| crate::trf!("No se pudo crear {}: {error}", _0 = dir.display(), error = error))?;
         }
     }
     let temp = temp_sibling(path);
@@ -99,12 +99,12 @@ where
     }
     let mut file = options
         .open(temp)
-        .map_err(|error| format!("No se pudo crear el temporal {}: {error}", temp.display()))?;
-    write(&mut file).map_err(|error| format!("No se pudo escribir {}: {error}", temp.display()))?;
+        .map_err(|error| crate::trf!("No se pudo crear el temporal {}: {error}", _0 = temp.display(), error = error))?;
+    write(&mut file).map_err(|error| crate::trf!("No se pudo escribir {}: {error}", _0 = temp.display(), error = error))?;
     file.flush()
-        .map_err(|error| format!("No se pudo vaciar el búfer de {}: {error}", temp.display()))?;
+        .map_err(|error| crate::trf!("No se pudo vaciar el búfer de {}: {error}", _0 = temp.display(), error = error))?;
     file.sync_all()
-        .map_err(|error| format!("No se pudo sincronizar {}: {error}", temp.display()))?;
+        .map_err(|error| crate::trf!("No se pudo sincronizar {}: {error}", _0 = temp.display(), error = error))?;
     if private {
         restrict_permissions(temp)?;
     }
@@ -120,10 +120,11 @@ pub fn rename_atomic(temp: &Path, path: &Path) -> Result<(), String> {
     // puede fallar si el destino está abierto por otro proceso, y en ese caso
     // se informa el error sin tocar el archivo original.
     fs::rename(temp, path).map_err(|error| {
-        format!(
+        crate::trf!(
             "No se pudo reemplazar {} con {}: {error}",
-            path.display(),
-            temp.display()
+            _0 = path.display(),
+            _1 = temp.display(),
+            error = error
         )
     })
 }
@@ -137,9 +138,10 @@ pub fn discard_temp(temp: &Path) {
 fn restrict_permissions(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|error| {
-        format!(
+        crate::trf!(
             "No se pudo restringir los permisos de {}: {error}",
-            path.display()
+            _0 = path.display(),
+            error = error
         )
     })
 }

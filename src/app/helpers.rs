@@ -57,7 +57,7 @@ pub(crate) fn join_remote(base: &str, name: &str) -> String {
     if b.is_empty() {
         name.to_string()
     } else if b == "/" {
-        format!("/{name}")
+        format!("/{name}", name = name)
     } else {
         format!("{}/{}", b.trim_end_matches('/'), name)
     }
@@ -83,7 +83,7 @@ pub(crate) fn parent_remote(path: &str) -> String {
 pub(crate) fn start_browse_list(b: &mut RemoteBrowser, ctx: &egui::Context) {
     if b.host.trim().is_empty() {
         b.loading = false;
-        b.error = Some("Falta el host del servidor".into());
+        b.error = Some(crate::i18n::tr("Falta el host del servidor").into());
         return;
     }
     let info = b.conn_info(&b.path);
@@ -135,16 +135,16 @@ pub(crate) fn copy_one(
 pub(crate) fn validate_name(name: &str) -> Result<(), String> {
     let n = name.trim();
     if n.is_empty() {
-        return Err("Escribe un nombre".into());
+        return Err(crate::i18n::tr("Escribe un nombre").into());
     }
     if n == "." || n == ".." {
-        return Err("Ese nombre no es válido".into());
+        return Err(crate::i18n::tr("Ese nombre no es válido").into());
     }
     if n.contains('/') || n.contains('\\') {
-        return Err("El nombre no puede contener «/» ni «\\»".into());
+        return Err(crate::i18n::tr("El nombre no puede contener «/» ni «\\»").into());
     }
     if n.chars().any(|c| c == '\0' || c.is_control()) {
-        return Err("El nombre contiene caracteres no válidos".into());
+        return Err(crate::i18n::tr("El nombre contiene caracteres no válidos").into());
     }
     Ok(())
 }
@@ -278,7 +278,7 @@ pub(crate) fn describe_profile(p: &Profile, branch: &Option<String>) -> String {
         _ => p.path.clone(),
     };
     match branch {
-        Some(b) => format!("{base}  [rama: {b}]"),
+        Some(b) => crate::trf!("{base}  [rama: {b}]", base = base, b = b),
         None => base,
     }
 }

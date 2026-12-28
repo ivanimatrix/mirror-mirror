@@ -66,7 +66,7 @@ impl App {
             return;
         }
         let mut open = self.tools.hex_open;
-        egui::Window::new("Comparar binarios (hexadecimal)")
+        egui::Window::new(crate::i18n::tr("Comparar binarios (hexadecimal)"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -76,31 +76,31 @@ impl App {
             .show(ctx, |ui| {
                 ui.style_mut().animation_time = 0.0;
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Izquierda");
+                    ui.label(crate::i18n::tr("Izquierda"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.tools.hex.left)
                             .desired_width(360.0)
-                            .hint_text("ruta del archivo"),
+                            .hint_text(crate::i18n::tr("ruta del archivo")),
                     );
-                    if ui.button("Examinar…").clicked() {
+                    if ui.button(crate::i18n::tr("Examinar…")).clicked() {
                         if let Some(path) = rfd::FileDialog::new().pick_file() {
                             self.tools.hex.left = path.display().to_string();
                         }
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Derecha  ");
+                    ui.label(crate::i18n::tr("Derecha  "));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.tools.hex.right)
                             .desired_width(360.0)
-                            .hint_text("ruta del archivo"),
+                            .hint_text(crate::i18n::tr("ruta del archivo")),
                     );
-                    if ui.button("Examinar…").clicked() {
+                    if ui.button(crate::i18n::tr("Examinar…")).clicked() {
                         if let Some(path) = rfd::FileDialog::new().pick_file() {
                             self.tools.hex.right = path.display().to_string();
                         }
                     }
-                    if ui.button("Comparar").clicked() {
+                    if ui.button(crate::i18n::tr("Comparar")).clicked() {
                         self.tools.hex.error = None;
                         self.tools.hex.diff = None;
                         self.tools.hex.scroll_row = None;
@@ -109,7 +109,7 @@ impl App {
                             PathBuf::from(self.tools.hex.right.trim()),
                         );
                         if left.as_os_str().is_empty() || right.as_os_str().is_empty() {
-                            self.tools.hex.error = Some("Elige los dos archivos.".to_string());
+                            self.tools.hex.error = Some(crate::i18n::tr("Elige los dos archivos.").to_string());
                         } else {
                             match crate::hex_diff::HexDiff::open(&left, &right) {
                                 Ok(diff) => self.tools.hex.diff = Some(diff),
@@ -122,21 +122,16 @@ impl App {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
                 let Some(diff) = self.tools.hex.diff.as_mut() else {
-                    ui.label(RichText::new("Selecciona dos archivos y pulsa «Comparar».").weak());
+                    ui.label(RichText::new(crate::i18n::tr("Selecciona dos archivos y pulsa «Comparar».")).weak());
                     return;
                 };
                 ui.label(
-                    RichText::new(format!(
-                        "Izquierda: {} bytes · Derecha: {} bytes · {} fila(s) de 16 bytes",
-                        diff.left.size,
-                        diff.right.size,
-                        diff.row_count()
-                    ))
+                    RichText::new(crate::trf!("Izquierda: {} bytes · Derecha: {} bytes · {} fila(s) de 16 bytes", _0 = diff.left.size, _1 = diff.right.size, _2 = diff.row_count()))
                     .weak()
                     .size(10.5),
                 );
                 ui.horizontal(|ui| {
-                    if ui.button("▲ Diferencia anterior").clicked() {
+                    if ui.button(crate::i18n::tr("▲ Diferencia anterior")).clicked() {
                         match diff
                             .previous_diff(self.tools.hex.scroll_row.unwrap_or(diff.row_count()))
                         {
@@ -145,7 +140,7 @@ impl App {
                             Err(error) => self.tools.hex.error = Some(error),
                         }
                     }
-                    if ui.button("▼ Diferencia siguiente").clicked() {
+                    if ui.button(crate::i18n::tr("▼ Diferencia siguiente")).clicked() {
                         let from = self.tools.hex.scroll_row.map_or(0, |row| row + 1);
                         match diff.next_diff(from) {
                             Ok(Some(row)) => self.tools.hex.scroll_row = Some(row),
@@ -153,10 +148,10 @@ impl App {
                             Err(error) => self.tools.hex.error = Some(error),
                         }
                     }
-                    if ui.button("Contar diferencias").clicked() {
+                    if ui.button(crate::i18n::tr("Contar diferencias")).clicked() {
                         match diff.diff_rows() {
                             Ok(count) => {
-                                self.msg = format!("{count} fila(s) diferentes.");
+                                self.msg = crate::trf!("{count} fila(s) diferentes.", count = count);
                             }
                             Err(error) => self.tools.hex.error = Some(error),
                         }
@@ -165,12 +160,12 @@ impl App {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Offset    Izquierda (hex / ascii)")
+                        RichText::new(crate::i18n::tr("Offset    Izquierda (hex / ascii)"))
                             .monospace()
                             .strong(),
                     );
                     ui.separator();
-                    ui.label(RichText::new("Derecha (hex / ascii)").monospace().strong());
+                    ui.label(RichText::new(crate::i18n::tr("Derecha (hex / ascii)")).monospace().strong());
                 });
                 let row_count = diff.row_count();
                 let mut go_to = None;
@@ -289,7 +284,7 @@ impl App {
             return;
         }
         let mut open = self.tools.image_open;
-        egui::Window::new("Comparar imágenes")
+        egui::Window::new(crate::i18n::tr("Comparar imágenes"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -299,15 +294,15 @@ impl App {
             .show(ctx, |ui| {
                 ui.style_mut().animation_time = 0.0;
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Izquierda");
+                    ui.label(crate::i18n::tr("Izquierda"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.tools.image.left)
                             .desired_width(340.0)
-                            .hint_text("imagen"),
+                            .hint_text(crate::i18n::tr("imagen")),
                     );
-                    if ui.button("Examinar…").clicked() {
+                    if ui.button(crate::i18n::tr("Examinar…")).clicked() {
                         if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Imagen", &["png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff"])
+                            .add_filter(crate::i18n::tr("Imagen"), &["png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff"])
                             .pick_file()
                         {
                             self.tools.image.left = path.display().to_string();
@@ -315,21 +310,21 @@ impl App {
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Derecha  ");
+                    ui.label(crate::i18n::tr("Derecha  "));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.tools.image.right)
                             .desired_width(340.0)
-                            .hint_text("imagen"),
+                            .hint_text(crate::i18n::tr("imagen")),
                     );
-                    if ui.button("Examinar…").clicked() {
+                    if ui.button(crate::i18n::tr("Examinar…")).clicked() {
                         if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Imagen", &["png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff"])
+                            .add_filter(crate::i18n::tr("Imagen"), &["png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff"])
                             .pick_file()
                         {
                             self.tools.image.right = path.display().to_string();
                         }
                     }
-                    if ui.button("Comparar").clicked() {
+                    if ui.button(crate::i18n::tr("Comparar")).clicked() {
                         self.tools.image.error = None;
                         self.tools.image.diff = None;
                         self.tools.image.textures = None;
@@ -338,7 +333,7 @@ impl App {
                             PathBuf::from(self.tools.image.right.trim()),
                         );
                         if left.as_os_str().is_empty() || right.as_os_str().is_empty() {
-                            self.tools.image.error = Some("Elige las dos imágenes.".to_string());
+                            self.tools.image.error = Some(crate::i18n::tr("Elige las dos imágenes.").to_string());
                         } else {
                             match crate::image_diff::ImageDiff::open(&left, &right) {
                                 Ok(diff) => {
@@ -366,7 +361,7 @@ impl App {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
                 let Some(diff) = self.tools.image.diff.as_ref() else {
-                    ui.label(RichText::new("Selecciona dos imágenes y pulsa «Comparar».").weak());
+                    ui.label(RichText::new(crate::i18n::tr("Selecciona dos imágenes y pulsa «Comparar».")).weak());
                     return;
                 };
                 ui.horizontal_wrapped(|ui| {
@@ -378,18 +373,18 @@ impl App {
                         0
                     };
                     let mut new_mode = mode;
-                    ui.selectable_value(&mut new_mode, 0, "Side-by-Side");
-                    ui.selectable_value(&mut new_mode, 1, "Onion Skin");
-                    ui.selectable_value(&mut new_mode, 2, "Pixel Diff");
+                    ui.selectable_value(&mut new_mode, 0, crate::i18n::tr("Side-by-Side"));
+                    ui.selectable_value(&mut new_mode, 1, crate::i18n::tr("Onion Skin"));
+                    ui.selectable_value(&mut new_mode, 2, crate::i18n::tr("Pixel Diff"));
                     if new_mode != mode {
                         self.tools.image.overlay = new_mode == 1;
                         self.tools.image.show_diff = new_mode == 2;
                     }
                     if new_mode == 1 {
-                        ui.label("Opacidad");
+                        ui.label(crate::i18n::tr("Opacidad"));
                         ui.add(egui::Slider::new(&mut self.tools.image.opacity, 0.0..=1.0));
                     }
-                    ui.label("Zoom");
+                    ui.label(crate::i18n::tr("Zoom"));
                     ui.add(egui::Slider::new(&mut self.tools.image.zoom, 0.1..=8.0).logarithmic(true));
                 });
                 let Some(textures) = self.tools.image.textures.as_ref() else {
@@ -470,7 +465,7 @@ impl App {
                         } else {
                             ui.horizontal_top(|ui| {
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("Izquierda").strong().size(10.5));
+                                    ui.label(RichText::new(crate::i18n::tr("Izquierda")).strong().size(10.5));
                                     let (rect, _) =
                                         ui.allocate_exact_size(size, egui::Sense::hover());
                                     checker(ui.painter(), rect);
@@ -479,7 +474,7 @@ impl App {
                                 });
                                 ui.add_space(8.0);
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("Derecha").strong().size(10.5));
+                                    ui.label(RichText::new(crate::i18n::tr("Derecha")).strong().size(10.5));
                                     let (rect, _) =
                                         ui.allocate_exact_size(size, egui::Sense::hover());
                                     checker(ui.painter(), rect);
@@ -495,17 +490,7 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(8.0, 4.0))
                     .show(ui, |ui| {
                         ui.label(
-                            RichText::new(format!(
-                                "Izquierda {}x{} ({}) · Derecha {}x{} ({}) · {} píxeles diferentes ({:.2} %)",
-                                diff.left_meta.width,
-                                diff.left_meta.height,
-                                diff.left_meta.color,
-                                diff.right_meta.width,
-                                diff.right_meta.height,
-                                diff.right_meta.color,
-                                diff.different_pixels,
-                                diff.difference_ratio() * 100.0
-                            ))
+                            RichText::new(crate::trf!("Izquierda {}x{} ({}) · Derecha {}x{} ({}) · {} píxeles diferentes ({:.2} %)", _0 = diff.left_meta.width, _1 = diff.left_meta.height, _2 = diff.left_meta.color, _3 = diff.right_meta.width, _4 = diff.right_meta.height, _5 = diff.right_meta.color, _6 = diff.different_pixels, _7 = format!("{:.2}", diff.difference_ratio() * 100.0)))
                             .size(10.5)
                             .color(palette.text_secondary),
                         );

@@ -50,8 +50,10 @@ impl ImageDiff {
         let height = left_image.height().max(right_image.height());
         let total_pixels = u64::from(width) * u64::from(height);
         if total_pixels > MAX_PIXELS {
-            return Err(format!(
-                "Las imágenes ocupan {total_pixels} píxeles; el límite es {MAX_PIXELS}. Reduce su tamaño para compararlas."
+            return Err(crate::trf!(
+                "Las imágenes ocupan {} píxeles; el límite es {}. Reduce su tamaño para compararlas.",
+                _0 = total_pixels,
+                _1 = MAX_PIXELS
             ));
         }
         let left_meta = meta(left, &left_image);
@@ -126,7 +128,7 @@ impl ImageDiff {
 
 fn load(path: &Path) -> Result<DynamicImage, String> {
     let mut reader = ImageReader::open(path)
-        .map_err(|error| format!("No se pudo abrir {}: {error}", path.display()))?;
+        .map_err(|error| crate::trf!("No se pudo abrir {}: {error}", _0 = path.display(), error = error))?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
@@ -135,13 +137,14 @@ fn load(path: &Path) -> Result<DynamicImage, String> {
     let format = reader.format();
     let image = reader
         .decode()
-        .map_err(|error| format!("No se pudo decodificar {}: {error}", path.display()))?;
+        .map_err(|error| crate::trf!("No se pudo decodificar {}: {error}", _0 = path.display(), error = error))?;
     if u64::from(image.width()) * u64::from(image.height()) > MAX_PIXELS {
-        return Err(format!(
-            "{} supera el límite de {MAX_PIXELS} píxeles ({}x{})",
-            path.display(),
-            image.width(),
-            image.height()
+        return Err(crate::trf!(
+            "{} supera el límite de {} píxeles ({}x{})",
+            _0 = path.display(),
+            _1 = MAX_PIXELS,
+            _2 = image.width(),
+            _3 = image.height()
         ));
     }
     let _ = format;

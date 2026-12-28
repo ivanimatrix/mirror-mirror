@@ -167,17 +167,17 @@ pub fn paint_diff_with_font(
     // Controles de la pestaña de archivo: selector segmentado y toggles *pill*.
     ui.horizontal_wrapped(|ui| {
         ui.label(
-            egui::RichText::new("View:")
+            egui::RichText::new(crate::i18n::tr("View:"))
                 .size(11.5)
                 .color(palette.text_muted),
         );
         if diff_pill(
             ui,
             &palette,
-            "Side-by-Side",
+            crate::i18n::tr("Side-by-Side"),
             matches!(d.view_mode, DiffViewMode::SideBySide),
         )
-        .on_hover_text("Dos paneles alineados, con conectores entre bloques")
+        .on_hover_text(crate::i18n::tr("Dos paneles alineados, con conectores entre bloques"))
         .clicked()
         {
             d.view_mode = DiffViewMode::SideBySide;
@@ -185,10 +185,10 @@ pub fn paint_diff_with_font(
         if diff_pill(
             ui,
             &palette,
-            "Unified",
+            crate::i18n::tr("Unified"),
             matches!(d.view_mode, DiffViewMode::Unified),
         )
-        .on_hover_text("Una sola columna con doble numeración L/R y líneas -/+")
+        .on_hover_text(crate::i18n::tr("Una sola columna con doble numeración L/R y líneas -/+"))
         .clicked()
         {
             d.view_mode = DiffViewMode::Unified;
@@ -196,17 +196,17 @@ pub fn paint_diff_with_font(
         if diff_pill(
             ui,
             &palette,
-            "Inline",
+            crate::i18n::tr("Inline"),
             matches!(d.view_mode, DiffViewMode::Inline),
         )
-        .on_hover_text("Una sola columna compacta: solo diferencias, con contexto plegable")
+        .on_hover_text(crate::i18n::tr("Una sola columna compacta: solo diferencias, con contexto plegable"))
         .clicked()
         {
             d.view_mode = DiffViewMode::Inline;
         }
         ui.separator();
-        if diff_pill(ui, &palette, "Fold Unchanged", d.fold_unchanged)
-            .on_hover_text("Colapsa los tramos largos de líneas idénticas")
+        if diff_pill(ui, &palette, crate::i18n::tr("Fold Unchanged"), d.fold_unchanged)
+            .on_hover_text(crate::i18n::tr("Colapsa los tramos largos de líneas idénticas"))
             .clicked()
         {
             d.fold_unchanged = !d.fold_unchanged;
@@ -214,14 +214,14 @@ pub fn paint_diff_with_font(
                 d.expanded_folds.clear();
             }
         }
-        if diff_pill(ui, &palette, "Show Whitespace", d.show_whitespace)
-            .on_hover_text("Muestra puntos en los espacios y flechas en las tabulaciones")
+        if diff_pill(ui, &palette, crate::i18n::tr("Show Whitespace"), d.show_whitespace)
+            .on_hover_text(crate::i18n::tr("Muestra puntos en los espacios y flechas en las tabulaciones"))
             .clicked()
         {
             d.show_whitespace = !d.show_whitespace;
         }
-        if diff_pill(ui, &palette, "Detect Moved", d.detect_moved)
-            .on_hover_text("Detecta bloques de líneas trasladados de sitio")
+        if diff_pill(ui, &palette, crate::i18n::tr("Detect Moved"), d.detect_moved)
+            .on_hover_text(crate::i18n::tr("Detecta bloques de líneas trasladados de sitio"))
             .clicked()
         {
             d.detect_moved = !d.detect_moved;
@@ -239,12 +239,12 @@ pub fn paint_diff_with_font(
         if diff_pill(
             ui,
             &palette,
-            &format!("Alg: {}", d.algorithm.label()),
+            &crate::trf!("Alg: {}", _0 = d.algorithm.label()),
             false,
         )
-        .on_hover_text(format!(
+        .on_hover_text(crate::trf!(
             "Algoritmo de comparación de líneas. Clic para cambiar a {}.",
-            next_alg.label()
+            _0 = next_alg.label()
         ))
         .clicked()
         {
@@ -258,7 +258,7 @@ pub fn paint_diff_with_font(
         if d.diff_pending() {
             ui.add(egui::Spinner::new().size(12.0));
             ui.label(
-                egui::RichText::new("Comparando…")
+                egui::RichText::new(crate::i18n::tr("Comparando…"))
                     .size(11.5)
                     .color(palette.text_muted),
             );
@@ -775,11 +775,11 @@ pub fn paint_diff_with_font(
                                 // derecha. Destino (solo derecha): vino de la izquierda.
                                 let approx = if row.moved_fuzzy { "≈ " } else { "" };
                                 let label = if row.l.is_some() && row.r.is_none() {
-                                    format!("{approx}[Moved to L{peer} ↘]")
+                                    crate::trf!("{approx}[Moved to L{peer} ↘]", approx = approx, peer = peer)
                                 } else if row.r.is_some() && row.l.is_none() {
-                                    format!("{approx}[Moved from L{peer} ↖]")
+                                    crate::trf!("{approx}[Moved from L{peer} ↖]", approx = approx, peer = peer)
                                 } else {
-                                    format!("{approx}[Moved L{peer} ⇄]")
+                                    crate::trf!("{approx}[Moved L{peer} ⇄]", approx = approx, peer = peer)
                                 };
                                 let br = Rect::from_min_size(
                                     pos2(rect.right() - 118.0, rect.top() + 2.0),
@@ -887,9 +887,9 @@ pub fn paint_diff_with_font(
                                         palette.accent_text,
                                     );
                                     let tip = if active_left {
-                                        "Pasar la selección a la derecha"
+                                        crate::i18n::tr("Pasar la selección a la derecha")
                                     } else {
-                                        "Pasar la selección a la izquierda"
+                                        crate::i18n::tr("Pasar la selección a la izquierda")
                                     };
                                     if bresp
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1147,7 +1147,7 @@ pub fn paint_diff_with_font(
                             if ui
                                 .add_enabled(
                                     has && can_r,
-                                    egui::Button::new("Pasar selección a la derecha"),
+                                    egui::Button::new(crate::i18n::tr("Pasar selección a la derecha")),
                                 )
                                 .clicked()
                             {
@@ -1157,7 +1157,7 @@ pub fn paint_diff_with_font(
                             if ui
                                 .add_enabled(
                                     has && can_l,
-                                    egui::Button::new("Pasar selección a la izquierda"),
+                                    egui::Button::new(crate::i18n::tr("Pasar selección a la izquierda")),
                                 )
                                 .clicked()
                             {
@@ -1242,7 +1242,7 @@ pub fn paint_diff_with_font(
                                         false,
                                         Icon::ArrowL,
                                         can_l,
-                                        "Pasar este bloque a la izquierda",
+                                        crate::i18n::tr("Pasar este bloque a la izquierda"),
                                     ),
                                     (
                                         Rect::from_center_size(
@@ -1252,7 +1252,7 @@ pub fn paint_diff_with_font(
                                         true,
                                         Icon::ArrowR,
                                         can_r,
-                                        "Pasar este bloque a la derecha",
+                                        crate::i18n::tr("Pasar este bloque a la derecha"),
                                     ),
                                 ];
                                 for (r, to_right, glyph, enabled, tip) in btns {
@@ -1751,9 +1751,9 @@ fn paint_column(
                                 p.text(
                                     rect.center(),
                                     Align2::CENTER_CENTER,
-                                    format!(
+                                    crate::trf!(
                                         "⋯ {} líneas ocultas (clic para mostrar) ⋯",
-                                        end - start
+                                        _0 = end - start
                                     ),
                                     FontId::proportional(11.5),
                                     palette.text_muted,
@@ -2051,11 +2051,11 @@ fn paint_column(
                             if let Some(peer) = r.moved_peer_line {
                                 let approx = if r.moved_fuzzy { "≈ " } else { "" };
                                 let label = if r.l.is_some() && r.r.is_none() {
-                                    format!("{approx}[Moved to L{peer} ↘]")
+                                    crate::trf!("{approx}[Moved to L{peer} ↘]", approx = approx, peer = peer)
                                 } else if r.r.is_some() && r.l.is_none() {
-                                    format!("{approx}[Moved from L{peer} ↖]")
+                                    crate::trf!("{approx}[Moved from L{peer} ↖]", approx = approx, peer = peer)
                                 } else {
-                                    format!("{approx}[Moved L{peer} ⇄]")
+                                    crate::trf!("{approx}[Moved L{peer} ⇄]", approx = approx, peer = peer)
                                 };
                                 let br = Rect::from_min_size(
                                     pos2(rect.right() - 152.0, rect.top() + 2.0),
@@ -2103,7 +2103,7 @@ fn paint_column(
                                         false,
                                         Icon::ArrowL,
                                         can_l,
-                                        "Pasar este bloque a la izquierda",
+                                        crate::i18n::tr("Pasar este bloque a la izquierda"),
                                     ),
                                     (
                                         Rect::from_center_size(
@@ -2113,7 +2113,7 @@ fn paint_column(
                                         true,
                                         Icon::ArrowR,
                                         can_r,
-                                        "Pasar este bloque a la derecha",
+                                        crate::i18n::tr("Pasar este bloque a la derecha"),
                                     ),
                                 ];
                                 for (br, to_right, glyph, enabled, tip) in btns {
@@ -2247,7 +2247,7 @@ fn paint_column(
                             if ui
                                 .add_enabled(
                                     has && can_r,
-                                    egui::Button::new("Pasar selección a la derecha"),
+                                    egui::Button::new(crate::i18n::tr("Pasar selección a la derecha")),
                                 )
                                 .clicked()
                             {
@@ -2257,7 +2257,7 @@ fn paint_column(
                             if ui
                                 .add_enabled(
                                     has && can_l,
-                                    egui::Button::new("Pasar selección a la izquierda"),
+                                    egui::Button::new(crate::i18n::tr("Pasar selección a la izquierda")),
                                 )
                                 .clicked()
                             {

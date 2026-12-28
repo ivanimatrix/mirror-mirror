@@ -30,10 +30,7 @@ impl App {
             self.msg = n;
         }
         if needs_pw {
-            self.msg = format!(
-                "Sitio «{}» cargado: escribe la contraseña y pulsa Refrescar en la barra de ruta",
-                site.name
-            );
+            self.msg = crate::trf!("Sitio «{}» cargado: escribe la contraseña y pulsa Refrescar en la barra de ruta", _0 = site.name);
             return;
         }
         if self.maybe_autocompare(ctx) {
@@ -70,15 +67,15 @@ impl App {
         };
         let name = ed.name.trim().to_string();
         if name.is_empty() {
-            ed.error = Some("Escribe un nombre para el sitio".into());
+            ed.error = Some(crate::i18n::tr("Escribe un nombre para el sitio").into());
             return;
         }
         if ed.cfg.host.trim().is_empty() {
-            ed.error = Some("Falta el host".into());
+            ed.error = Some(crate::i18n::tr("Falta el host").into());
             return;
         }
         if ed.cfg.port.trim().parse::<u16>().is_err() {
-            ed.error = Some("El puerto no es válido".into());
+            ed.error = Some(crate::i18n::tr("El puerto no es válido").into());
             return;
         }
         if self
@@ -87,7 +84,7 @@ impl App {
             .enumerate()
             .any(|(i, s)| s.name == name && Some(i) != ed.index)
         {
-            ed.error = Some("Ya existe un sitio con ese nombre".into());
+            ed.error = Some(crate::i18n::tr("Ya existe un sitio con ese nombre").into());
             return;
         }
 
@@ -108,10 +105,7 @@ impl App {
                 Some(sec) if !sec.is_empty() => {
                     if let Err(e) = profiles::store_secret(&key, sec) {
                         remember = false;
-                        warnings.push(format!(
-                            "la contraseña no se guardó en {} ({e})",
-                            profiles::keyring_backend()
-                        ));
+                        warnings.push(crate::trf!("la contraseña no se guardó en {} ({e})", _0 = profiles::keyring_backend(), e = e));
                     }
                 }
                 _ => {
@@ -129,7 +123,7 @@ impl App {
                         }
                         None => {
                             remember = false;
-                            warnings.push("escribe la contraseña para poder guardarla".into());
+                            warnings.push(crate::i18n::tr("escribe la contraseña para poder guardarla").into());
                         }
                     }
                 }
@@ -151,9 +145,9 @@ impl App {
         self.sites.sort_by_key(|s| s.name.to_lowercase());
         self.site_editor = None;
         self.msg = match profiles::save_sites(&self.sites) {
-            Ok(()) if warnings.is_empty() => format!("Sitio «{name}» guardado"),
-            Ok(()) => format!("Sitio «{name}» guardado. Aviso: {}", warnings.join("; ")),
-            Err(e) => format!("No se pudo guardar el sitio: {e}"),
+            Ok(()) if warnings.is_empty() => crate::trf!("Sitio «{name}» guardado", name = name),
+            Ok(()) => crate::trf!("Sitio «{name}» guardado. Aviso: {}", name = name, _0 = warnings.join("; ")),
+            Err(e) => crate::trf!("No se pudo guardar el sitio: {e}", e = e),
         };
     }
 
@@ -165,8 +159,8 @@ impl App {
         let _ = profiles::delete_secret(&crate::vault::site_key(&name));
         self.sites.remove(i);
         self.msg = match profiles::save_sites(&self.sites) {
-            Ok(()) => format!("Sitio «{name}» borrado"),
-            Err(e) => format!("No se pudo actualizar los sitios: {e}"),
+            Ok(()) => crate::trf!("Sitio «{name}» borrado", name = name),
+            Err(e) => crate::trf!("No se pudo actualizar los sitios: {e}", e = e),
         };
     }
 
@@ -187,7 +181,7 @@ impl App {
         let ed = self.session_editor.as_mut()?;
         let name = ed.name.trim().to_string();
         if name.is_empty() {
-            ed.error = Some("Escribe un nombre para la sesión".into());
+            ed.error = Some(crate::i18n::tr("Escribe un nombre para la sesión").into());
             return None;
         }
         if self
@@ -196,11 +190,11 @@ impl App {
             .enumerate()
             .any(|(i, s)| s.name == name && Some(i) != ed.index)
         {
-            ed.error = Some("Ya existe una sesión con ese nombre".into());
+            ed.error = Some(crate::i18n::tr("Ya existe una sesión con ese nombre").into());
             return None;
         }
         if !Self::is_filled(&self.cfg_l) || !Self::is_filled(&self.cfg_r) {
-            ed.error = Some("Completa los dos lados antes de guardar la sesión".into());
+            ed.error = Some(crate::i18n::tr("Completa los dos lados antes de guardar la sesión").into());
             return None;
         }
         Some((ed.index, name))
@@ -221,9 +215,9 @@ impl App {
         self.sessions.sort_by_key(|s| s.name.to_lowercase());
         self.session_editor = None;
         self.msg = match profiles::save_sessions(&self.sessions) {
-            Ok(()) if warnings.is_empty() => format!("Sesión «{name}» guardada"),
-            Ok(()) => format!("Sesión «{name}» guardada. Aviso: {}", warnings.join("; ")),
-            Err(e) => format!("No se pudo guardar la sesión: {e}"),
+            Ok(()) if warnings.is_empty() => crate::trf!("Sesión «{name}» guardada", name = name),
+            Ok(()) => crate::trf!("Sesión «{name}» guardada. Aviso: {}", name = name, _0 = warnings.join("; ")),
+            Err(e) => crate::trf!("No se pudo guardar la sesión: {e}", e = e),
         };
     }
 
@@ -237,8 +231,8 @@ impl App {
         }
         self.sessions.remove(i);
         self.msg = match profiles::save_sessions(&self.sessions) {
-            Ok(()) => format!("Sesión «{name}» borrada"),
-            Err(e) => format!("No se pudo actualizar las sesiones: {e}"),
+            Ok(()) => crate::trf!("Sesión «{name}» borrada", name = name),
+            Err(e) => crate::trf!("No se pudo actualizar las sesiones: {e}", e = e),
         };
     }
 }

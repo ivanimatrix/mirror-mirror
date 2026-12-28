@@ -17,19 +17,19 @@ impl App {
         let target = match p.act {
             ManageAct::Delete => {
                 if p.rel.as_os_str().is_empty() {
-                    return Err("No se puede borrar la carpeta raíz".into());
+                    return Err(crate::i18n::tr("No se puede borrar la carpeta raíz").into());
                 }
                 p.rel.clone()
             }
             ManageAct::Rename => {
                 if p.rel.as_os_str().is_empty() {
-                    return Err("No se puede renombrar la carpeta raíz".into());
+                    return Err(crate::i18n::tr("No se puede renombrar la carpeta raíz").into());
                 }
                 validate_name(&p.name)?;
                 let parent = p.rel.parent().unwrap_or_else(|| Path::new(""));
                 let target = parent.join(p.name.trim());
                 if target == p.rel {
-                    return Err("El nombre es el mismo".into());
+                    return Err(crate::i18n::tr("El nombre es el mismo").into());
                 }
                 target
             }
@@ -48,7 +48,7 @@ impl App {
                     }
             });
             if exists {
-                return Err(format!("Ya existe «{}» en este lado", target.display()));
+                return Err(crate::trf!("Ya existe «{}» en este lado", _0 = target.display()));
             }
         }
         if matches!(p.act, ManageAct::Rename | ManageAct::Delete) {
@@ -61,7 +61,7 @@ impl App {
                     }
             });
             if !exists {
-                return Err("Ese elemento no existe en este lado".into());
+                return Err(crate::i18n::tr("Ese elemento no existe en este lado").into());
             }
         }
         Ok(target)
@@ -69,7 +69,7 @@ impl App {
 
     pub(crate) fn start_manage(&mut self, p: ManagePrompt, target: PathBuf, ctx: &egui::Context) {
         if self.busy() {
-            self.msg = "Hay otra operación en curso".into();
+            self.msg = crate::i18n::tr("Hay otra operación en curso").into();
             return;
         }
         let spec = if p.left {
@@ -81,7 +81,7 @@ impl App {
             return;
         };
         if !spec.writable() {
-            self.msg = "Ese lado es una rama de git en solo lectura".into();
+            self.msg = crate::i18n::tr("Ese lado es una rama de git en solo lectura").into();
             return;
         }
         let (tx, rx) = channel();
@@ -91,13 +91,13 @@ impl App {
         self.total = 1;
         self.progress.store(0, Ordering::Relaxed);
         self.msg = match p.act {
-            ManageAct::NewDir => "Creando carpeta…",
-            ManageAct::NewFile => "Creando archivo…",
-            ManageAct::Rename => "Renombrando…",
-            ManageAct::Delete => "Borrando…",
+            ManageAct::NewDir => crate::i18n::tr("Creando carpeta…"),
+            ManageAct::NewFile => crate::i18n::tr("Creando archivo…"),
+            ManageAct::Rename => crate::i18n::tr("Renombrando…"),
+            ManageAct::Delete => crate::i18n::tr("Borrando…"),
         }
         .into();
-        let side = if p.left { "izquierda" } else { "derecha" };
+        let side = if p.left { crate::i18n::tr("izquierda") } else { crate::i18n::tr("derecha") };
         let rel = p.rel.clone();
         let is_dir = p.is_dir;
         let act = p.act;
@@ -130,19 +130,19 @@ impl App {
                     }
                 }
                 let commit_msg = match act {
-                    ManageAct::NewDir => "Crear carpeta",
-                    ManageAct::NewFile => "Crear archivo",
-                    ManageAct::Rename => "Renombrar",
-                    ManageAct::Delete => "Borrar",
+                    ManageAct::NewDir => crate::i18n::tr("Crear carpeta"),
+                    ManageAct::NewFile => crate::i18n::tr("Crear archivo"),
+                    ManageAct::Rename => crate::i18n::tr("Renombrar"),
+                    ManageAct::Delete => crate::i18n::tr("Borrar"),
                 };
                 fs.finish(commit_msg)?;
                 let what = match act {
-                    ManageAct::NewDir => "Carpeta creada",
-                    ManageAct::NewFile => "Archivo creado",
-                    ManageAct::Rename => "Renombrado",
-                    ManageAct::Delete => "Borrado",
+                    ManageAct::NewDir => crate::i18n::tr("Carpeta creada"),
+                    ManageAct::NewFile => crate::i18n::tr("Archivo creado"),
+                    ManageAct::Rename => crate::i18n::tr("Renombrado"),
+                    ManageAct::Delete => crate::i18n::tr("Borrado"),
                 };
-                Ok(OpOutcome::Managed(format!("{what} en la {side}: {shown}")))
+                Ok(OpOutcome::Managed(crate::trf!("{what} en la {side}: {shown}", what = what, side = side, shown = shown)))
             };
             let _ = tx.send(run());
             ctx.request_repaint();
@@ -155,12 +155,12 @@ impl App {
         };
         let (mut go, mut cancel) = (false, false);
         let title = match p.act {
-            ManageAct::NewDir => "Nueva carpeta",
-            ManageAct::NewFile => "Nuevo archivo",
-            ManageAct::Rename => "Renombrar",
-            ManageAct::Delete => "Borrar",
+            ManageAct::NewDir => crate::i18n::tr("Nueva carpeta"),
+            ManageAct::NewFile => crate::i18n::tr("Nuevo archivo"),
+            ManageAct::Rename => crate::i18n::tr("Renombrar"),
+            ManageAct::Delete => crate::i18n::tr("Borrar"),
         };
-        let side = if p.left { "izquierda" } else { "derecha" };
+        let side = if p.left { crate::i18n::tr("izquierda") } else { crate::i18n::tr("derecha") };
         egui::Window::new(title)
             .collapsible(false)
             .fixed_size([480.0, 240.0])
@@ -171,12 +171,12 @@ impl App {
                 ui.set_max_width(460.0);
                 match p.act {
                     ManageAct::Delete => {
-                        ui.label(format!("Se va a borrar de la {side}:"));
+                        ui.label(crate::trf!("Se va a borrar de la {side}:", side = side));
                         ui.label(RichText::new(p.rel.display().to_string()).monospace());
                         let warning = if p.is_dir {
-                            "Se borrarán también todos los archivos y carpetas que contiene. Esta acción no se puede deshacer."
+                            crate::i18n::tr("Se borrarán también todos los archivos y carpetas que contiene. Esta acción no se puede deshacer.")
                         } else {
-                            "Esta acción no se puede deshacer."
+                            crate::i18n::tr("Esta acción no se puede deshacer.")
                         };
                         ui.label(RichText::new(warning).color(warn_color(ui.visuals().dark_mode)).size(12.5));
                     }
@@ -186,10 +186,10 @@ impl App {
                         } else {
                             p.rel.display().to_string()
                         };
-                        let where_ = if parent.is_empty() { "(raíz)".to_string() } else { parent };
-                        ui.label(format!("Lado {side}. Ubicación: {where_}"));
+                        let where_ = if parent.is_empty() { crate::i18n::tr("(raíz)").to_string() } else { parent };
+                        ui.label(crate::trf!("Lado {side}. Ubicación: {where_}", side = side, where_ = where_));
                         ui.add_space(4.0);
-                        ui.label("Nombre:");
+                        ui.label(crate::i18n::tr("Nombre:"));
                         let resp = ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(400.0));
                         if p.focus {
                             resp.request_focus();
@@ -207,9 +207,9 @@ impl App {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let label = match p.act {
-                        ManageAct::Delete => "Borrar",
-                        ManageAct::Rename => "Renombrar",
-                        _ => "Crear",
+                        ManageAct::Delete => crate::i18n::tr("Borrar"),
+                        ManageAct::Rename => crate::i18n::tr("Renombrar"),
+                        _ => crate::i18n::tr("Crear"),
                     };
                     let button = if p.act == ManageAct::Delete {
                         egui::Button::new(RichText::new(label).color(Color32::from_rgb(230, 90, 90)))
@@ -219,7 +219,7 @@ impl App {
                     if ui.add(button).clicked() {
                         go = true;
                     }
-                    if ui.button("Cancelar").clicked() {
+                    if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                         cancel = true;
                     }
                 });
@@ -251,15 +251,15 @@ impl App {
         let exists_l = p.items.iter().any(|i| i.in_left);
         let exists_r = p.items.iter().any(|i| i.in_right);
         let target = match (p.left, p.right) {
-            (true, true) => "ambos lados",
-            (true, false) => "el lado izquierdo",
-            (false, true) => "el lado derecho",
-            (false, false) => "ningún lado",
+            (true, true) => crate::i18n::tr("ambos lados"),
+            (true, false) => crate::i18n::tr("el lado izquierdo"),
+            (false, true) => crate::i18n::tr("el lado derecho"),
+            (false, false) => crate::i18n::tr("ningún lado"),
         };
 
         let mut close = false;
         let mut go = false;
-        egui::Window::new("Borrar selección")
+        egui::Window::new(crate::i18n::tr("Borrar selección"))
             .collapsible(false)
             .fixed_size([480.0, 380.0])
             .vscroll(true)
@@ -268,10 +268,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_min_width(460.0);
                 ui.label(
-                    RichText::new(format!(
-                        "Se borrarán {} elemento(s) de {target}.",
-                        p.items.len()
-                    ))
+                    RichText::new(crate::trf!("Se borrarán {} elemento(s) de {target}.", _0 = p.items.len(), target = target))
                     .strong(),
                 );
                 ui.add_space(4.0);
@@ -281,7 +278,7 @@ impl App {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         for it in p.items.iter().take(300) {
-                            let suffix = if it.is_dir { " (carpeta)" } else { "" };
+                            let suffix = if it.is_dir { crate::i18n::tr(" (carpeta)") } else { "" };
                             ui.label(
                                 RichText::new(format!("{}{}", it.rel.display(), suffix))
                                     .monospace()
@@ -290,7 +287,7 @@ impl App {
                         }
                         if p.items.len() > 300 {
                             ui.label(
-                                RichText::new(format!("… y {} más", p.items.len() - 300)).weak(),
+                                RichText::new(crate::trf!("… y {} más", _0 = p.items.len() - 300)).weak(),
                             );
                         }
                     });
@@ -299,14 +296,14 @@ impl App {
                     i.is_dir && ((p.left && i.in_left) || (p.right && i.in_right))
                 });
                 let warning = if deleting_dir {
-                    "Las carpetas se borran con todo su contenido. Esta acción no se puede deshacer."
+                    crate::i18n::tr("Las carpetas se borran con todo su contenido. Esta acción no se puede deshacer.")
                 } else {
-                    "Esta acción no se puede deshacer."
+                    crate::i18n::tr("Esta acción no se puede deshacer.")
                 };
                 ui.label(RichText::new(warning).color(warn_color(ui.visuals().dark_mode)).size(12.5));
                 if !p.left && !p.right {
                     ui.label(
-                        RichText::new("No hay ningún lado escribible con elementos seleccionados.")
+                        RichText::new(crate::i18n::tr("No hay ningún lado escribible con elementos seleccionados."))
                             .color(warn_color(ui.visuals().dark_mode))
                             .size(12.5),
                     );
@@ -318,7 +315,7 @@ impl App {
                 ui.horizontal(|ui| {
                     let valid = (p.left && exists_l) || (p.right && exists_r);
                     let button =
-                        egui::Button::new(RichText::new("Borrar").color(Color32::from_rgb(230, 90, 90)));
+                        egui::Button::new(RichText::new(crate::i18n::tr("Borrar")).color(Color32::from_rgb(230, 90, 90)));
                     let btn = ui.add_enabled(valid, button);
                     #[cfg(test)]
                     {
@@ -327,7 +324,7 @@ impl App {
                     if btn.clicked() {
                         go = true;
                     }
-                    if ui.button("Cancelar").clicked() {
+                    if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                         close = true;
                     }
                 });
@@ -346,7 +343,7 @@ impl App {
     /// Ejecuta el borrado por lotes en segundo plano.
     pub(crate) fn start_batch_delete(&mut self, p: DeletePrompt, ctx: &egui::Context) {
         if self.busy() {
-            self.msg = "Hay otra operación en curso".into();
+            self.msg = crate::i18n::tr("Hay otra operación en curso").into();
             return;
         }
         // Puede ocurrir en el modo árbol, antes de haber comparado: los
@@ -356,7 +353,7 @@ impl App {
         let do_l = p.left && spec_l.as_ref().is_some_and(|s| s.writable());
         let do_r = p.right && spec_r.as_ref().is_some_and(|s| s.writable());
         if !do_l && !do_r {
-            self.msg = "No hay ningún lado escribible seleccionado".into();
+            self.msg = crate::i18n::tr("No hay ningún lado escribible seleccionado").into();
             return;
         }
         let (spec_l, spec_r) = (
@@ -370,18 +367,18 @@ impl App {
         self.copying = true;
         self.total = p.items.len();
         self.progress.store(0, Ordering::Relaxed);
-        self.msg = "Borrando…".into();
+        self.msg = crate::i18n::tr("Borrando…").into();
         let progress = self.progress.clone();
         let ctx = ctx.clone();
 
         std::thread::spawn(move || {
             let run = || -> Result<OpOutcome, String> {
                 let mut left_fs = match &spec_l {
-                    Some(s) => Some(remote::connect(s).map_err(|e| format!("Izquierda: {e}"))?),
+                    Some(s) => Some(remote::connect(s).map_err(|e| crate::trf!("Izquierda: {e}", e = e))?),
                     None => None,
                 };
                 let mut right_fs = match &spec_r {
-                    Some(s) => Some(remote::connect(s).map_err(|e| format!("Derecha: {e}"))?),
+                    Some(s) => Some(remote::connect(s).map_err(|e| crate::trf!("Derecha: {e}", e = e))?),
                     None => None,
                 };
                 let mut files = 0usize;
@@ -400,7 +397,7 @@ impl App {
                                 Ok(()) if it.is_dir => dirs += 1,
                                 Ok(()) => files += 1,
                                 Err(e) if errors.len() < 20 => {
-                                    errors.push(format!("izquierda: {}: {e}", it.rel.display()))
+                                    errors.push(crate::trf!("izquierda: {}: {e}", _0 = it.rel.display(), e = e))
                                 }
                                 Err(_) => {}
                             }
@@ -417,7 +414,7 @@ impl App {
                                 Ok(()) if it.is_dir => dirs += 1,
                                 Ok(()) => files += 1,
                                 Err(e) if errors.len() < 20 => {
-                                    errors.push(format!("derecha: {}: {e}", it.rel.display()))
+                                    errors.push(crate::trf!("derecha: {}: {e}", _0 = it.rel.display(), e = e))
                                 }
                                 Err(_) => {}
                             }
@@ -428,20 +425,16 @@ impl App {
                 }
 
                 if let Some(fs) = left_fs.as_mut() {
-                    fs.finish("Borrar por lotes")?;
+                    fs.finish(crate::i18n::tr("Borrar por lotes"))?;
                 }
                 if let Some(fs) = right_fs.as_mut() {
-                    fs.finish("Borrar por lotes")?;
+                    fs.finish(crate::i18n::tr("Borrar por lotes"))?;
                 }
 
                 let summary = if errors.is_empty() {
-                    format!("Borrado: {files} archivos, {dirs} carpetas")
+                    crate::trf!("Borrado: {files} archivos, {dirs} carpetas", files = files, dirs = dirs)
                 } else {
-                    format!(
-                        "Borrado con {} errores (primero: {})",
-                        errors.len(),
-                        errors[0]
-                    )
+                    crate::trf!("Borrado con {} errores (primero: {})", _0 = errors.len(), _1 = errors[0])
                 };
                 Ok(OpOutcome::Managed(summary))
             };

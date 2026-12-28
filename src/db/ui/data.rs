@@ -39,12 +39,12 @@ impl DbUiState {
         if self.left.meta.is_none() || self.right.meta.is_none() {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
-                ui.label("Compara primero los esquemas para poder comparar los datos.");
+                ui.label(crate::i18n::tr("Compara primero los esquemas para poder comparar los datos."));
             });
             return;
         }
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Dirección").size(11.0));
+            ui.label(RichText::new(crate::i18n::tr("Dirección")).size(11.0));
             egui::ComboBox::from_id_salt("db-sync-direction")
                 .selected_text(self.direction.label())
                 .show_ui(ui, |ui| {
@@ -63,13 +63,13 @@ impl DbUiState {
             ui.add(
                 egui::TextEdit::singleline(&mut self.manual_key)
                     .desired_width(190.0)
-                    .hint_text("Clave manual (col1, col2)"),
+                    .hint_text(crate::i18n::tr("Clave manual (col1, col2)")),
             )
             .on_hover_text(
-                "Solo se usa si la tabla no tiene PRIMARY KEY ni una clave UNIQUE NOT NULL.",
+                crate::i18n::tr("Solo se usa si la tabla no tiene PRIMARY KEY ni una clave UNIQUE NOT NULL."),
             );
             ui.separator();
-            ui.label(RichText::new("Sin clave").size(11.0));
+            ui.label(RichText::new(crate::i18n::tr("Sin clave")).size(11.0));
             egui::ComboBox::from_id_salt("db-keyless-mode")
                 .selected_text(self.keyless_mode.label())
                 .show_ui(ui, |ui| {
@@ -77,9 +77,9 @@ impl DbUiState {
                         ui.selectable_value(&mut self.keyless_mode, mode, mode.label())
                             .on_hover_text(match mode {
                                 KeylessMode::Exact =>
-                                    "Compara el multiconjunto completo usando disco; trata duplicados con exactitud.",
+                                    crate::i18n::tr("Compara el multiconjunto completo usando disco; trata duplicados con exactitud."),
                                 KeylessMode::Checksum =>
-                                    "Solo compara un resumen probabilístico en memoria constante; no demuestra igualdad.",
+                                    crate::i18n::tr("Solo compara un resumen probabilístico en memoria constante; no demuestra igualdad."),
                             });
                     }
                 });
@@ -101,35 +101,24 @@ impl DbUiState {
             if ui
                 .add_enabled(
                     !self.running && self.selected_is_table(),
-                    egui::Button::new("Comparar datos"),
+                    egui::Button::new(crate::i18n::tr("Comparar datos")),
                 )
                 .clicked()
             {
                 self.start_data_diff(ui.ctx());
             }
-            if self.running && ui.button("Cancelar").clicked() {
+            if self.running && ui.button(crate::i18n::tr("Cancelar")).clicked() {
                 self.cancel_all();
             }
         });
         self.filters_panel(ui);
         if !self.recent_results.is_empty() {
-            egui::CollapsingHeader::new(format!(
-                "Resultados recientes ({})",
-                self.recent_results.len().min(5)
-            ))
+            egui::CollapsingHeader::new(crate::trf!("Resultados recientes ({})", _0 = self.recent_results.len().min(5)))
             .default_open(false)
             .show(ui, |ui| {
                 for recent in self.recent_results.iter().take(5) {
                     ui.label(
-                        RichText::new(format!(
-                            "{} · {} · {} · +{} -{} ~{}",
-                            recent.at,
-                            recent.table,
-                            recent.mode,
-                            recent.left_only,
-                            recent.right_only,
-                            recent.modified
-                        ))
+                        RichText::new(format!("{} · {} · {} · +{} -{} ~{}", recent.at, recent.table, recent.mode, recent.left_only, recent.right_only, recent.modified))
                         .size(10.5)
                         .weak(),
                     );
@@ -138,26 +127,26 @@ impl DbUiState {
         }
         if let Some(table) = &self.selected_table {
             ui.label(
-                RichText::new(format!("Objeto seleccionado: {table}"))
+                RichText::new(crate::trf!("Objeto seleccionado: {table}", table = table))
                     .weak()
                     .size(11.0),
             );
         }
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new(format!("IZQ: {}", self.side_connection_label(Side::Left)))
+                RichText::new(crate::trf!("IZQ: {}", _0 = self.side_connection_label(Side::Left)))
                     .weak()
                     .size(10.5),
             );
             ui.separator();
             ui.label(
-                RichText::new(format!("DER: {}", self.side_connection_label(Side::Right)))
+                RichText::new(crate::trf!("DER: {}", _0 = self.side_connection_label(Side::Right)))
                     .weak()
                     .size(10.5),
             );
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Informe").size(11.0));
+            ui.label(RichText::new(crate::i18n::tr("Informe")).size(11.0));
             egui::ComboBox::from_id_salt("db-report-format")
                 .selected_text(self.report_format.label())
                 .show_ui(ui, |ui| {
@@ -178,51 +167,41 @@ impl DbUiState {
 
     fn export_report(&mut self, ctx: &egui::Context) {
         let (Some(plan), Some(store)) = (self.grid.plan.clone(), self.grid.store().cloned()) else {
-            self.error = Some("Compara los datos antes de exportar un informe.".to_string());
+            self.error = Some(crate::i18n::tr("Compara los datos antes de exportar un informe.").to_string());
             return;
         };
         if !self.grid.finished {
-            self.error = Some("Espera a que termine la comparación.".to_string());
+            self.error = Some(crate::i18n::tr("Espera a que termine la comparación.").to_string());
             return;
         }
         let (Some(left_meta), Some(right_meta)) =
             (self.left.meta.as_ref(), self.right.meta.as_ref())
         else {
-            self.error = Some("Faltan los esquemas comparados.".to_string());
+            self.error = Some(crate::i18n::tr("Faltan los esquemas comparados.").to_string());
             return;
         };
         let Some(table) = self.selected_table.clone() else {
-            self.error = Some("Selecciona una tabla.".to_string());
+            self.error = Some(crate::i18n::tr("Selecciona una tabla.").to_string());
             return;
         };
         let mut warnings = Vec::new();
         if !plan.excluded_blobs.is_empty() {
-            warnings.push(format!(
-                "BLOB excluidos del diff: {}",
-                plan.excluded_blobs.join(", ")
-            ));
+            warnings.push(crate::trf!("BLOB excluidos del diff: {}", _0 = plan.excluded_blobs.join(", ")));
         }
         if !plan.excluded_columns.is_empty() {
-            warnings.push(format!(
-                "Columnas excluidas: {}",
-                plan.excluded_columns.join(", ")
-            ));
+            warnings.push(crate::trf!("Columnas excluidas: {}", _0 = plan.excluded_columns.join(", ")));
         }
         if plan.options.custom_queries.left.is_some() || plan.options.custom_queries.right.is_some()
         {
-            warnings.push("La comparación usó consultas SELECT personalizadas.".to_string());
+            warnings.push(crate::i18n::tr("La comparación usó consultas SELECT personalizadas.").to_string());
         }
         if !self.filter_left.column.trim().is_empty() || !self.filter_right.column.trim().is_empty()
         {
-            warnings.push(format!(
-                "Filtros aplicados: IZQ [{}], DER [{}]",
-                Self::filter_condition(&self.filter_left)
+            warnings.push(crate::trf!("Filtros aplicados: IZQ [{}], DER [{}]", _0 = Self::filter_condition(&self.filter_left)
                     .map(|filter| format!("{} {}", filter.column, filter.operator.label()))
-                    .unwrap_or_default(),
-                Self::filter_condition(&self.filter_right)
+                    .unwrap_or_default(), _1 = Self::filter_condition(&self.filter_right)
                     .map(|filter| format!("{} {}", filter.column, filter.operator.label()))
-                    .unwrap_or_default(),
-            ));
+                    .unwrap_or_default()));
         }
         let context = ReportContext {
             generated_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
@@ -253,7 +232,7 @@ impl DbUiState {
         let format = self.report_format;
         let Some(path) = rfd::FileDialog::new()
             .add_filter(format.label(), &[format.extension()])
-            .set_file_name(format!("informe-{table}.{}", format.extension()))
+            .set_file_name(format!("informe-{table}.{}", format.extension(), table = table))
             .save_file()
         else {
             return;
@@ -264,12 +243,12 @@ impl DbUiState {
         let handle = runtime.handle().clone();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
-        self.status = "Generando informe…".to_string();
+        self.status = crate::i18n::tr("Generando informe…").to_string();
         std::thread::spawn(move || {
             let result =
                 crate::db::report::write_report(format, &path, &context, &plan, &store, &handle)
-                    .map(|outcome| format!("{} ({} diferencias)", path.display(), outcome.rows))
-                    .map_err(|error| format!("No se pudo escribir el informe: {error}"));
+                    .map(|outcome| crate::trf!("{} ({} diferencias)", _0 = path.display(), _1 = outcome.rows))
+                    .map_err(|error| crate::trf!("No se pudo escribir el informe: {error}", error = error));
             let _ = tx.send(UiMsg::ReportSaved(result));
             ctx.request_repaint();
         });
@@ -321,32 +300,32 @@ impl DbUiState {
 
     fn filters_panel(&mut self, ui: &mut Ui) {
         let columns = self.common_columns();
-        egui::CollapsingHeader::new("Filtros, columnas y consultas")
+        egui::CollapsingHeader::new(crate::i18n::tr("Filtros, columnas y consultas"))
             .default_open(false)
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.checkbox(
                         &mut self.trim_trailing_spaces,
-                        "Ignorar espacios finales en texto",
+                        crate::i18n::tr("Ignorar espacios finales en texto"),
                     );
                     ui.separator();
                     ui.checkbox(
                         &mut self.custom_queries_enabled,
-                        "Comparar consultas SELECT independientes",
+                        crate::i18n::tr("Comparar consultas SELECT independientes"),
                     );
                 });
                 if self.custom_queries_enabled {
-                    let hint = "SELECT ... (solo lectura; debe devolver las columnas y la clave)";
+                    let hint = crate::i18n::tr("SELECT ... (solo lectura; debe devolver las columnas y la clave)");
                     ui.label(
                         RichText::new(
-                            "Las consultas se ejecutan en conexiones de solo lectura. No uses parámetros posicionales.",
+                            crate::i18n::tr("Las consultas se ejecutan en conexiones de solo lectura. No uses parámetros posicionales."),
                         )
                         .weak()
                         .size(10.5),
                     );
                     ui.horizontal_top(|ui| {
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("Consulta IZQ").strong().size(10.5));
+                            ui.label(RichText::new(crate::i18n::tr("Consulta IZQ")).strong().size(10.5));
                             ui.add(
                                 egui::TextEdit::multiline(&mut self.left_query)
                                     .code_editor()
@@ -356,7 +335,7 @@ impl DbUiState {
                             );
                         });
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("Consulta DER").strong().size(10.5));
+                            ui.label(RichText::new(crate::i18n::tr("Consulta DER")).strong().size(10.5));
                             ui.add(
                                 egui::TextEdit::multiline(&mut self.right_query)
                                     .code_editor()
@@ -368,7 +347,7 @@ impl DbUiState {
                     });
                 }
                 if !columns.is_empty() {
-                    ui.label(RichText::new("Columnas comparadas").size(10.5));
+                    ui.label(RichText::new(crate::i18n::tr("Columnas comparadas")).size(10.5));
                     egui::ScrollArea::vertical()
                         .id_salt("db-column-selection")
                         .max_height(96.0)
@@ -389,8 +368,8 @@ impl DbUiState {
                         });
                 }
                 ui.separator();
-                self.filter_row(ui, "Filtro IZQ", true);
-                self.filter_row(ui, "Filtro DER", false);
+                self.filter_row(ui, crate::i18n::tr("Filtro IZQ"), true);
+                self.filter_row(ui, crate::i18n::tr("Filtro DER"), false);
             });
     }
 
@@ -405,7 +384,7 @@ impl DbUiState {
             ui.add(
                 egui::TextEdit::singleline(&mut form.column)
                     .desired_width(130.0)
-                    .hint_text("columna"),
+                    .hint_text(crate::i18n::tr("columna")),
             );
             egui::ComboBox::from_id_salt(if left {
                 "db-filter-op-left"
@@ -435,7 +414,7 @@ impl DbUiState {
                 ui.add(
                     egui::TextEdit::singleline(&mut form.value)
                         .desired_width(150.0)
-                        .hint_text("valor"),
+                        .hint_text(crate::i18n::tr("valor")),
                 );
             }
         });
@@ -514,22 +493,22 @@ impl DbUiState {
             .left
             .meta
             .as_ref()
-            .ok_or_else(|| "Falta el esquema izquierdo.".to_string())?;
+            .ok_or_else(|| crate::i18n::tr("Falta el esquema izquierdo.").to_string())?;
         let right_meta = self
             .right
             .meta
             .as_ref()
-            .ok_or_else(|| "Falta el esquema derecho.".to_string())?;
+            .ok_or_else(|| crate::i18n::tr("Falta el esquema derecho.").to_string())?;
         let left_table = left_meta
             .tables
             .get(table)
-            .ok_or_else(|| format!("La tabla '{table}' no existe a la izquierda."))?;
+            .ok_or_else(|| crate::trf!("La tabla '{table}' no existe a la izquierda.", table = table))?;
         let right_table = right_meta
             .tables
             .get(table)
-            .ok_or_else(|| format!("La tabla '{table}' no existe a la derecha."))?;
+            .ok_or_else(|| crate::trf!("La tabla '{table}' no existe a la derecha.", table = table))?;
         if left_table.kind != TableKind::Table || right_table.kind != TableKind::Table {
-            return Err("El data diff solo compara tablas, no vistas.".to_string());
+            return Err(crate::i18n::tr("El data diff solo compara tablas, no vistas.").to_string());
         }
         let mut options = DataDiffOptions {
             blob_mode: self.blob_mode,
@@ -576,7 +555,7 @@ impl DbUiState {
 
     pub(super) fn start_data_diff(&mut self, ctx: &egui::Context) {
         let Some(table) = self.selected_table.clone() else {
-            self.error = Some("Selecciona una tabla en la pestaña «Esquema».".to_string());
+            self.error = Some(crate::i18n::tr("Selecciona una tabla en la pestaña «Esquema».").to_string());
             return;
         };
         let plan = match self.build_data_plan(&table) {
@@ -622,7 +601,7 @@ impl DbUiState {
         self.grid.attach_store(store.clone());
         self.running = true;
         self.error = None;
-        self.status = format!("Comparando datos de '{table}'…");
+        self.status = crate::trf!("Comparando datos de '{table}'…", table = table);
         let cancel = CancellationToken::new();
         let task = self.next_task();
         self.data_task = Some(task);
@@ -671,7 +650,7 @@ impl DbUiState {
             match built {
                 Ok(runtime) => self.runtime = Some(runtime),
                 Err(error) => {
-                    self.error = Some(format!("No se pudo iniciar el runtime asíncrono: {error}"));
+                    self.error = Some(crate::trf!("No se pudo iniciar el runtime asíncrono: {error}", error = error));
                     return None;
                 }
             }
@@ -760,9 +739,7 @@ async fn run_data_task(
     let stats = match runner.await {
         Ok(result) => result?,
         Err(error) => {
-            return Err(DbError::DataDiff(format!(
-                "la tarea de comparación falló: {error}"
-            )))
+            return Err(DbError::DataDiff(crate::trf!("la tarea de comparación falló: {error}", error = error)))
         }
     };
     let _ = ui_tx.send(UiMsg::DataProgress {

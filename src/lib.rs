@@ -11,6 +11,7 @@ pub mod fsio;
 pub mod gitinfo;
 pub mod hex_diff;
 pub mod highlight;
+pub mod i18n;
 pub mod icons;
 pub mod image_diff;
 pub mod profiles;

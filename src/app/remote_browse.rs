@@ -16,7 +16,7 @@ impl App {
     pub(crate) fn open_remote_browse(&mut self, left: bool, ctx: &egui::Context) {
         let c = if left { &self.cfg_l } else { &self.cfg_r };
         if c.kind == SrcKind::Local {
-            self.msg = "El explorador remoto solo se usa con SFTP o FTP".into();
+            self.msg = crate::i18n::tr("El explorador remoto solo se usa con SFTP o FTP").into();
             return;
         }
         let path = c.remote_path.trim().to_string();
@@ -72,15 +72,15 @@ impl App {
                 Err(std::sync::mpsc::TryRecvError::Empty) => b.rx = Some(rx),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     b.loading = false;
-                    b.error = Some("La conexión se cerró inesperadamente".into());
+                    b.error = Some(crate::i18n::tr("La conexión se cerró inesperadamente").into());
                 }
             }
         }
 
         let title = if b.left {
-            "Explorar sitio remoto (izquierda)"
+            crate::i18n::tr("Explorar sitio remoto (izquierda)")
         } else {
-            "Explorar sitio remoto (derecha)"
+            crate::i18n::tr("Explorar sitio remoto (derecha)")
         };
         let (mut close, mut load) = (false, false);
         let mut nav: Option<String> = None;
@@ -101,31 +101,31 @@ impl App {
                 let can_up = !b.path.is_empty() && up_now != b.path;
 
                 ui.horizontal(|ui| {
-                    ui.label("Ruta:");
+                    ui.label(crate::i18n::tr("Ruta:"));
                     let w = (ui.available_width() - 60.0).max(120.0);
                     let resp =
                         ui.add(egui::TextEdit::singleline(&mut b.path_edit).desired_width(w));
                     if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         nav = Some(b.path_edit.trim().to_string());
                     }
-                    if ui.button("Ir").clicked() {
+                    if ui.button(crate::i18n::tr("Ir")).clicked() {
                         nav = Some(b.path_edit.trim().to_string());
                     }
                 });
 
                 ui.horizontal(|ui| {
                     // Botón dedicado para subir un nivel de carpeta.
-                    if icon_button(ui, Icon::ArrowU, "Subir un nivel", can_up)
-                        .on_hover_text("Sube a la carpeta superior")
+                    if icon_button(ui, Icon::ArrowU, crate::i18n::tr("Subir un nivel"), can_up)
+                        .on_hover_text(crate::i18n::tr("Sube a la carpeta superior"))
                         .clicked()
                     {
                         nav = Some(up_now.clone());
                     }
-                    if ui.button("Recargar").clicked() {
+                    if ui.button(crate::i18n::tr("Recargar")).clicked() {
                         nav = Some(b.path.clone());
                     }
                     let shown = if b.path.is_empty() {
-                        "(carpeta de inicio)".to_string()
+                        crate::i18n::tr("(carpeta de inicio)").to_string()
                     } else {
                         b.path.clone()
                     };
@@ -135,7 +135,7 @@ impl App {
                 if b.loading {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label("Conectando y listando…");
+                        ui.label(crate::i18n::tr("Conectando y listando…"));
                     });
                 }
                 if let Some(e) = &b.error {
@@ -165,7 +165,7 @@ impl App {
                             }
                         }
                         if rows.is_empty() && !b.loading && b.error.is_none() {
-                            ui.label(RichText::new("(sin subcarpetas)").weak());
+                            ui.label(RichText::new(crate::i18n::tr("(sin subcarpetas)")).weak());
                         }
                         for (name, is_dir) in rows {
                             let selected = b.selected.as_deref() == Some(name.as_str());
@@ -205,25 +205,25 @@ impl App {
                         .map(|n| join_remote(&b.path, n))
                         .unwrap_or_else(|| b.path.clone());
                     if ui
-                        .add_enabled(!b.loading, egui::Button::new("Cargar"))
-                        .on_hover_text("Carga esta carpeta en el panel para compararla")
+                        .add_enabled(!b.loading, egui::Button::new(crate::i18n::tr("Cargar")))
+                        .on_hover_text(crate::i18n::tr("Carga esta carpeta en el panel para compararla"))
                         .clicked()
                     {
                         load = true;
                     }
                     let shown = if chosen.is_empty() {
-                        "(carpeta de inicio)".to_string()
+                        crate::i18n::tr("(carpeta de inicio)").to_string()
                     } else {
                         chosen
                     };
-                    ui.label(RichText::new(format!("Se cargará: {shown}")).weak());
-                    if ui.button("Cancelar").clicked() {
+                    ui.label(RichText::new(crate::trf!("Se cargará: {shown}", shown = shown)).weak());
+                    if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                         close = true;
                     }
                 });
                 ui.label(
                     RichText::new(
-                        "Doble clic entra en una carpeta. «Cargar» usa la carpeta seleccionada o la actual.",
+                        crate::i18n::tr("Doble clic entra en una carpeta. «Cargar» usa la carpeta seleccionada o la actual."),
                     )
                     .weak()
                     .size(11.5),
@@ -267,13 +267,13 @@ impl App {
             return;
         };
 
-        let side_str = if p.left { "Izquierda" } else { "Derecha" };
-        let type_str = if p.is_dir { "Carpeta" } else { "Archivo" };
+        let side_str = if p.left { crate::i18n::tr("Izquierda") } else { crate::i18n::tr("Derecha") };
+        let type_str = if p.is_dir { crate::i18n::tr("Carpeta") } else { crate::i18n::tr("Archivo") };
 
         let mut close = false;
         let mut open = true;
         let palette = crate::ui::palette_for(ctx);
-        let title = format!("Propiedades — {} ({})", type_str, side_str);
+        let title = crate::trf!("Propiedades — {} ({})", _0 = type_str, _1 = side_str);
         crate::app::show_ide_modal(
             ctx,
             &palette,
@@ -287,15 +287,15 @@ impl App {
 
                 // Tipo y ruta relativa
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Tipo:").strong());
+                    ui.label(RichText::new(crate::i18n::tr("Tipo:")).strong());
                     ui.label(type_str);
                 });
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Ruta relativa:").strong());
+                    ui.label(RichText::new(crate::i18n::tr("Ruta relativa:")).strong());
                     ui.label(RichText::new(p.rel.to_string_lossy()).monospace());
                 });
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Ruta completa:").strong());
+                    ui.label(RichText::new(crate::i18n::tr("Ruta completa:")).strong());
                     ui.label(RichText::new(&p.abs_path).monospace().weak());
                 });
 
@@ -304,12 +304,12 @@ impl App {
                 // Metadatos si existen
                 if let Some(meta) = &p.meta {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Tamaño:").strong());
+                        ui.label(RichText::new(crate::i18n::tr("Tamaño:")).strong());
                         if p.is_dir {
                             if let Some((bytes, files)) = p.dir_size {
-                                ui.label(format!("{} ({} archivos)", format_bytes(bytes), files));
+                                ui.label(crate::trf!("{} ({} archivos)", _0 = format_bytes(bytes), _1 = files));
                             } else {
-                                ui.label("(carpeta)");
+                                ui.label(crate::i18n::tr("(carpeta)"));
                             }
                         } else {
                             ui.label(format_bytes(meta.size));
@@ -317,7 +317,7 @@ impl App {
                     });
                     if let Some(r#mod) = meta.modified {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Modificado:").strong());
+                            ui.label(RichText::new(crate::i18n::tr("Modificado:")).strong());
                             ui.label(
                                 chrono::DateTime::<chrono::Local>::from(r#mod)
                                     .format("%Y-%m-%d %H:%M:%S")
@@ -329,25 +329,25 @@ impl App {
                         #[cfg(unix)]
                         {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Permisos:").strong());
+                                ui.label(RichText::new(crate::i18n::tr("Permisos:")).strong());
                                 ui.label(RichText::new(format!("{:o}", mode)).monospace());
                             });
                         }
                         #[cfg(not(unix))]
                         {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Permisos:").strong());
+                                ui.label(RichText::new(crate::i18n::tr("Permisos:")).strong());
                                 ui.label(RichText::new(format!("0x{:x}", mode)).monospace());
                             });
                         }
                     }
                 } else {
-                    ui.label(RichText::new("(no existe en este lado)").weak().italics());
+                    ui.label(RichText::new(crate::i18n::tr("(no existe en este lado)")).weak().italics());
                 }
 
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Cerrar").clicked() {
+                    if ui.button(crate::i18n::tr("Cerrar")).clicked() {
                         close = true;
                     }
                 });

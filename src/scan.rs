@@ -530,12 +530,12 @@ pub fn compare(
         let hb = s.spawn(|| right.list(cancel));
         let a = ha
             .join()
-            .map_err(|_| "Izquierda: falló el listado".to_string())?
-            .map_err(|e| format!("Izquierda: {e}"))?;
+            .map_err(|_| crate::i18n::tr("Izquierda: falló el listado").to_string())?
+            .map_err(|e| crate::trf!("Izquierda: {e}", e = e))?;
         let b = hb
             .join()
-            .map_err(|_| "Derecha: falló el listado".to_string())?
-            .map_err(|e| format!("Derecha: {e}"))?;
+            .map_err(|_| crate::i18n::tr("Derecha: falló el listado").to_string())?
+            .map_err(|e| crate::trf!("Derecha: {e}", e = e))?;
         Ok((a, b))
     })?;
     let keys: BTreeSet<&PathBuf> = a.keys().chain(b.keys()).collect();
@@ -856,7 +856,7 @@ pub fn compare_entry(
     let parent = rel.parent().unwrap_or_else(|| Path::new(""));
     let name = rel
         .file_name()
-        .ok_or_else(|| "ruta de archivo vacía".to_string())?;
+        .ok_or_else(|| crate::i18n::tr("ruta de archivo vacía").to_string())?;
 
     // Basta con listar la carpeta que lo contiene. Si el lado guardado no se
     // puede listar, se propaga el error (se refrescará todo); si falta la
@@ -980,7 +980,7 @@ fn sort_entries_like_explorer(out: &mut [Entry]) {
 pub fn decode(bytes: Vec<u8>) -> Result<(String, bool), String> {
     if bytes.iter().take(8000).any(|&b| b == 0) {
         return Err(
-            "Archivo binario: no hay vista de texto. Puedes copiarlo completo de un lado a otro."
+            crate::i18n::tr("Archivo binario: no hay vista de texto. Puedes copiarlo completo de un lado a otro.")
                 .into(),
         );
     }
@@ -1126,12 +1126,12 @@ pub fn compare_with_progressive(
         let hb = s.spawn(|| right.list(cancel));
         let a = ha
             .join()
-            .map_err(|_| "Izquierda: falló el listado".to_string())?
-            .map_err(|e| format!("Izquierda: {e}"))?;
+            .map_err(|_| crate::i18n::tr("Izquierda: falló el listado").to_string())?
+            .map_err(|e| crate::trf!("Izquierda: {e}", e = e))?;
         let b = hb
             .join()
-            .map_err(|_| "Derecha: falló el listado".to_string())?
-            .map_err(|e| format!("Derecha: {e}"))?;
+            .map_err(|_| crate::i18n::tr("Derecha: falló el listado").to_string())?
+            .map_err(|e| crate::trf!("Derecha: {e}", e = e))?;
         Ok((a, b))
     })?;
 

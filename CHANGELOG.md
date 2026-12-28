@@ -7,6 +7,13 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
 ## [Sin publicar]
 
+## [1.0.7] - 2026-12-28
+
+### Corregido
+
+- **i18n: Corrección de fallbacks en archivos de traducción**: se completaron las traducciones en los archivos `assets/i18n/{en,fr,pt}.json`. Aproximadamente 160-220 keys ahora tienen traducciones válidas en lugar de fallbacks en español. Se integraron traducciones de las fuentes `trans_part{1,2,3}.py` y `merged_full_merged.json`.
+- La versión pasa a `1.0.7` en `Cargo.toml`, `Cargo.lock` y la metadata de empaquetado.
+
 ## [1.0.6] - 2026-12-27
 
 ### Añadido

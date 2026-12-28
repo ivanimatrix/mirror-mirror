@@ -239,9 +239,9 @@ fn mode_of(_md: &fs::Metadata) -> Option<u32> {
 }
 
 fn too_big(max: u64) -> String {
-    format!(
+    crate::trf!(
         "Archivo demasiado grande (>{} MB) para la vista de texto",
-        max / (1024 * 1024)
+        _0 = max / (1024 * 1024)
     )
 }
 
@@ -305,9 +305,9 @@ fn normalize_remote(s: &str) -> String {
 fn resolve(host: &str, port: u16) -> Result<SocketAddr, String> {
     (host, port)
         .to_socket_addrs()
-        .map_err(|e| format!("No se pudo resolver «{host}»: {e}"))?
+        .map_err(|e| crate::trf!("No se pudo resolver «{host}»: {e}", host = host, e = e))?
         .next()
-        .ok_or_else(|| format!("No se pudo resolver «{host}»"))
+        .ok_or_else(|| crate::trf!("No se pudo resolver «{host}»", host = host))
 }
 mod ftp;
 mod git;

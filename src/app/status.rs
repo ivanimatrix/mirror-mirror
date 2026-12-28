@@ -68,13 +68,13 @@ pub(crate) fn side_tag(ui: &mut Ui, text: &str, col: Color32) {
 /// Texto corto del estado de comparación.
 pub(crate) fn status_label(status: Status, has_diff: bool) -> &'static str {
     match (status, has_diff) {
-        (Status::Same, true) => "distinto",
-        (Status::Same, false) => "igual",
-        (Status::Different, _) => "distinto",
-        (Status::MetaOnly, _) => "metadatos",
-        (Status::EolOnly, _) => "saltos",
-        (Status::LeftOnly, _) => "solo izq.",
-        (Status::RightOnly, _) => "solo der.",
+        (Status::Same, true) => crate::i18n::tr("distinto"),
+        (Status::Same, false) => crate::i18n::tr("igual"),
+        (Status::Different, _) => crate::i18n::tr("distinto"),
+        (Status::MetaOnly, _) => crate::i18n::tr("metadatos"),
+        (Status::EolOnly, _) => crate::i18n::tr("saltos"),
+        (Status::LeftOnly, _) => crate::i18n::tr("solo izq."),
+        (Status::RightOnly, _) => crate::i18n::tr("solo der."),
     }
 }
 /// Chip de estado con los colores ya definidos por la aplicación.
@@ -281,7 +281,7 @@ pub(crate) fn single_preview(a: &str) -> Vec<PreviewLine> {
 pub(crate) fn size_line(is_dir: bool, left: Option<u64>, right: Option<u64>) -> String {
     let fmt = |s: Option<u64>| s.map(format_bytes).unwrap_or_else(|| "—".to_string());
     if is_dir {
-        "carpeta".to_string()
+        crate::i18n::tr("carpeta").to_string()
     } else {
         format!("{} — {}", fmt(left), fmt(right))
     }
@@ -339,16 +339,12 @@ impl App {
 
         let text = if self.copying {
             let verb = match self.op_kind {
-                OpKind::Save => "Guardando",
-                OpKind::Undo => "Restaurando",
-                OpKind::Copy => "Copiando",
-                OpKind::Manage => "Modificando",
+                OpKind::Save => crate::i18n::tr("Guardando"),
+                OpKind::Undo => crate::i18n::tr("Restaurando"),
+                OpKind::Copy => crate::i18n::tr("Copiando"),
+                OpKind::Manage => crate::i18n::tr("Modificando"),
             };
-            format!(
-                "{verb} {}/{}…",
-                self.progress.load(Ordering::Relaxed),
-                self.total
-            )
+            format!("{verb} {}/{}…", self.progress.load(Ordering::Relaxed), self.total, verb = verb)
         } else {
             self.msg.clone()
         };
@@ -383,17 +379,17 @@ impl App {
                 }
                 sep(ui);
                 ui.label(
-                    RichText::new(format!("+{add}"))
+                    RichText::new(format!("+{add}", add = add))
                         .size(small)
                         .color(palette.diff_add_fg),
                 );
                 ui.label(
-                    RichText::new(format!("-{del}"))
+                    RichText::new(format!("-{del}", del = del))
                         .size(small)
                         .color(palette.diff_del_fg),
                 );
                 ui.label(
-                    RichText::new(format!("≠{changed}"))
+                    RichText::new(format!("≠{changed}", changed = changed))
                         .size(small)
                         .color(palette.diff_mod_fg),
                 );
@@ -401,21 +397,21 @@ impl App {
             // Derecha: avisos de clave SSH o información de contexto.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if let Some(info) = &approval {
-                    if ui.small_button("Cancelar").clicked() {
+                    if ui.small_button(crate::i18n::tr("Cancelar")).clicked() {
                         discard = true;
                     }
                     if ui
-                        .small_button(format!("Confiar en «{}» y conectar", info.host))
+                        .small_button(crate::trf!("Confiar en «{}» y conectar", _0 = info.host))
                         .clicked()
                     {
                         approve_key = true;
                     }
                 } else if let Some((host, _port)) = &prompt {
-                    if ui.small_button("Descartar").clicked() {
+                    if ui.small_button(crate::i18n::tr("Descartar")).clicked() {
                         discard = true;
                     }
                     if ui
-                        .small_button(format!("Actualizar clave de «{host}» y reintentar"))
+                        .small_button(crate::trf!("Actualizar clave de «{host}» y reintentar", host = host))
                         .clicked()
                     {
                         update_key = true;
@@ -423,16 +419,16 @@ impl App {
                 } else {
                     // Tema y densidad actuales (extremo derecho).
                     let theme_label = match self.theme_mode {
-                        crate::ui::ThemeMode::Dark => "Oscuro",
-                        crate::ui::ThemeMode::Light => "Claro",
+                        crate::ui::ThemeMode::Dark => crate::i18n::tr("Oscuro"),
+                        crate::ui::ThemeMode::Light => crate::i18n::tr("Claro"),
                     };
                     let density_label = match self.density_mode {
-                        crate::ui::DensityMode::Compact => "Compacta",
-                        crate::ui::DensityMode::Balanced => "Equilibrada",
-                        crate::ui::DensityMode::Comfortable => "Cómoda",
+                        crate::ui::DensityMode::Compact => crate::i18n::tr("Compacta"),
+                        crate::ui::DensityMode::Balanced => crate::i18n::tr("Equilibrada"),
+                        crate::ui::DensityMode::Comfortable => crate::i18n::tr("Cómoda"),
                     };
                     ui.label(
-                        RichText::new(format!("{theme_label} · {density_label}"))
+                        RichText::new(format!("{theme_label} · {density_label}", theme_label = theme_label, density_label = density_label))
                             .size(small)
                             .color(palette.text_muted),
                     );
@@ -444,7 +440,7 @@ impl App {
                             if d.note.is_none() && d.editable {
                                 sep(ui);
                                 ui.label(
-                                    RichText::new("Engine: imara-diff (Histogram)")
+                                    RichText::new(crate::i18n::tr("Engine: imara-diff (Histogram)"))
                                         .size(small)
                                         .color(palette.text_muted),
                                 );
@@ -452,7 +448,7 @@ impl App {
                                 if moved > 0 {
                                     sep(ui);
                                     ui.label(
-                                        RichText::new(format!("⇄ {moved} movidos"))
+                                        RichText::new(crate::trf!("⇄ {moved} movidos", moved = moved))
                                             .size(small)
                                             .color(palette.diff_moved_stroke),
                                     );
@@ -473,9 +469,9 @@ impl App {
                                     RichText::new(eol).size(small).color(palette.text_secondary),
                                 );
                                 let enc = if !info.utf8 {
-                                    "No UTF-8"
+                                    crate::i18n::tr("No UTF-8")
                                 } else if info.bom {
-                                    "UTF-8 BOM"
+                                    crate::i18n::tr("UTF-8 BOM")
                                 } else {
                                     "UTF-8"
                                 };
@@ -498,8 +494,8 @@ impl App {
                         let conn = [&self.cfg_l, &self.cfg_r]
                             .iter()
                             .find_map(|c| match c.kind {
-                                SrcKind::Sftp => Some(format!("SSH: {}", c.host)),
-                                SrcKind::Ftp => Some(format!("FTP: {}", c.host)),
+                                SrcKind::Sftp => Some(crate::trf!("SSH: {}", _0 = c.host)),
+                                SrcKind::Ftp => Some(crate::trf!("FTP: {}", _0 = c.host)),
                                 SrcKind::Local => None,
                             });
                         if let Some(conn) = conn {
@@ -526,7 +522,7 @@ impl App {
             if let Some(info) = approval {
                 crate::ssh::approve(&info);
                 self.host_key_approval = None;
-                self.msg = "Clave del host aprobada. Reintentando…".into();
+                self.msg = crate::i18n::tr("Clave del host aprobada. Reintentando…").into();
                 self.retry_pending(ui.ctx());
             }
         }
@@ -535,12 +531,12 @@ impl App {
                 match remote::forget_host_key(&host, port) {
                     Ok(()) => {
                         self.host_key_prompt = None;
-                        self.msg = "Clave del host actualizada. Reintentando…".into();
+                        self.msg = crate::i18n::tr("Clave del host actualizada. Reintentando…").into();
                         self.retry_pending(ui.ctx());
                     }
                     Err(error) => {
                         self.host_key_prompt = None;
-                        self.msg = format!("No se pudo actualizar la clave del host: {error}");
+                        self.msg = crate::trf!("No se pudo actualizar la clave del host: {error}", error = error);
                     }
                 }
             }

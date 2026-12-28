@@ -64,7 +64,7 @@ fn load_icon() -> egui::IconData {
 
 pub(crate) fn run() -> eframe::Result<()> {
     let icon = load_icon();
-    let app_title = format!("Mirror Mirror v{}", env!("CARGO_PKG_VERSION"));
+    let app_title = crate::trf!("Mirror Mirror v{}", _0 = env!("CARGO_PKG_VERSION"));
     let options = eframe::NativeOptions {
         // Noto Sans se usa como fallback Unicode automáticamente para caracteres
         // como á, é, í, ó, ú, ñ, etc. El soporte IME completo requiere configuración

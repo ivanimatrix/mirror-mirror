@@ -52,9 +52,7 @@ pub(crate) fn render_literal(
         CanonicalValue::Text(text) => render_text(engine, data_type, text, warnings)?,
         CanonicalValue::Bytes(bytes) => render_bytes(engine, bytes),
         CanonicalValue::LargeBlob { byte_len, .. } | CanonicalValue::LargeBlobSize { byte_len } => {
-            return Err(DbError::SyncGen(format!(
-                "no se puede generar un literal para un BLOB de {byte_len} bytes; omítelo antes"
-            )))
+            return Err(DbError::SyncGen(crate::trf!("no se puede generar un literal para un BLOB de {byte_len} bytes; omítelo antes", byte_len = byte_len)))
         }
         CanonicalValue::TimestampMicros(micros) => {
             render_temporal(engine, data_type, *micros, warnings)?
@@ -81,7 +79,7 @@ pub(crate) fn render_float(
         return match engine {
             DbEngine::Postgres => Ok(format!("'NaN'::{}", float_cast(data_type))),
             DbEngine::MySql | DbEngine::Sqlite => Err(DbError::SyncGen(
-                "un valor NaN no se puede representar en este motor; no se sustituirá por NULL"
+                crate::i18n::tr("un valor NaN no se puede representar en este motor; no se sustituirá por NULL")
                     .to_string(),
             )),
         };
@@ -97,7 +95,7 @@ pub(crate) fn render_float(
                 Ok(format!("{text}::{}", float_cast(data_type)))
             }
             DbEngine::MySql | DbEngine::Sqlite => Err(DbError::SyncGen(
-                "un valor infinito no se puede representar en este motor; no se sustituirá por NULL"
+                crate::i18n::tr("un valor infinito no se puede representar en este motor; no se sustituirá por NULL")
                     .to_string(),
             )),
         };
@@ -149,7 +147,7 @@ pub(crate) fn escape_text(
         DbEngine::Postgres | DbEngine::Sqlite => {
             if text.contains('\0') {
                 return Err(DbError::SyncGen(
-                    "un valor de texto contiene NUL y no se puede representar en este motor"
+                    crate::i18n::tr("un valor de texto contiene NUL y no se puede representar en este motor")
                         .to_string(),
                 ));
             }
@@ -186,7 +184,7 @@ pub(crate) fn render_temporal(
                 let max = (838 * 3600 + 59 * 60 + 59) * 1_000_000 + 999_999;
                 if absolute > max {
                     return Err(DbError::SyncGen(
-                        "un valor TIME supera el rango de MySQL (±838 horas)".to_string(),
+                        crate::i18n::tr("un valor TIME supera el rango de MySQL (±838 horas)").to_string(),
                     ));
                 }
                 Ok(format!("'{}'", format_time_micros(micros)))
@@ -194,7 +192,7 @@ pub(crate) fn render_temporal(
             DbEngine::Postgres => {
                 if micros < 0 || absolute >= 24 * 3_600_000_000 {
                     return Err(DbError::SyncGen(
-                        "PostgreSQL no admite TIME negativo ni de 24 horas o más".to_string(),
+                        crate::i18n::tr("PostgreSQL no admite TIME negativo ni de 24 horas o más").to_string(),
                     ));
                 }
                 Ok(format!("'{}'", format_time_micros(micros)))
@@ -203,9 +201,7 @@ pub(crate) fn render_temporal(
         }
     } else {
         let Some(instant) = DateTime::<Utc>::from_timestamp_micros(micros) else {
-            return Err(DbError::SyncGen(format!(
-                "el instante {micros} µs está fuera de rango para el motor destino"
-            )));
+            return Err(DbError::SyncGen(crate::trf!("el instante {micros} µs está fuera de rango para el motor destino", micros = micros)));
         };
 
         match data_type {
@@ -220,7 +216,7 @@ pub(crate) fn render_temporal(
                     DbEngine::Postgres => Ok(format!("'{text}+00:00'")),
                     DbEngine::MySql => {
                         warnings.push(
-                            "Los TIMESTAMP con zona se escriben como UTC; asegúrate de que la sesión MySQL use una zona horaria UTC."
+                            crate::i18n::tr("Los TIMESTAMP con zona se escriben como UTC; asegúrate de que la sesión MySQL use una zona horaria UTC.")
                                 .to_string(),
                         );
                         Ok(format!("'{text}'"))
@@ -259,7 +255,7 @@ pub(crate) fn display_value(value: &CanonicalValue) -> String {
         CanonicalValue::Bytes(bytes) => format!("<{} bytes>", bytes.len()),
         CanonicalValue::LargeBlob { byte_len, .. } => format!("<blob {byte_len} bytes>"),
         CanonicalValue::LargeBlobSize { byte_len } => {
-            format!("<blob {byte_len} bytes, solo tamaño>")
+            crate::trf!("<blob {byte_len} bytes, solo tamaño>", byte_len = byte_len)
         }
         CanonicalValue::TimestampMicros(value) => value.to_string(),
     }

@@ -48,10 +48,13 @@ pub struct HostKeyInfo {
 impl HostKeyInfo {
     /// Texto que se muestra al usuario para que decida si confía.
     pub fn prompt_message(&self) -> String {
-        format!(
+        crate::trf!(
             "El servidor «{}» (puerto {}) presentó una clave {} que no está en known_hosts. \
              Huella SHA-256: {}. Comprueba que coincide con la del servidor antes de confiar.",
-            self.host, self.port, self.key_type, self.fingerprint
+            _0 = self.host,
+            _1 = self.port,
+            _2 = self.key_type,
+            _3 = self.fingerprint
         )
     }
 }
@@ -112,13 +115,14 @@ impl HostKeyFailure {
                 info.host, info.port, info.key_type, info.fingerprint
             ),
             HostKeyFailure::Mismatch(info) => format!(
-                "{HOST_KEY_MISMATCH}|{}|{}|La clave del host «{}» no coincide con la guardada en {}. \
-                 Si el servidor se reinstaló o cambió su clave, actualízala de forma explícita y vuelve a conectar. \
-                 Si no esperabas este cambio, cancela y verifica el servidor.",
+                "{HOST_KEY_MISMATCH}|{}|{}|{}",
                 info.host,
                 info.port,
-                info.host,
-                known_hosts_location()
+                crate::trf!(
+                    "La clave del host «{}» no coincide con la guardada en {}. Si el servidor se reinstaló o cambió su clave, actualízala de forma explícita y vuelve a conectar. Si no esperabas este cambio, cancela y verifica el servidor.",
+                    _0 = info.host,
+                    _1 = known_hosts_location()
+                )
             ),
             HostKeyFailure::Error(text) => text.clone(),
         }
@@ -161,11 +165,11 @@ pub fn parse_host_key_approval(error: &str) -> Option<HostKeyInfo> {
 /// Solo guarda la clave en `known_hosts` cuando el usuario aprobó la huella.
 pub fn verify(session: &Session, host: &str, port: u16) -> Result<(), HostKeyFailure> {
     let (key, key_type) = session.host_key().ok_or_else(|| {
-        HostKeyFailure::Error("El servidor no envió su clave de host".to_string())
+        HostKeyFailure::Error(crate::i18n::tr("El servidor no envió su clave de host").to_string())
     })?;
     let fingerprint = fingerprint_of(session).ok_or_else(|| {
         HostKeyFailure::Error(
-            "No se pudo calcular la huella SHA-256 de la clave del host".to_string(),
+            crate::i18n::tr("No se pudo calcular la huella SHA-256 de la clave del host").to_string(),
         )
     })?;
     let info = HostKeyInfo {
@@ -177,10 +181,10 @@ pub fn verify(session: &Session, host: &str, port: u16) -> Result<(), HostKeyFai
 
     let mut known_hosts = session
         .known_hosts()
-        .map_err(|error| HostKeyFailure::Error(format!("known_hosts: {error}")))?;
+        .map_err(|error| HostKeyFailure::Error(crate::trf!("known_hosts: {error}", error = error)))?;
     let path = known_hosts_path().ok_or_else(|| {
         HostKeyFailure::Error(
-            "No se pudo determinar la carpeta del usuario para leer known_hosts".to_string(),
+            crate::i18n::tr("No se pudo determinar la carpeta del usuario para leer known_hosts").to_string(),
         )
     })?;
     if path.exists() {
@@ -189,7 +193,7 @@ pub fn verify(session: &Session, host: &str, port: u16) -> Result<(), HostKeyFai
         known_hosts
             .read_file(&path, KnownHostFileKind::OpenSSH)
             .map_err(|error| {
-                HostKeyFailure::Error(format!("No se pudo leer {}: {error}", path.display()))
+                HostKeyFailure::Error(crate::trf!("No se pudo leer {}: {error}", _0 = path.display(), error = error))
             })?;
     }
 
@@ -203,7 +207,7 @@ pub fn verify(session: &Session, host: &str, port: u16) -> Result<(), HostKeyFai
             remember(&mut known_hosts, &path, host, port, key, key_type)
         }
         CheckResult::Failure => Err(HostKeyFailure::Error(
-            "No se pudo verificar la clave del host".to_string(),
+            crate::i18n::tr("No se pudo verificar la clave del host").to_string(),
         )),
     }
 }
@@ -224,10 +228,10 @@ fn remember(
             "mirror-mirror",
             key_type.into(),
         )
-        .map_err(|error| HostKeyFailure::Error(format!("known_hosts: {error}")))?;
+        .map_err(|error| HostKeyFailure::Error(crate::trf!("known_hosts: {error}", error = error)))?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|error| {
-            HostKeyFailure::Error(format!("No se pudo crear {}: {error}", dir.display()))
+            HostKeyFailure::Error(crate::trf!("No se pudo crear {}: {error}", _0 = dir.display(), error = error))
         })?;
     }
     // libssh2 escribe el archivo completo: se escribe a un temporal hermano y
@@ -237,7 +241,7 @@ fn remember(
         .write_file(&temp, KnownHostFileKind::OpenSSH)
         .map_err(|error| {
             fsio::discard_temp(&temp);
-            HostKeyFailure::Error(format!("No se pudo escribir {}: {error}", temp.display()))
+            HostKeyFailure::Error(crate::trf!("No se pudo escribir {}: {error}", _0 = temp.display(), error = error))
         })?;
     fsio::rename_atomic(&temp, path).map_err(|error| {
         fsio::discard_temp(&temp);
@@ -275,7 +279,7 @@ pub fn host_entry(host: &str, port: u16) -> String {
 fn known_hosts_location() -> String {
     known_hosts_path()
         .map(|path| path.display().to_string())
-        .unwrap_or_else(|| "el archivo known_hosts".to_string())
+        .unwrap_or_else(|| crate::i18n::tr("el archivo known_hosts").to_string())
 }
 
 /// Ruta de `known_hosts` del usuario.
@@ -298,7 +302,7 @@ pub fn forget_host_key_at(path: &Path, host: &str, port: u16) -> Result<(), Stri
         return Ok(());
     }
     let text =
-        fs::read_to_string(path).map_err(|e| format!("No se pudo leer {}: {e}", path.display()))?;
+        fs::read_to_string(path).map_err(|e| crate::trf!("No se pudo leer {}: {e}", _0 = path.display(), e = e))?;
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let plain = host.to_ascii_lowercase();
     let with_port = format!("[{plain}]:{port}");
@@ -346,9 +350,10 @@ pub fn forget_host_key_at(path: &Path, host: &str, port: u16) -> Result<(), Stri
     }
 
     if removed == 0 {
-        return Err(format!(
+        return Err(crate::trf!(
             "No se encontró una clave guardada para «{host}» en {}.",
-            path.display()
+            host = host,
+            _0 = path.display()
         ));
     }
     fsio::write_atomic_private(path, out.as_bytes())

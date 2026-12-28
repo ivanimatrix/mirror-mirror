@@ -22,6 +22,7 @@ impl App {
             dark,
             theme_mode,
             density_mode,
+            language,
             tree_font_path,
             tree_font_name,
             tree_font_index,
@@ -49,6 +50,8 @@ impl App {
         });
         let tree_font_loaded = tree_font_path.is_some();
         let file_font_loaded = file_font_path.is_some();
+        // El idioma guardado debe estar activo antes de construir la interfaz.
+        crate::i18n::set_language(language);
         // Prepara el motor de resaltado mientras se abre la ventana: el primer
         // archivo con sintaxis ya no paga ese coste.
         crate::highlight::prewarm();
@@ -157,10 +160,11 @@ impl App {
             entry_rx,
             host_key_prompt: None,
             host_key_approval: None,
-            msg: "Listo".into(),
+            msg: crate::i18n::tr("Listo").into(),
             dark,
             theme_mode,
             density_mode,
+            language,
             autostart,
             show_shortcuts: false,
             show_about: false,
@@ -274,7 +278,7 @@ impl App {
         self.branch_prompt = None;
         self.branch_compare_prompt = None;
         self.manage_prompt = None;
-        self.msg = "Lados intercambiados".into();
+        self.msg = crate::i18n::tr("Lados intercambiados").into();
     }
 
     /// Compara los orígenes escritos en el formulario.
@@ -282,14 +286,14 @@ impl App {
         let sl = match self.cfg_l.to_spec() {
             Ok(s) => s,
             Err(e) => {
-                self.msg = format!("Izquierda: {e}");
+                self.msg = crate::trf!("Izquierda: {e}", e = e);
                 return;
             }
         };
         let sr = match self.cfg_r.to_spec() {
             Ok(s) => s,
             Err(e) => {
-                self.msg = format!("Derecha: {e}");
+                self.msg = crate::trf!("Derecha: {e}", e = e);
                 return;
             }
         };
@@ -350,10 +354,10 @@ impl App {
         self.scanning = false;
         self.copying = false;
         self.msg = if was_copying {
-            "Operación cancelada: puede haber archivos ya copiados. Pulsa Refrescar para verlo."
+            crate::i18n::tr("Operación cancelada: puede haber archivos ya copiados. Pulsa Refrescar para verlo.")
                 .into()
         } else {
-            "Operación cancelada".into()
+            crate::i18n::tr("Operación cancelada").into()
         };
     }
     pub(crate) fn is_filled(cfg: &SourceCfg) -> bool {
@@ -382,18 +386,13 @@ impl App {
                 Some(sec) if !sec.is_empty() => {
                     if let Err(e) = profiles::store_secret(&key, sec) {
                         p.remember_pw = false;
-                        warnings.push(format!(
-                            "{label}: la contraseña no se guardó en {} ({e})",
-                            profiles::keyring_backend()
-                        ));
+                        warnings.push(crate::trf!("{label}: la contraseña no se guardó en {} ({e})", label = label, _0 = profiles::keyring_backend(), e = e));
                     }
                 }
                 Some(_) => {
                     if !matches!(profiles::load_secret(&key), Ok(Some(_))) {
                         p.remember_pw = false;
-                        warnings.push(format!(
-                            "{label}: escribe la contraseña para poder recordarla"
-                        ));
+                        warnings.push(crate::trf!("{label}: escribe la contraseña para poder recordarla", label = label));
                     }
                 }
                 None => p.remember_pw = false,

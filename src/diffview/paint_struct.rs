@@ -51,9 +51,9 @@ const MAX_STRUCT_NODES: usize = 20_000;
 fn paint_tree(ui: &mut Ui, tree: &NodeDiff, palette: &crate::ui::ThemePalette) {
     if tree.total_nodes() > MAX_STRUCT_NODES {
         ui.label(
-            RichText::new(format!(
+            RichText::new(crate::trf!(
                 "La estructura tiene demasiados nodos ({}). Desactiva «Por nodos» para usar la comparación textual, que está virtualizada.",
-                tree.total_nodes()
+                _0 = tree.total_nodes()
             ))
             .color(palette.diff_mod_fg),
         );
@@ -66,7 +66,7 @@ fn paint_tree(ui: &mut Ui, tree: &NodeDiff, palette: &crate::ui::ThemePalette) {
         ui.label(RichText::new(format!("≠{c}")).color(palette.diff_mod_fg));
         ui.label(
             RichText::new(
-                "nodos · vista estructural de solo lectura · clic para expandir/contraer",
+                crate::i18n::tr("nodos · vista estructural de solo lectura · clic para expandir/contraer"),
             )
             .weak()
             .size(12.0),
@@ -128,9 +128,9 @@ fn paint_csv(ui: &mut Ui, d: &mut DiffView, palette: &crate::ui::ThemePalette) {
     // Selector de columnas clave (una o varias).
     let mut keys = d.csv_keys.clone();
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("Columnas clave:").strong());
+        ui.label(RichText::new(crate::i18n::tr("Columnas clave:")).strong());
         let summary = if keys.is_empty() {
-            "(por posición)".to_string()
+            crate::i18n::tr("(por posición)").to_string()
         } else {
             keys.iter()
                 .map(|&i| cd.columns.get(i).cloned().unwrap_or_default())
@@ -155,7 +155,7 @@ fn paint_csv(ui: &mut Ui, d: &mut DiffView, palette: &crate::ui::ThemePalette) {
         ui.label(RichText::new(format!("-{}", cd.removed)).color(palette.diff_del_fg));
         ui.label(RichText::new(format!("≠{}", cd.changed)).color(palette.diff_mod_fg));
         ui.label(
-            RichText::new("registros · vista tabular de solo lectura")
+            RichText::new(crate::i18n::tr("registros · vista tabular de solo lectura"))
                 .weak()
                 .size(12.0),
         );
@@ -176,7 +176,7 @@ fn paint_csv(ui: &mut Ui, d: &mut DiffView, palette: &crate::ui::ThemePalette) {
     table
         .header(22.0, |mut header| {
             header.col(|ui| {
-                ui.strong(RichText::new("Estado").size(11.0));
+                ui.strong(RichText::new(crate::i18n::tr("Estado")).size(11.0));
             });
             for (i, col) in cd.columns.iter().enumerate() {
                 header.col(|ui| {
@@ -202,7 +202,7 @@ fn paint_csv(ui: &mut Ui, d: &mut DiffView, palette: &crate::ui::ThemePalette) {
                         text = text.strong();
                     }
                     ui.label(text).on_hover_text(if r.dup {
-                        format!("clave duplicada: {}", r.key)
+                        crate::trf!("clave duplicada: {}", _0 = r.key)
                     } else {
                         r.key.clone()
                     });

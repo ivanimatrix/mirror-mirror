@@ -76,7 +76,7 @@ impl SqliteIntrospector {
             if !parsed {
                 extras
                     .unverified
-                    .insert(format!("expresión de la columna generada '{name}'"));
+                    .insert(crate::trf!("expresión de la columna generada '{name}'", name = name));
             }
         }
         extras.unverified.extend(index_unverified);
@@ -198,13 +198,13 @@ impl SqliteIntrospector {
                     // sqlite_master: sus columnas ya vienen del PRAGMA y no
                     // hay expresión ni WHERE que perder.
                     if !(is_unique_constraint && raw.is_none()) {
-                        unverified.push(format!("definición del índice '{index_name}'"));
+                        unverified.push(crate::trf!("definición del índice '{index_name}'", index_name = index_name));
                     }
                     (names.into_iter().map(IndexColumn::column).collect(), None)
                 }
             };
             if partial != 0 && predicate.is_none() {
-                unverified.push(format!("cláusula WHERE del índice '{index_name}'"));
+                unverified.push(crate::trf!("cláusula WHERE del índice '{index_name}'", index_name = index_name));
             }
 
             // Los índices automáticos de UNIQUE tienen nombres generados por
@@ -518,21 +518,21 @@ fn parse_table_extras(raw_sql: &str, columns: &[Column]) -> TableExtras {
     let Some(open) = first_unquoted(raw_sql, b'(') else {
         extras
             .unverified
-            .insert("DDL original de la tabla".to_string());
+            .insert(crate::i18n::tr("DDL original de la tabla").to_string());
         return extras;
     };
     let Some((body, _)) = parenthesized(&raw_sql[open..], 0) else {
         extras
             .unverified
-            .insert("DDL original de la tabla".to_string());
+            .insert(crate::i18n::tr("DDL original de la tabla").to_string());
         return extras;
     };
 
     // Opciones que el PRAGMA no expone y que cambiarían la semántica.
     for (keyword, feature) in [
-        ("DEFERRABLE", "opciones diferibles de claves foráneas"),
-        ("MATCH", "MATCH de claves foráneas"),
-        ("CONFLICT", "cláusulas ON CONFLICT"),
+        ("DEFERRABLE", crate::i18n::tr("opciones diferibles de claves foráneas")),
+        ("MATCH", crate::i18n::tr("MATCH de claves foráneas")),
+        ("CONFLICT", crate::i18n::tr("cláusulas ON CONFLICT")),
     ] {
         if keyword_position(body, keyword).is_some() {
             extras.unverified.insert(feature.to_string());
@@ -546,7 +546,7 @@ fn parse_table_extras(raw_sql: &str, columns: &[Column]) -> TableExtras {
         extras.unverified.insert("WITHOUT ROWID".to_string());
     }
     if trailing.split_whitespace().any(|word| word == "STRICT") {
-        extras.unverified.insert("tabla STRICT".to_string());
+        extras.unverified.insert(crate::i18n::tr("tabla STRICT").to_string());
     }
 
     let mut check_index = 0usize;
@@ -578,7 +578,7 @@ fn parse_table_extras(raw_sql: &str, columns: &[Column]) -> TableExtras {
             } else {
                 extras
                     .unverified
-                    .insert("restricción CHECK de la tabla".to_string());
+                    .insert(crate::i18n::tr("restricción CHECK de la tabla").to_string());
             }
             continue;
         }
@@ -593,7 +593,7 @@ fn parse_table_extras(raw_sql: &str, columns: &[Column]) -> TableExtras {
         let Some((name, _rest)) = take_identifier(definition) else {
             extras
                 .unverified
-                .insert("definición de columna no interpretada".to_string());
+                .insert(crate::i18n::tr("definición de columna no interpretada").to_string());
             continue;
         };
         let Some(column) = columns.iter().find(|column| column.name == name) else {
@@ -621,7 +621,7 @@ fn parse_table_extras(raw_sql: &str, columns: &[Column]) -> TableExtras {
             } else {
                 extras
                     .unverified
-                    .insert("restricción CHECK de columna".to_string());
+                    .insert(crate::i18n::tr("restricción CHECK de columna").to_string());
             }
         }
     }

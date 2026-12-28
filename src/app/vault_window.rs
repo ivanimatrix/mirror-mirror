@@ -88,39 +88,39 @@ impl App {
             ctx,
             &palette,
             "vault-window",
-            "Conexiones y credenciales",
+            crate::i18n::tr("Conexiones y credenciales"),
             egui::vec2(880.0, 560.0),
             &mut open,
             |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Conexiones guardadas").strong().size(15.0));
+                    ui.label(RichText::new(crate::i18n::tr("Conexiones guardadas")).strong().size(15.0));
                     ui.label(
-                        RichText::new(format!("· {} en total", rows.len()))
+                        RichText::new(crate::trf!("· {} en total", _0 = rows.len()))
                             .weak()
                             .size(11.0),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Cerrar").clicked() {
+                        if ui.button(crate::i18n::tr("Cerrar")).clicked() {
                             close = true;
                         }
-                        if ui.button("Nueva base de datos…").clicked() {
+                        if ui.button(crate::i18n::tr("Nueva base de datos…")).clicked() {
                             new_database = true;
                         }
-                        if ui.button("Nuevo sitio SSH/FTP…").clicked() {
+                        if ui.button(crate::i18n::tr("Nuevo sitio SSH/FTP…")).clicked() {
                             new_site = true;
                         }
                     });
                 });
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Buscar").weak().size(11.0));
+                    ui.label(RichText::new(crate::i18n::tr("Buscar")).weak().size(11.0));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.vault_search)
                             .desired_width(320.0)
-                            .hint_text("Nombre, protocolo, host o ruta…"),
+                            .hint_text(crate::i18n::tr("Nombre, protocolo, host o ruta…")),
                     );
                     ui.label(
                         RichText::new(
-                            "Los secretos viven en el llavero del sistema; aquí solo se administran.",
+                            crate::i18n::tr("Los secretos viven en el llavero del sistema; aquí solo se administran."),
                         )
                         .weak()
                         .size(10.0),
@@ -139,9 +139,9 @@ impl App {
                     ui.vertical_centered(|ui| {
                         ui.label(
                             RichText::new(if rows.is_empty() {
-                                "Todavía no hay conexiones guardadas."
+                                crate::i18n::tr("Todavía no hay conexiones guardadas.")
                             } else {
-                                "Ninguna conexión coincide con la búsqueda."
+                                crate::i18n::tr("Ninguna conexión coincide con la búsqueda.")
                             })
                             .weak()
                             .size(11.0),
@@ -191,9 +191,7 @@ impl App {
                                                 Layout::right_to_left(Align::Center),
                                                 |ui| {
                                                     ui.label(
-                                                        RichText::new(format!(
-                                                            "último uso: {last}"
-                                                        ))
+                                                        RichText::new(crate::trf!("último uso: {last}", last = last))
                                                         .weak()
                                                         .size(9.5),
                                                     );
@@ -205,29 +203,26 @@ impl App {
                                     ui.horizontal(|ui| {
                                         if is_confirming {
                                             ui.label(
-                                                RichText::new(format!(
-                                                    "¿Eliminar «{}» y sus credenciales?",
-                                                    row.name
-                                                ))
+                                                RichText::new(crate::trf!("¿Eliminar «{}» y sus credenciales?", _0 = row.name))
                                                 .color(warn_color(dark))
                                                 .size(10.5),
                                             );
-                                            if ui.button("Sí, eliminar").clicked() {
+                                            if ui.button(crate::i18n::tr("Sí, eliminar")).clicked() {
                                                 delete = Some(row.target.clone());
                                                 clear_confirm = true;
                                             }
-                                            if ui.button("Cancelar").clicked() {
+                                            if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                                                 clear_confirm = true;
                                             }
                                         } else {
-                                            if ui.button("Editar").clicked() {
+                                            if ui.button(crate::i18n::tr("Editar")).clicked() {
                                                 edit = Some(row.target.clone());
                                             }
                                             if !row.credentials.is_empty()
                                                 && ui
-                                                    .button("Olvidar secreto")
+                                                    .button(crate::i18n::tr("Olvidar secreto"))
                                                     .on_hover_text(
-                                                        "Borra la contraseña o frase de paso guardada; el perfil se conserva.",
+                                                        crate::i18n::tr("Borra la contraseña o frase de paso guardada; el perfil se conserva."),
                                                     )
                                                     .clicked()
                                             {
@@ -235,9 +230,9 @@ impl App {
                                                     Some((row.target.clone(), row.credentials.clone()));
                                             }
                                             if ui
-                                                .button("Eliminar")
+                                                .button(crate::i18n::tr("Eliminar"))
                                                 .on_hover_text(
-                                                    "Borra el perfil y todas sus credenciales.",
+                                                    crate::i18n::tr("Borra el perfil y todas sus credenciales."),
                                                 )
                                                 .clicked()
                                             {
@@ -280,7 +275,7 @@ impl App {
             let mut errors = Vec::new();
             for credential in &credentials {
                 if let Err(error) = credential.forget() {
-                    errors.push(format!("{}: {error}", credential.label));
+                    errors.push(format!("{}: {error}", credential.label, error = error));
                 }
             }
             if let VaultTarget::Site(index) = target {
@@ -290,12 +285,9 @@ impl App {
                 let _ = profiles::save_sites(&self.sites);
             }
             self.vault_msg = Some(if errors.is_empty() {
-                "Credenciales olvidadas.".to_string()
+                crate::i18n::tr("Credenciales olvidadas.").to_string()
             } else {
-                format!(
-                    "No se pudieron borrar todas las credenciales: {}",
-                    errors.join("; ")
-                )
+                crate::trf!("No se pudieron borrar todas las credenciales: {}", _0 = errors.join("; "))
             });
         }
         if let Some(target) = delete {
@@ -304,14 +296,12 @@ impl App {
                     if index < self.sites.len() {
                         let name = self.sites[index].name.clone();
                         self.delete_site(index);
-                        self.vault_msg = Some(format!(
-                            "Sitio «{name}» eliminado junto con sus credenciales."
-                        ));
+                        self.vault_msg = Some(crate::trf!("Sitio «{name}» eliminado junto con sus credenciales.", name = name));
                     }
                 }
                 VaultTarget::Database(id) => {
                     self.db_ui.delete_profile_by_id(&id, ctx);
-                    self.vault_msg = Some("Conexión de base de datos eliminada.".to_string());
+                    self.vault_msg = Some(crate::i18n::tr("Conexión de base de datos eliminada.").to_string());
                 }
             }
             self.vault_selected = None;

@@ -45,26 +45,14 @@ impl<'a> DmlScriptBuilder<'a> {
     /// Escribe los comentarios iniciales sobre columnas excluidas.
     pub fn write_header(&mut self) -> Result<(), DbError> {
         if !self.plan.excluded_left.is_empty() {
-            self.sink.comment(&format!(
-                "-- Columnas excluidas (solo izquierda): {}",
-                self.plan.excluded_left.join(", ")
-            ))?;
+            self.sink.comment(&crate::trf!("-- Columnas excluidas (solo izquierda): {}", _0 = self.plan.excluded_left.join(", ")))?;
         }
         if !self.plan.excluded_right.is_empty() {
-            self.sink.comment(&format!(
-                "-- Columnas excluidas (solo derecha): {}",
-                self.plan.excluded_right.join(", ")
-            ))?;
+            self.sink.comment(&crate::trf!("-- Columnas excluidas (solo derecha): {}", _0 = self.plan.excluded_right.join(", ")))?;
         }
         if !self.plan.excluded_blobs.is_empty() {
-            self.sink.comment(&format!(
-                "-- Columnas BLOB excluidas por configuración: {}",
-                self.plan.excluded_blobs.join(", ")
-            ))?;
-            self.sink.warn(format!(
-                "Las columnas BLOB {} no se compararon ni se sincronizarán (modo excluir).",
-                self.plan.excluded_blobs.join(", ")
-            ));
+            self.sink.comment(&crate::trf!("-- Columnas BLOB excluidas por configuración: {}", _0 = self.plan.excluded_blobs.join(", ")))?;
+            self.sink.warn(crate::trf!("Las columnas BLOB {} no se compararon ni se sincronizarán (modo excluir).", _0 = self.plan.excluded_blobs.join(", ")));
         }
         Ok(())
     }
@@ -73,7 +61,7 @@ impl<'a> DmlScriptBuilder<'a> {
     pub fn push(&mut self, diff: &RowDiff) -> Result<(), DbError> {
         if self.plan.mode != DiffMode::Merge {
             return Err(DbError::SyncGen(
-                "no se puede generar DML por fila sin una clave única; usa solo DDL".to_string(),
+                crate::i18n::tr("no se puede generar DML por fila sin una clave única; usa solo DDL").to_string(),
             ));
         }
         match (self.direction, diff) {
@@ -128,10 +116,7 @@ impl<'a> DmlScriptBuilder<'a> {
 
         for (index, column) in plan.columns.iter().enumerate() {
             let value = row.values.get(index).ok_or_else(|| {
-                DbError::SyncGen(format!(
-                    "la fila no contiene el valor de la columna '{}'",
-                    column.name
-                ))
+                DbError::SyncGen(crate::trf!("la fila no contiene el valor de la columna '{}'", _0 = column.name))
             })?;
             if matches!(
                 value,
@@ -149,20 +134,13 @@ impl<'a> DmlScriptBuilder<'a> {
         if !omitted.is_empty() {
             let key = format_key(&row.pk);
             for column in &omitted {
-                self.sink.comment(&format!(
-                    "-- OMITIDO: BLOB no transferible en pk={key} (columna {column})"
-                ))?;
+                self.sink.comment(&crate::trf!("-- OMITIDO: BLOB no transferible en pk={key} (columna {column})", key = key, column = column))?;
             }
-            self.sink.warn(format!(
-                "Se omitieron columnas BLOB grandes en la fila con pk={key}; revisa el script."
-            ));
+            self.sink.warn(crate::trf!("Se omitieron columnas BLOB grandes en la fila con pk={key}; revisa el script.", key = key));
         }
 
         if columns.is_empty() {
-            self.sink.comment(&format!(
-                "-- OMITIDO: fila sin columnas insertables en pk={}",
-                format_key(&row.pk)
-            ))?;
+            self.sink.comment(&crate::trf!("-- OMITIDO: fila sin columnas insertables en pk={}", _0 = format_key(&row.pk)))?;
             return Ok(());
         }
 
@@ -207,29 +185,17 @@ impl<'a> DmlScriptBuilder<'a> {
         for &index in diff_cols {
             let index = usize::from(index);
             let column = plan.columns.get(index).ok_or_else(|| {
-                DbError::SyncGen(format!(
-                    "la columna con índice {index} no existe en el plan"
-                ))
+                DbError::SyncGen(crate::trf!("la columna con índice {index} no existe en el plan", index = index))
             })?;
             let value = source_row.values.get(index).ok_or_else(|| {
-                DbError::SyncGen(format!(
-                    "la fila no contiene el valor de la columna '{}'",
-                    column.name
-                ))
+                DbError::SyncGen(crate::trf!("la fila no contiene el valor de la columna '{}'", _0 = column.name))
             })?;
             if matches!(
                 value,
                 CanonicalValue::LargeBlob { .. } | CanonicalValue::LargeBlobSize { .. }
             ) {
-                self.sink.comment(&format!(
-                    "-- OMITIDO: BLOB no transferible en pk={} (columna {})",
-                    format_key(pk),
-                    column.name
-                ))?;
-                self.sink.warn(format!(
-                    "Se omitió la actualización de la columna BLOB grande '{}'.",
-                    column.name
-                ));
+                self.sink.comment(&crate::trf!("-- OMITIDO: BLOB no transferible en pk={} (columna {})", _0 = format_key(pk), _1 = column.name))?;
+                self.sink.warn(crate::trf!("Se omitió la actualización de la columna BLOB grande '{}'.", _0 = column.name));
                 continue;
             }
             let data_type = side_type(column, source_side);
@@ -284,11 +250,7 @@ fn where_clause(
     warnings: &mut Vec<String>,
 ) -> Result<String, DbError> {
     if key.len() != pk.len() {
-        return Err(DbError::SyncGen(format!(
-            "la clave de la fila tiene {} valores pero el plan espera {}",
-            pk.len(),
-            key.len()
-        )));
+        return Err(DbError::SyncGen(crate::trf!("la clave de la fila tiene {} valores pero el plan espera {}", _0 = pk.len(), _1 = key.len())));
     }
     let mut parts = Vec::with_capacity(key.len());
     for (key_column, value) in key.iter().zip(pk) {
@@ -296,10 +258,7 @@ fn where_clause(
             value,
             CanonicalValue::LargeBlob { .. } | CanonicalValue::LargeBlobSize { .. }
         ) {
-            return Err(DbError::SyncGen(format!(
-                "la clave '{}' no puede ser un BLOB grande",
-                key_column.name
-            )));
+            return Err(DbError::SyncGen(crate::trf!("la clave '{}' no puede ser un BLOB grande", _0 = key_column.name)));
         }
         let data_type = match target_side {
             DiffSide::Left => &key_column.left_type,

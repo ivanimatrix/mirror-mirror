@@ -48,11 +48,7 @@ impl FileRef {
     pub fn key(&self) -> String {
         match &self.spec {
             Spec::Local(p) => p.join(&self.rel).display().to_string(),
-            other => format!(
-                "{}/{}",
-                other.describe().trim_end_matches('/'),
-                self.rel.display()
-            ),
+            other => format!("{}/{}", other.describe().trim_end_matches('/'), self.rel.display()),
         }
     }
 
@@ -105,13 +101,13 @@ pub fn local_ref(p: &Path) -> FileRef {
 pub(super) fn ref_from_path_text(cur: &FileRef, text: &str) -> Result<FileRef, String> {
     let text = text.trim();
     if text.is_empty() {
-        return Err("Escribe la ruta del archivo".into());
+        return Err(crate::i18n::tr("Escribe la ruta del archivo").into());
     }
     match &cur.spec {
         Spec::Local(_) => {
             let p = Path::new(text);
             if p.file_name().is_none() {
-                return Err("La ruta debe incluir un nombre de archivo".into());
+                return Err(crate::i18n::tr("La ruta debe incluir un nombre de archivo").into());
             }
             let mut f = local_ref(p);
             f.exists = p.is_file();
@@ -127,13 +123,13 @@ pub(super) fn ref_from_path_text(cur: &FileRef, text: &str) -> Result<FileRef, S
                 Some(rest) => rest,
                 None if other.is_remote() && text.contains("://") => {
                     return Err(
-                        "La ruta debe ser del mismo sitio remoto que el archivo actual".into(),
+                        crate::i18n::tr("La ruta debe ser del mismo sitio remoto que el archivo actual").into(),
                     );
                 }
                 None => text.trim_start_matches('/'),
             };
             if rel.is_empty() {
-                return Err("La ruta debe incluir un nombre de archivo".into());
+                return Err(crate::i18n::tr("La ruta debe incluir un nombre de archivo").into());
             }
             Ok(FileRef {
                 spec: cur.spec.clone(),
@@ -172,7 +168,7 @@ impl FileTab {
 
     fn title(&self) -> String {
         let (a, b) = (self.left.name(), self.right.name());
-        let t = if a == b { a } else { format!("{a} vs {b}") };
+        let t = if a == b { a } else { crate::trf!("{a} vs {b}", a = a, b = b) };
         elide(&t, 30)
     }
 
@@ -266,7 +262,7 @@ fn elide(s: &str, max: usize) -> String {
         s.to_string()
     } else {
         let tail: String = s.chars().skip(n - (max - 1)).collect();
-        format!("…{tail}")
+        format!("…{tail}", tail = tail)
     }
 }
 
@@ -298,10 +294,10 @@ fn load_diff(l: &FileRef, r: &FileRef) -> DiffView {
         let hb = s.spawn(|| load_side(r));
         let a = ha
             .join()
-            .unwrap_or_else(|_| Err("Falló la carga del archivo izquierdo".into()));
+            .unwrap_or_else(|_| Err(crate::i18n::tr("Falló la carga del archivo izquierdo").into()));
         let b = hb
             .join()
-            .unwrap_or_else(|_| Err("Falló la carga del archivo derecho".into()));
+            .unwrap_or_else(|_| Err(crate::i18n::tr("Falló la carga del archivo derecho").into()));
         (a, b)
     });
     match (a, b) {

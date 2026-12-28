@@ -55,10 +55,7 @@ impl App {
             return Err(note);
         }
         if cfg.secret().is_some_and(|s| s.is_empty()) {
-            return Err(format!(
-                "El sitio «{}» necesita contraseña: cárgalo primero en la pestaña Carpetas",
-                site.name
-            ));
+            return Err(crate::trf!("El sitio «{}» necesita contraseña: cárgalo primero en la pestaña Carpetas", _0 = site.name));
         }
         cfg.to_spec()
     }
@@ -189,7 +186,7 @@ impl App {
                     }
                 }
                 Some(Err(TryRecvError::Disconnected)) => {
-                    t.diff = Some(DiffView::with_note("No se pudo cargar el archivo".into()));
+                    t.diff = Some(DiffView::with_note(crate::i18n::tr("No se pudo cargar el archivo").into()));
                     t.rx = None;
                     t.hl_done = true;
                     t.reset_stamps();
@@ -283,7 +280,7 @@ impl App {
                 }
                 self.tabs[i].hl_done = false;
                 self.tabs[i].hl_rx = None;
-                self.msg = "Archivo recargado desde el disco".into();
+                self.msg = crate::i18n::tr("Archivo recargado desde el disco").into();
             }
             Err(m) => {
                 // Si no se puede leer (binario, permisos…), se acepta la firma actual
@@ -296,7 +293,7 @@ impl App {
                     self.tabs[i].stamp_r = stamp;
                     self.tabs[i].ext_r = false;
                 }
-                self.msg = format!("No se pudo recargar el archivo: {m}");
+                self.msg = crate::trf!("No se pudo recargar el archivo: {m}", m = m);
             }
         }
         ctx.request_repaint();

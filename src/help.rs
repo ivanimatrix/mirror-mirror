@@ -49,7 +49,7 @@ impl App {
             ctx,
             &palette,
             "help-window",
-            "Información General",
+            crate::i18n::tr("Información General"),
             egui::vec2(760.0, 520.0),
             &mut open,
             |ui| {
@@ -77,7 +77,7 @@ fn draw_help(ui: &mut Ui, palette: &crate::ui::ThemePalette, tab: &mut usize) ->
 
         let atajos_active = *tab == 0;
         let atajos_resp = ui.add(
-            egui::Button::new(RichText::new("Atajos").strong().size(13.0).color(
+            egui::Button::new(RichText::new(crate::i18n::tr("Atajos")).strong().size(13.0).color(
                 if atajos_active {
                     palette.accent
                 } else {
@@ -99,7 +99,7 @@ fn draw_help(ui: &mut Ui, palette: &crate::ui::ThemePalette, tab: &mut usize) ->
         let about_active = *tab == 1;
         let about_resp =
             ui.add(
-                egui::Button::new(RichText::new("Sobre la app").size(13.0).color(
+                egui::Button::new(RichText::new(crate::i18n::tr("Sobre la app")).size(13.0).color(
                     if about_active {
                         palette.accent
                     } else {
@@ -178,13 +178,13 @@ fn draw_help(ui: &mut Ui, palette: &crate::ui::ThemePalette, tab: &mut usize) ->
                 ui.vertical(|ui| {
                     ui.label(
                         RichText::new(
-                            "Consejo: pulsa F1 en cualquier ventana para abrir esta ayuda.",
+                            crate::i18n::tr("Consejo: pulsa F1 en cualquier ventana para abrir esta ayuda."),
                         )
                         .size(11.5)
                         .color(palette.text_secondary),
                     );
                     ui.label(
-                        RichText::new("Los atajos también están disponibles desde el menú Ayuda.")
+                        RichText::new(crate::i18n::tr("Los atajos también están disponibles desde el menú Ayuda."))
                             .size(11.5)
                             .color(palette.text_muted),
                     );
@@ -198,7 +198,7 @@ fn draw_help(ui: &mut Ui, palette: &crate::ui::ThemePalette, tab: &mut usize) ->
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let btn = egui::Button::new(
-                RichText::new("Cerrar (Esc)")
+                RichText::new(crate::i18n::tr("Cerrar (Esc)"))
                     .size(12.0)
                     .color(palette.text_primary),
             )
@@ -223,12 +223,12 @@ fn shortcuts_column(
     grid_id: &str,
 ) {
     ui.label(
-        RichText::new(title)
+        RichText::new(crate::i18n::tr(title))
             .strong()
             .size(13.5)
             .color(palette.text_primary),
     );
-    ui.label(RichText::new(subtitle).size(11.0).color(palette.text_muted));
+    ui.label(RichText::new(crate::i18n::tr(subtitle)).size(11.0).color(palette.text_muted));
     ui.add_space(10.0);
 
     egui::Grid::new(grid_id)
@@ -236,10 +236,10 @@ fn shortcuts_column(
         .spacing([14.0, 8.0])
         .show(ui, |ui| {
             for (key, desc) in keys {
-                key_badge(ui, palette, key);
+                key_badge(ui, palette, crate::i18n::tr(key));
                 ui.horizontal(|ui| {
                     ui.set_min_height(22.0);
-                    ui.label(RichText::new(*desc).size(12.0).color(palette.text_primary));
+                    ui.label(RichText::new(crate::i18n::tr(desc)).size(12.0).color(palette.text_primary));
                 });
                 ui.end_row();
             }
@@ -289,10 +289,7 @@ fn about_content(ui: &mut Ui, palette: &crate::ui::ThemePalette) {
                             .color(palette.text_primary),
                     );
                     ui.label(
-                        RichText::new(format!(
-                            "Versión {} · Licencia MIT",
-                            env!("CARGO_PKG_VERSION")
-                        ))
+                        RichText::new(crate::trf!("Versión {} · Licencia MIT", _0 = env!("CARGO_PKG_VERSION")))
                         .size(11.0)
                         .color(palette.text_muted),
                     );
@@ -301,7 +298,7 @@ fn about_content(ui: &mut Ui, palette: &crate::ui::ThemePalette) {
             ui.add_space(8.0);
             ui.label(
                 RichText::new(
-                    "Comparador open-source de carpetas, archivos, ramas Git, servidores SFTP/FTP y bases de datos relacionales.",
+                    crate::i18n::tr("Comparador open-source de carpetas, archivos, ramas Git, servidores SFTP/FTP y bases de datos relacionales."),
                 )
                 .size(12.0)
                 .color(palette.text_secondary),
@@ -309,7 +306,7 @@ fn about_content(ui: &mut Ui, palette: &crate::ui::ThemePalette) {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("Repositorio: ")
+                    RichText::new(crate::i18n::tr("Repositorio: "))
                         .size(11.5)
                         .color(palette.text_muted),
                 );

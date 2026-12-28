@@ -132,7 +132,7 @@ pub fn load_sessions() -> Vec<Session> {
 }
 
 pub fn save_sessions(sessions: &[Session]) -> Result<(), String> {
-    let path = sessions_file().ok_or("no se encontró la carpeta de configuración")?;
+    let path = sessions_file().ok_or(crate::i18n::tr("no se encontró la carpeta de configuración"))?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -155,7 +155,7 @@ pub fn load_sites() -> Vec<Profile> {
 }
 
 pub fn save_sites(sites: &[Profile]) -> Result<(), String> {
-    let path = sites_file().ok_or("no se encontró la carpeta de configuración")?;
+    let path = sites_file().ok_or(crate::i18n::tr("no se encontró la carpeta de configuración"))?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }

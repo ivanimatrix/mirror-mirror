@@ -106,7 +106,7 @@ pub fn detect(fs: &mut dyn Fs) -> Option<GitInfo> {
 
     let head_hash = if detached { head_txt.clone() } else { refs.get(&head_name).cloned().unwrap_or_default() };
     let head_summary = if is_hash(&head_hash) {
-        format!("{} (leído de la carpeta .git del servidor)", short(&head_hash))
+        crate::trf!("{} (leído de la carpeta .git del servidor)", _0 = short(&head_hash))
     } else {
         String::new()
     };
@@ -121,7 +121,7 @@ pub fn detect(fs: &mut dyn Fs) -> Option<GitInfo> {
         .collect();
 
     Some(GitInfo {
-        root: PathBuf::from(format!("{git} (en el servidor)")),
+        root: PathBuf::from(crate::trf!("{git} (en el servidor)", git = git)),
         head: head_name,
         head_summary,
         detached,

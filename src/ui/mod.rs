@@ -36,7 +36,7 @@ fn ide_modal_header(ui: &mut Ui, palette: &ThemePalette, title: &str, close: &mu
                             )
                             .frame(false),
                         )
-                        .on_hover_text("Cerrar");
+                        .on_hover_text(crate::i18n::tr("Cerrar"));
                     if resp.clicked() {
                         *close = true;
                     }

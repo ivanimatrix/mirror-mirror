@@ -37,23 +37,14 @@ pub(super) fn write_ddl(
     // Vistas: nunca se crean ni eliminan automáticamente.
     for table in target.tables.values() {
         if table.kind == TableKind::View && !source.tables.contains_key(&table.name) {
-            body.warn(format!(
-                "La vista '{}' solo existe en el destino; no se elimina automáticamente.",
-                table.name
-            ));
-            body.manual(&format!(
-                "Eliminar manualmente la vista '{}' si ya no se necesita.",
-                table.name
-            ));
+            body.warn(crate::trf!("La vista '{}' solo existe en el destino; no se elimina automáticamente.", _0 = table.name));
+            body.manual(&crate::trf!("Eliminar manualmente la vista '{}' si ya no se necesita.", _0 = table.name));
         }
     }
     for table in source.tables.values() {
         if table.kind == TableKind::View && !target.tables.contains_key(&table.name) {
-            body.warn(format!(
-                "La vista '{}' no se crea automáticamente; añádela manualmente.",
-                table.name
-            ));
-            body.manual(&format!("Crear manualmente la vista '{}'.", table.name));
+            body.warn(crate::trf!("La vista '{}' no se crea automáticamente; añádela manualmente.", _0 = table.name));
+            body.manual(&crate::trf!("Crear manualmente la vista '{}'.", _0 = table.name));
         }
     }
     for source_table in source.tables.values() {
@@ -66,14 +57,8 @@ pub(super) fn write_ddl(
         if target_table.kind == TableKind::View
             && source_table.definition != target_table.definition
         {
-            body.warn(format!(
-                "La vista '{}' difiere entre los lados; actualízala manualmente.",
-                source_table.name
-            ));
-            body.manual(&format!(
-                "Actualizar manualmente la vista '{}'.",
-                source_table.name
-            ));
+            body.warn(crate::trf!("La vista '{}' difiere entre los lados; actualízala manualmente.", _0 = source_table.name));
+            body.manual(&crate::trf!("Actualizar manualmente la vista '{}'.", _0 = source_table.name));
         }
     }
 
@@ -82,12 +67,12 @@ pub(super) fn write_ddl(
     if has_cycle {
         if engine == DbEngine::Sqlite {
             body.warn(
-                "Hay un ciclo de claves foráneas entre las tablas nuevas; SQLite las crea en orden determinista."
+                crate::i18n::tr("Hay un ciclo de claves foráneas entre las tablas nuevas; SQLite las crea en orden determinista.")
                     .to_string(),
             );
         } else {
             body.warn(
-                "Hay un ciclo de claves foráneas entre las tablas nuevas; se crean primero sin FK y se añaden después."
+                crate::i18n::tr("Hay un ciclo de claves foráneas entre las tablas nuevas; se crean primero sin FK y se añaden después.")
                     .to_string(),
             );
         }
@@ -97,11 +82,8 @@ pub(super) fn write_ddl(
         let Some(table) = source.tables.get(name) else {
             continue;
         };
-        body.comment(&format!(
-            "-- La tabla '{}' solo existe en el origen y se crea.",
-            table.name
-        ))?;
-        body.set_risk(RiskLevel::Safe, &format!("Crear tabla '{}'", table.name));
+        body.comment(&crate::trf!("-- La tabla '{}' solo existe en el origen y se crea.", _0 = table.name))?;
+        body.set_risk(RiskLevel::Safe, &crate::trf!("Crear tabla '{}'", _0 = table.name));
         let create_sql = create_table_sql(
             engine,
             &target.schema,
@@ -114,7 +96,7 @@ pub(super) fn write_ddl(
         body.statement(&create_sql)?;
         body.set_risk(
             RiskLevel::Safe,
-            &format!("Crear índices de la tabla '{}'", table.name),
+            &crate::trf!("Crear índices de la tabla '{}'", _0 = table.name),
         );
         for index in table.indexes.values() {
             if let Some(sql) = create_index_sql(engine, &target.schema, &table.name, index, body) {
@@ -130,10 +112,7 @@ pub(super) fn write_ddl(
             for constraint in table.constraints.values() {
                 body.set_risk(
                     RiskLevel::Safe,
-                    &format!(
-                        "Añadir clave foránea '{}' a la tabla '{}'",
-                        constraint.name, table.name
-                    ),
+                    &crate::trf!("Añadir clave foránea '{}' a la tabla '{}'", _0 = constraint.name, _1 = table.name),
                 );
                 let clause = constraint_sql(engine, constraint, body.warnings_mut());
                 body.statement(&format!(
@@ -169,21 +148,15 @@ pub(super) fn write_ddl(
         }
         for constraint in table.constraints.values() {
             if dropped_names.contains(&constraint.referenced_table) {
-                body.warn(format!(
-                    "La tabla '{}' referencia a '{}', que se eliminará; la clave foránea debe quitarse manualmente antes.",
-                    table.name, constraint.referenced_table
-                ));
-                body.manual(&format!(
-                    "Eliminar manualmente la clave foránea '{}' de '{}' antes de borrar '{}'.",
-                    constraint.name, table.name, constraint.referenced_table
-                ));
+                body.warn(crate::trf!("La tabla '{}' referencia a '{}', que se eliminará; la clave foránea debe quitarse manualmente antes.", _0 = table.name, _1 = constraint.referenced_table));
+                body.manual(&crate::trf!("Eliminar manualmente la clave foránea '{}' de '{}' antes de borrar '{}'.", _0 = constraint.name, _1 = table.name, _2 = constraint.referenced_table));
             }
         }
     }
     let (drop_order, drop_cycle) = drop_order(target, &dropped_names);
     if drop_cycle {
         body.warn(
-            "Hay un ciclo de claves foráneas entre las tablas que se eliminan; revisa el orden manualmente."
+            crate::i18n::tr("Hay un ciclo de claves foráneas entre las tablas que se eliminan; revisa el orden manualmente.")
                 .to_string(),
         );
     }
@@ -191,17 +164,11 @@ pub(super) fn write_ddl(
         let Some(table) = target.tables.get(&name) else {
             continue;
         };
-        body.comment(&format!(
-            "-- La tabla '{}' solo existe en el destino y se elimina.",
-            table.name
-        ))?;
-        body.warn(format!(
-            "Se eliminará la tabla '{}' del destino; revisa que no contenga datos necesarios.",
-            table.name
-        ));
+        body.comment(&crate::trf!("-- La tabla '{}' solo existe en el destino y se elimina.", _0 = table.name))?;
+        body.warn(crate::trf!("Se eliminará la tabla '{}' del destino; revisa que no contenga datos necesarios.", _0 = table.name));
         body.set_risk(
             RiskLevel::Destructive,
-            &format!("Eliminar tabla '{}' y todos sus datos", table.name),
+            &crate::trf!("Eliminar tabla '{}' y todos sus datos", _0 = table.name),
         );
         body.statement(&format!(
             "DROP TABLE IF EXISTS {};",
@@ -385,7 +352,7 @@ fn alter_table_sql(
         if uses_removed {
             body.set_risk(
                 RiskLevel::PotentiallyDestructive,
-                &format!("Eliminar índice '{}' de '{}'", index.name, source.name),
+                &crate::trf!("Eliminar índice '{}' de '{}'", _0 = index.name, _1 = source.name),
             );
             body.statement(&drop_index_sql(engine, target_schema, &source.name, index))?;
             dropped_indexes.insert(name.clone());
@@ -395,7 +362,7 @@ fn alter_table_sql(
     for column in removed {
         body.set_risk(
             RiskLevel::Destructive,
-            &format!("Eliminar columna '{}' de '{}'", column.name, source.name),
+            &crate::trf!("Eliminar columna '{}' de '{}'", _0 = column.name, _1 = source.name),
         );
         body.statement(&format!(
             "ALTER TABLE {target_table} DROP COLUMN {};",
@@ -405,10 +372,7 @@ fn alter_table_sql(
 
     for column in &added {
         if !column.nullable && column.default.is_none() {
-            body.warn(format!(
-                "La columna '{}' es NOT NULL y no tiene DEFAULT; añadirla a una tabla con datos puede fallar.",
-                column.name
-            ));
+            body.warn(crate::trf!("La columna '{}' es NOT NULL y no tiene DEFAULT; añadirla a una tabla con datos puede fallar.", _0 = column.name));
         }
         let meta = source.extras.column_meta.get(&column.name);
         let risk = if column.nullable || column.default.is_some() {
@@ -418,7 +382,7 @@ fn alter_table_sql(
         };
         body.set_risk(
             risk,
-            &format!("Añadir columna '{}' a '{}'", column.name, source.name),
+            &crate::trf!("Añadir columna '{}' a '{}'", _0 = column.name, _1 = source.name),
         );
         let definition =
             column_definition(engine, column, source_engine, meta, body.warnings_mut());
@@ -432,21 +396,12 @@ fn alter_table_sql(
         if engine == DbEngine::Postgres
             && meta != target.extras.column_meta.get(&target_column.name)
         {
-            body.warn(format!(
-                "La columna '{}' cambió identidad, generación, collation u ON UPDATE; PostgreSQL requiere una migración manual para esos atributos.",
-                source_column.name
-            ));
-            body.manual(&format!(
-                "Migrar manualmente identidad/generación/collation de la columna '{}'.",
-                source_column.name
-            ));
+            body.warn(crate::trf!("La columna '{}' cambió identidad, generación, collation u ON UPDATE; PostgreSQL requiere una migración manual para esos atributos.", _0 = source_column.name));
+            body.manual(&crate::trf!("Migrar manualmente identidad/generación/collation de la columna '{}'.", _0 = source_column.name));
         }
         body.set_risk(
             RiskLevel::PotentiallyDestructive,
-            &format!(
-                "Modificar columna '{}' de '{}'",
-                source_column.name, source.name
-            ),
+            &crate::trf!("Modificar columna '{}' de '{}'", _0 = source_column.name, _1 = source.name),
         );
         for statement in modify_column_sqls(
             engine,
@@ -462,34 +417,16 @@ fn alter_table_sql(
     }
 
     if primary_key_changed {
-        body.warn(format!(
-            "La clave primaria de '{}' cambió; ajústala manualmente en el destino.",
-            source.name
-        ));
-        body.manual(&format!(
-            "Cambiar manualmente la clave primaria de '{}'.",
-            source.name
-        ));
+        body.warn(crate::trf!("La clave primaria de '{}' cambió; ajústala manualmente en el destino.", _0 = source.name));
+        body.manual(&crate::trf!("Cambiar manualmente la clave primaria de '{}'.", _0 = source.name));
     }
     if constraints_changed {
-        body.warn(format!(
-            "Las restricciones de clave foránea de '{}' cambiaron; revísalas manualmente.",
-            source.name
-        ));
-        body.manual(&format!(
-            "Revisar manualmente las claves foráneas de '{}'.",
-            source.name
-        ));
+        body.warn(crate::trf!("Las restricciones de clave foránea de '{}' cambiaron; revísalas manualmente.", _0 = source.name));
+        body.manual(&crate::trf!("Revisar manualmente las claves foráneas de '{}'.", _0 = source.name));
     }
     if checks_changed {
-        body.warn(format!(
-            "Las restricciones CHECK de '{}' cambiaron; ajústalas manualmente en el destino.",
-            source.name
-        ));
-        body.manual(&format!(
-            "Actualizar manualmente las restricciones CHECK de '{}'.",
-            source.name
-        ));
+        body.warn(crate::trf!("Las restricciones CHECK de '{}' cambiaron; ajústalas manualmente en el destino.", _0 = source.name));
+        body.manual(&crate::trf!("Actualizar manualmente las restricciones CHECK de '{}'.", _0 = source.name));
     }
 
     let remaining_target_indexes = target
@@ -556,12 +493,7 @@ fn modify_column_sqls(
                         )),
                     }
                 } else {
-                    warnings.push(format!(
-                        "Se omitió el cambio de DEFAULT de la columna '{}': proviene de {} y el destino es {}.",
-                        source.name,
-                        source_engine.name(),
-                        engine.name()
-                    ));
+                    warnings.push(crate::trf!("Se omitió el cambio de DEFAULT de la columna '{}': proviene de {} y el destino es {}.", _0 = source.name, _1 = source_engine.name(), _2 = engine.name()));
                 }
             }
             statements
@@ -580,19 +512,10 @@ fn rebuild_sqlite_table(
     let temp_name = format!("{}__sync_new", source.name);
     body.set_risk(
         RiskLevel::PotentiallyDestructive,
-        &format!(
-            "Reconstruir la tabla '{}' para aplicar cambios de tipo o restricciones",
-            source.name
-        ),
+        &crate::trf!("Reconstruir la tabla '{}' para aplicar cambios de tipo o restricciones", _0 = source.name),
     );
-    body.comment(&format!(
-        "-- Reconstrucción de '{}': SQLite no admite MODIFY COLUMN.",
-        source.name
-    ))?;
-    body.warn(format!(
-        "La tabla '{}' se reconstruye para aplicar cambios de tipo, clave primaria o restricciones.",
-        source.name
-    ));
+    body.comment(&crate::trf!("-- Reconstrucción de '{}': SQLite no admite MODIFY COLUMN.", _0 = source.name))?;
+    body.warn(crate::trf!("La tabla '{}' se reconstruye para aplicar cambios de tipo, clave primaria o restricciones.", _0 = source.name));
 
     let create_sql = create_table_sql(
         DbEngine::Sqlite,
@@ -610,10 +533,7 @@ fn rebuild_sqlite_table(
         .filter(|column| target.columns.iter().any(|c| c.name == column.name))
         .collect::<Vec<_>>();
     if common.is_empty() {
-        body.warn(format!(
-            "La tabla '{}' no tiene columnas en común con el destino; no se copiarán datos.",
-            source.name
-        ));
+        body.warn(crate::trf!("La tabla '{}' no tiene columnas en común con el destino; no se copiarán datos.", _0 = source.name));
     } else {
         let columns = common
             .iter()
@@ -661,7 +581,7 @@ fn sync_indexes(
         if !unchanged {
             body.set_risk(
                 RiskLevel::PotentiallyDestructive,
-                &format!("Eliminar índice '{}' de '{}'", target_index.name, table),
+                &crate::trf!("Eliminar índice '{}' de '{}'", _0 = target_index.name, _1 = table),
             );
             body.statement(&drop_index_sql(engine, schema, table, target_index))?;
         }
@@ -673,7 +593,7 @@ fn sync_indexes(
         if !unchanged {
             body.set_risk(
                 RiskLevel::Safe,
-                &format!("Crear índice '{}' en '{}'", source_index.name, table),
+                &crate::trf!("Crear índice '{}' en '{}'", _0 = source_index.name, _1 = table),
             );
             if let Some(sql) = create_index_sql(engine, schema, table, source_index, body) {
                 body.statement(&sql)?;
@@ -693,10 +613,7 @@ fn create_table_sql(
     warnings: &mut Vec<String>,
 ) -> Result<String, DbError> {
     if table.kind == TableKind::View {
-        return Err(DbError::SyncGen(format!(
-            "no se puede generar un CREATE TABLE para la vista '{}'",
-            table.name
-        )));
+        return Err(DbError::SyncGen(crate::trf!("no se puede generar un CREATE TABLE para la vista '{}'", _0 = table.name)));
     }
 
     let mut lines = Vec::new();
@@ -728,11 +645,7 @@ fn create_table_sql(
             if engine == DbEngine::Postgres {
                 line.push_str(" NOT ENFORCED");
             } else {
-                warnings.push(format!(
-                    "{} no admite CHECK NOT ENFORCED; la restricción '{}' se creará aplicada.",
-                    engine.name(),
-                    check.name
-                ));
+                warnings.push(crate::trf!("{} no admite CHECK NOT ENFORCED; la restricción '{}' se creará aplicada.", _0 = engine.name(), _1 = check.name));
             }
         }
         lines.push(line);
@@ -747,10 +660,7 @@ fn create_table_sql(
     }
 
     if lines.is_empty() {
-        return Err(DbError::SyncGen(format!(
-            "la tabla '{}' no tiene columnas",
-            table.name
-        )));
+        return Err(DbError::SyncGen(crate::trf!("la tabla '{}' no tiene columnas", _0 = table.name)));
     }
 
     Ok(format!(
@@ -783,14 +693,8 @@ fn column_definition(
             | CanonicalType::UnsignedInt16
             | CanonicalType::UnsignedInt32
             | CanonicalType::UnsignedInt64,
-        ) => warnings.push(format!(
-            "La columna '{}' es entera sin signo; PostgreSQL no la soporta y se usará un tipo más amplio con signo.",
-            column.name
-        )),
-        (DbEngine::Sqlite, CanonicalType::UnsignedInt64) => warnings.push(format!(
-            "El entero sin signo de 64 bits de '{}' supera el rango de SQLite (i64); revisa los valores límite.",
-            column.name
-        )),
+        ) => warnings.push(crate::trf!("La columna '{}' es entera sin signo; PostgreSQL no la soporta y se usará un tipo más amplio con signo.", _0 = column.name)),
+        (DbEngine::Sqlite, CanonicalType::UnsignedInt64) => warnings.push(crate::trf!("El entero sin signo de 64 bits de '{}' supera el rango de SQLite (i64); revisa los valores límite.", _0 = column.name)),
         _ => {}
     }
 
@@ -798,10 +702,7 @@ fn column_definition(
     if let Some(generated) = generated {
         let mut stored = generated.stored;
         if engine == DbEngine::Postgres && !stored {
-            warnings.push(format!(
-                "PostgreSQL no admite columnas generadas VIRTUAL; '{}' se creará STORED.",
-                column.name
-            ));
+            warnings.push(crate::trf!("PostgreSQL no admite columnas generadas VIRTUAL; '{}' se creará STORED.", _0 = column.name));
             stored = true;
         }
         definition.push_str(&format!(
@@ -814,12 +715,7 @@ fn column_definition(
             definition.push_str(" DEFAULT ");
             definition.push_str(&normalize_sql(default));
         } else {
-            warnings.push(format!(
-                "Se omitió el DEFAULT de la columna '{}': proviene de {} y el destino es {}.",
-                column.name,
-                source_engine.name(),
-                engine.name()
-            ));
+            warnings.push(crate::trf!("Se omitió el DEFAULT de la columna '{}': proviene de {} y el destino es {}.", _0 = column.name, _1 = source_engine.name(), _2 = engine.name()));
         }
     }
 
@@ -828,13 +724,7 @@ fn column_definition(
             if source_engine == engine {
                 definition.push_str(&format!(" COLLATE {}", normalize_sql(collation)));
             } else {
-                warnings.push(format!(
-                    "Se omitió la collation '{}' de '{}': no es portable de {} a {}.",
-                    collation,
-                    column.name,
-                    source_engine.name(),
-                    engine.name()
-                ));
+                warnings.push(crate::trf!("Se omitió la collation '{}' de '{}': no es portable de {} a {}.", _0 = collation, _1 = column.name, _2 = source_engine.name(), _3 = engine.name()));
             }
         }
         match (&meta.identity, meta.auto_increment) {
@@ -844,24 +734,15 @@ fn column_definition(
                     Identity::ByDefault => " GENERATED BY DEFAULT AS IDENTITY",
                 }),
                 DbEngine::MySql => definition.push_str(" AUTO_INCREMENT"),
-                DbEngine::Sqlite => warnings.push(format!(
-                    "SQLite no admite identidad en la columna '{}'; se omitió.",
-                    column.name
-                )),
+                DbEngine::Sqlite => warnings.push(crate::trf!("SQLite no admite identidad en la columna '{}'; se omitió.", _0 = column.name)),
             },
             (None, true) => match engine {
                 DbEngine::MySql => definition.push_str(" AUTO_INCREMENT"),
                 DbEngine::Postgres => {
                     definition.push_str(" GENERATED BY DEFAULT AS IDENTITY");
-                    warnings.push(format!(
-                        "El autoincremento de '{}' se traduce a IDENTITY (BY DEFAULT) en PostgreSQL.",
-                        column.name
-                    ));
+                    warnings.push(crate::trf!("El autoincremento de '{}' se traduce a IDENTITY (BY DEFAULT) en PostgreSQL.", _0 = column.name));
                 }
-                DbEngine::Sqlite => warnings.push(format!(
-                    "SQLite solo admite AUTOINCREMENT en una PRIMARY KEY entera; el autoincremento de '{}' se omitió.",
-                    column.name
-                )),
+                DbEngine::Sqlite => warnings.push(crate::trf!("SQLite solo admite AUTOINCREMENT en una PRIMARY KEY entera; el autoincremento de '{}' se omitió.", _0 = column.name)),
             },
             (None, false) => {}
         }
@@ -869,11 +750,7 @@ fn column_definition(
             if engine == DbEngine::MySql && source_engine == DbEngine::MySql {
                 definition.push_str(&format!(" ON UPDATE {}", normalize_sql(on_update)));
             } else {
-                warnings.push(format!(
-                    "Se omitió ON UPDATE de '{}': no es portable a {}.",
-                    column.name,
-                    engine.name()
-                ));
+                warnings.push(crate::trf!("Se omitió ON UPDATE de '{}': no es portable a {}.", _0 = column.name, _1 = engine.name()));
             }
         }
     }
@@ -919,12 +796,7 @@ fn constraint_sql(engine: DbEngine, constraint: &Constraint, warnings: &mut Vec<
                 sql.push_str(" MATCH ");
                 sql.push_str(&normalize_sql(match_type));
             } else {
-                warnings.push(format!(
-                    "{} no aplica MATCH {}; la restricción '{}' se creará con el comportamiento por defecto.",
-                    engine.name(),
-                    match_type,
-                    constraint.name
-                ));
+                warnings.push(crate::trf!("{} no aplica MATCH {}; la restricción '{}' se creará con el comportamiento por defecto.", _0 = engine.name(), _1 = match_type, _2 = constraint.name));
             }
         }
     }
@@ -935,11 +807,7 @@ fn constraint_sql(engine: DbEngine, constraint: &Constraint, warnings: &mut Vec<
                 sql.push_str(" INITIALLY DEFERRED");
             }
         } else {
-            warnings.push(format!(
-                "{} no admite restricciones diferibles; '{}' se creará inmediata.",
-                engine.name(),
-                constraint.name
-            ));
+            warnings.push(crate::trf!("{} no admite restricciones diferibles; '{}' se creará inmediata.", _0 = engine.name(), _1 = constraint.name));
         }
     }
     sql
@@ -953,10 +821,7 @@ fn create_index_sql(
     body: &mut dyn ScriptSink,
 ) -> Option<String> {
     if index.columns.is_empty() {
-        body.warn(format!(
-            "El índice '{}' de '{}' no tiene columnas y se omite.",
-            index.name, table
-        ));
+        body.warn(crate::trf!("El índice '{}' de '{}' no tiene columnas y se omite.", _0 = index.name, _1 = table));
         return None;
     }
     let mut elements = Vec::with_capacity(index.columns.len());
@@ -965,10 +830,7 @@ fn create_index_sql(
             (Some(name), _) => quote(engine, name),
             (None, Some(expression)) => format!("({})", normalize_sql(expression)),
             (None, None) => {
-                body.warn(format!(
-                    "El índice '{}' de '{}' contiene un elemento desconocido y se omite.",
-                    index.name, table
-                ));
+                body.warn(crate::trf!("El índice '{}' de '{}' contiene un elemento desconocido y se omite.", _0 = index.name, _1 = table));
                 return None;
             }
         };
@@ -976,11 +838,7 @@ fn create_index_sql(
             if engine == DbEngine::MySql {
                 element.push_str(&format!("({length})"));
             } else {
-                body.warn(format!(
-                    "El prefijo de longitud {length} del índice '{}' no se puede reproducir en {}.",
-                    index.name,
-                    engine.name()
-                ));
+                body.warn(crate::trf!("El prefijo de longitud {length} del índice '{}' no se puede reproducir en {}.", length = length, _0 = index.name, _1 = engine.name()));
             }
         }
         if column.descending {
@@ -998,10 +856,7 @@ fn create_index_sql(
                         });
                     }
                 }
-                DbEngine::MySql => body.warn(format!(
-                    "MySQL no admite NULLS FIRST/LAST explícito en el índice '{}'; se ignora el orden de NULL.",
-                    index.name
-                )),
+                DbEngine::MySql => body.warn(crate::trf!("MySQL no admite NULLS FIRST/LAST explícito en el índice '{}'; se ignora el orden de NULL.", _0 = index.name)),
             }
         }
         elements.push(element);
@@ -1020,12 +875,7 @@ fn create_index_sql(
             DbEngine::Sqlite => value.eq_ignore_ascii_case("btree"),
         };
         if !compatible {
-            body.warn(format!(
-                "El método de índice '{}' de '{}' no es compatible con {}; se omite el método.",
-                value,
-                index.name,
-                engine.name()
-            ));
+            body.warn(crate::trf!("El método de índice '{}' de '{}' no es compatible con {}; se omite el método.", _0 = value, _1 = index.name, _2 = engine.name()));
             method = None;
         }
     }
@@ -1033,10 +883,7 @@ fn create_index_sql(
     let predicate = match (&index.predicate, engine) {
         (Some(predicate), DbEngine::Postgres | DbEngine::Sqlite) => Some(normalize_sql(predicate)),
         (Some(_), DbEngine::MySql) => {
-            body.warn(format!(
-                "MySQL no admite índices parciales; el índice '{}' se crea completo.",
-                index.name
-            ));
+            body.warn(crate::trf!("MySQL no admite índices parciales; el índice '{}' se crea completo.", _0 = index.name));
             None
         }
         (None, _) => None,
@@ -1047,11 +894,7 @@ fn create_index_sql(
     } else if engine == DbEngine::Postgres {
         index.include.clone()
     } else {
-        body.warn(format!(
-            "{} no admite INCLUDE en índices; se omite la lista del índice '{}'.",
-            engine.name(),
-            index.name
-        ));
+        body.warn(crate::trf!("{} no admite INCLUDE en índices; se omite la lista del índice '{}'.", _0 = engine.name(), _1 = index.name));
         Vec::new()
     };
 

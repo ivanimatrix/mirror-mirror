@@ -132,7 +132,7 @@ pub fn checkout(folder: &Path, branch: &str) -> Result<(), String> {
     let mut cb = CheckoutBuilder::new();
     cb.safe();
     repo.checkout_tree(&obj, Some(&mut cb)).map_err(|e| {
-        format!("{e}. Guarda (commit/stash) tus cambios locales e inténtalo de nuevo")
+        crate::trf!("{e}. Guarda (commit/stash) tus cambios locales e inténtalo de nuevo", e = e)
     })?;
     repo.set_head(&refname).map_err(|e| e.to_string())
 }

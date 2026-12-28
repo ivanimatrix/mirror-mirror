@@ -6,11 +6,11 @@ impl App {
         if !self.entries.is_empty() && self.tree_mode && self.tree_from_listing {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("Cambiaste una carpeta: se muestra su contenido. Pulsa «Comparar» para compararlas.")
+                    RichText::new(crate::i18n::tr("Cambiaste una carpeta: se muestra su contenido. Pulsa «Comparar» para compararlas."))
                         .color(warn_color(ui.visuals().dark_mode))
                         .size(12.5),
                 );
-                if ui.button("Ver la comparación anterior").clicked() {
+                if ui.button(crate::i18n::tr("Ver la comparación anterior")).clicked() {
                     back_to_table = true;
                 }
             });
@@ -22,11 +22,11 @@ impl App {
             ui.add_space(8.0);
             ui.vertical_centered(|ui| {
                 if self.scanning {
-                    ui.heading("Comparando…");
+                    ui.heading(crate::i18n::tr("Comparando…"));
                 } else {
-                    ui.heading("Elige una carpeta a cada lado");
+                    ui.heading(crate::i18n::tr("Elige una carpeta a cada lado"));
                     ui.label(
-                        RichText::new("Su contenido se lista al instante. Después pulsa «Comparar». Pueden ser carpetas locales o servidores SFTP/FTP.")
+                        RichText::new(crate::i18n::tr("Su contenido se lista al instante. Después pulsa «Comparar». Pueden ser carpetas locales o servidores SFTP/FTP."))
                             .weak(),
                     );
                 }
@@ -84,7 +84,7 @@ impl App {
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("selecciona una carpeta a cada lado y compara cuando quieras")
+                RichText::new(crate::i18n::tr("selecciona una carpeta a cada lado y compara cuando quieras"))
                     .weak()
                     .size(11.5),
             );
@@ -92,15 +92,15 @@ impl App {
             ui.add(
                 egui::TextEdit::singleline(&mut self.tree_filter)
                     .desired_width(250.0)
-                    .hint_text("Filtrar lo listado…"),
+                    .hint_text(crate::i18n::tr("Filtrar lo listado…")),
             )
             .on_hover_text(
-                "Filtra las filas ya cargadas. Ctrl+F abre el buscador de carpetas y archivos.",
+                crate::i18n::tr("Filtra las filas ya cargadas. Ctrl+F abre el buscador de carpetas y archivos."),
             );
             if !self.tree_filter.is_empty()
                 && ui
                     .small_button("×")
-                    .on_hover_text("Quitar filtro")
+                    .on_hover_text(crate::i18n::tr("Quitar filtro"))
                     .clicked()
             {
                 self.tree_filter.clear();
@@ -109,22 +109,22 @@ impl App {
             if !self.entries.is_empty() {
                 ui.add_enabled(
                     !self.entries.is_empty(),
-                    egui::Checkbox::new(&mut self.tree_only_diff, "Solo diferencias"),
+                    egui::Checkbox::new(&mut self.tree_only_diff, crate::i18n::tr("Solo diferencias")),
                 )
-                .on_hover_text("Oculta las filas idénticas: deja solo lo que cambia entre lados");
+                .on_hover_text(crate::i18n::tr("Oculta las filas idénticas: deja solo lo que cambia entre lados"));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let has_rows = !self.tree_l.rows.is_empty() || !self.tree_r.rows.is_empty();
                 if ui
-                    .add_enabled(has_rows, egui::Button::new("Contraer"))
-                    .on_hover_text("Contrae todas las carpetas de ambos lados")
+                    .add_enabled(has_rows, egui::Button::new(crate::i18n::tr("Contraer")))
+                    .on_hover_text(crate::i18n::tr("Contrae todas las carpetas de ambos lados"))
                     .clicked()
                 {
                     collapse_all = true;
                 }
                 if ui
-                    .add_enabled(has_rows, egui::Button::new("Expandir"))
-                    .on_hover_text("Expande todas las carpetas de ambos lados (carga diferida)")
+                    .add_enabled(has_rows, egui::Button::new(crate::i18n::tr("Expandir")))
+                    .on_hover_text(crate::i18n::tr("Expande todas las carpetas de ambos lados (carga diferida)"))
                     .clicked()
                 {
                     expand_all = true;
@@ -152,9 +152,9 @@ impl App {
         let mut pending_diff: Option<PathBuf> = None;
         ui.horizontal_wrapped(|ui| {
             let mut root_manage: Option<ManagePrompt> = None;
-            ui.menu_button("Nuevo", |ui| {
+            ui.menu_button(crate::i18n::tr("Nuevo"), |ui| {
                 if ui
-                    .add_enabled(writable_l, egui::Button::new("Carpeta en la izquierda…"))
+                    .add_enabled(writable_l, egui::Button::new(crate::i18n::tr("Carpeta en la izquierda…")))
                     .clicked()
                 {
                     root_manage = Some(ManagePrompt {
@@ -169,7 +169,7 @@ impl App {
                     ui.close_menu();
                 }
                 if ui
-                    .add_enabled(writable_r, egui::Button::new("Carpeta en la derecha…"))
+                    .add_enabled(writable_r, egui::Button::new(crate::i18n::tr("Carpeta en la derecha…")))
                     .clicked()
                 {
                     root_manage = Some(ManagePrompt {
@@ -185,7 +185,7 @@ impl App {
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(writable_l, egui::Button::new("Archivo en la izquierda…"))
+                    .add_enabled(writable_l, egui::Button::new(crate::i18n::tr("Archivo en la izquierda…")))
                     .clicked()
                 {
                     root_manage = Some(ManagePrompt {
@@ -200,7 +200,7 @@ impl App {
                     ui.close_menu();
                 }
                 if ui
-                    .add_enabled(writable_r, egui::Button::new("Archivo en la derecha…"))
+                    .add_enabled(writable_r, egui::Button::new(crate::i18n::tr("Archivo en la derecha…")))
                     .clicked()
                 {
                     root_manage = Some(ManagePrompt {
@@ -216,16 +216,16 @@ impl App {
                 }
             })
             .response
-            .on_hover_text("Crea una carpeta o un archivo en la raíz de un lado");
+            .on_hover_text(crate::i18n::tr("Crea una carpeta o un archivo en la raíz de un lado"));
             if let Some(p) = root_manage {
                 self.manage_prompt = Some(p);
             }
             ui.separator();
-            ui.label(format!("{} seleccionados", self.tree_selected.len()));
+            ui.label(crate::trf!("{} seleccionados", _0 = self.tree_selected.len()));
             let any = !self.tree_selected.is_empty() && (writable_l || writable_r);
             let del_btn = ui
-                .add_enabled(any, egui::Button::new("Borrar selección…"))
-                .on_hover_text("Borra de un lado o de ambos los archivos y carpetas seleccionados");
+                .add_enabled(any, egui::Button::new(crate::i18n::tr("Borrar selección…")))
+                .on_hover_text(crate::i18n::tr("Borra de un lado o de ambos los archivos y carpetas seleccionados"));
             #[cfg(test)]
             {
                 self.dbg.toolbar_delete = Some(del_btn.rect);
@@ -234,14 +234,14 @@ impl App {
                 want_delete = Some(None);
             }
             if ui
-                .add_enabled(!self.tree_selected.is_empty(), egui::Button::new("Limpiar"))
+                .add_enabled(!self.tree_selected.is_empty(), egui::Button::new(crate::i18n::tr("Limpiar")))
                 .clicked()
             {
                 clear_sel = true;
             }
             if ui
-                .button("Seleccionar todo")
-                .on_hover_text("Selecciona todos los elementos de ambos lados (también Ctrl+A)")
+                .button(crate::i18n::tr("Seleccionar todo"))
+                .on_hover_text(crate::i18n::tr("Selecciona todos los elementos de ambos lados (también Ctrl+A)"))
                 .clicked()
             {
                 sel_all = true;
@@ -253,9 +253,9 @@ impl App {
                         .any(|e| &e.rel == rel && e.left.is_some() && e.right.is_some())
                 });
             if ui
-                .add_enabled(single_both, egui::Button::new("Ver diferencias"))
+                .add_enabled(single_both, egui::Button::new(crate::i18n::tr("Ver diferencias")))
                 .on_hover_text(
-                    "Abre la comparación del elemento seleccionado (también Enter o doble clic)",
+                    crate::i18n::tr("Abre la comparación del elemento seleccionado (también Enter o doble clic)"),
                 )
                 .clicked()
             {
@@ -291,7 +291,7 @@ impl App {
         ui.add_space(2.0);
         ui.label(
             RichText::new(
-                "Clic: seleccionar y enlazar el otro panel · Doble clic: diferencias · Enter: ver diferencias · Ctrl+clic: varios · Mayús+clic: rango · Clic derecho: acciones · Supr: borrar",
+                crate::i18n::tr("Clic: seleccionar y enlazar el otro panel · Doble clic: diferencias · Enter: ver diferencias · Ctrl+clic: varios · Mayús+clic: rango · Clic derecho: acciones · Supr: borrar"),
             )
             .weak()
             .size(11.5),
@@ -368,7 +368,7 @@ impl App {
             tree_side(
                 &mut c[0],
                 "arbol_izq",
-                "IZQ",
+                crate::i18n::tr("IZQ"),
                 &mut self.tree_l,
                 &diffs,
                 &statuses,
@@ -392,7 +392,7 @@ impl App {
             tree_side(
                 &mut c[1],
                 "arbol_der",
-                "DER",
+                crate::i18n::tr("DER"),
                 &mut self.tree_r,
                 &diffs,
                 &statuses,
@@ -446,7 +446,7 @@ impl App {
         }
         if let Some(from_left) = actions.copy {
             if self.busy() {
-                self.msg = "Hay una operación en curso".into();
+                self.msg = crate::i18n::tr("Hay una operación en curso").into();
             } else {
                 let idxs: BTreeSet<usize> = self
                     .entries
@@ -463,7 +463,7 @@ impl App {
                     .map(|(i, _)| i)
                     .collect();
                 if idxs.is_empty() {
-                    self.msg = "Selecciona algún elemento comparado para copiarlo".into();
+                    self.msg = crate::i18n::tr("Selecciona algún elemento comparado para copiarlo").into();
                 } else {
                     self.selected = idxs;
                     self.last_clicked = None;

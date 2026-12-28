@@ -45,11 +45,13 @@ pub fn normalize_xml(text: &str) -> Result<String, String> {
             }
             MarkupToken::End { name } => {
                 let Some(open) = stack.pop() else {
-                    return Err(format!("XML inválido: cierre </{name}> sin apertura"));
+                    return Err(crate::trf!("XML inválido: cierre </{name}> sin apertura", name = name));
                 };
                 if open != name {
-                    return Err(format!(
-                        "XML inválido: se cierra </{name}> pero está abierto <{open}>"
+                    return Err(crate::trf!(
+                        "XML inválido: se cierra </{name}> pero está abierto <{open}>",
+                        name = name,
+                        open = open
                     ));
                 }
                 out.push_str(&format!("</{name}>\n"));
@@ -65,7 +67,7 @@ pub fn normalize_xml(text: &str) -> Result<String, String> {
         }
     }
     if let Some(open) = stack.pop() {
-        return Err(format!("XML inválido: falta cerrar <{open}>"));
+        return Err(crate::trf!("XML inválido: falta cerrar <{open}>", open = open));
     }
     Ok(out)
 }
@@ -104,7 +106,7 @@ pub fn normalize_html(text: &str) -> Result<String, String> {
         }
     }
     if !saw_tag {
-        return Err("el documento no contiene etiquetas".into());
+        return Err(crate::i18n::tr("el documento no contiene etiquetas").into());
     }
     Ok(out)
 }
@@ -127,7 +129,7 @@ pub(crate) fn markup_tokens(text: &str, html: bool) -> Result<Vec<MarkupToken>, 
         }
         if text[index..].starts_with("<!--") {
             let Some(end) = text[index + 4..].find("-->") else {
-                return Err("comentario XML/HTML sin cerrar".into());
+                return Err(crate::i18n::tr("comentario XML/HTML sin cerrar").into());
             };
             index += 4 + end + 3;
             text_start = index;
@@ -135,7 +137,7 @@ pub(crate) fn markup_tokens(text: &str, html: bool) -> Result<Vec<MarkupToken>, 
         }
         if text[index..].starts_with("<![CDATA[") {
             let Some(end) = text[index + 9..].find("]]>") else {
-                return Err("CDATA sin cerrar".into());
+                return Err(crate::i18n::tr("CDATA sin cerrar").into());
             };
             tokens.push(MarkupToken::Text(
                 text[index + 9..index + 9 + end].to_string(),
@@ -146,14 +148,14 @@ pub(crate) fn markup_tokens(text: &str, html: bool) -> Result<Vec<MarkupToken>, 
         }
         if text[index..].starts_with("<!") || text[index..].starts_with("<?") {
             let Some(end) = text[index..].find('>') else {
-                return Err("declaración XML/HTML sin cerrar".into());
+                return Err(crate::i18n::tr("declaración XML/HTML sin cerrar").into());
             };
             index += end + 1;
             text_start = index;
             continue;
         }
         let Some(end) = find_tag_end(text, index + 1) else {
-            return Err("etiqueta XML/HTML sin cerrar".into());
+            return Err(crate::i18n::tr("etiqueta XML/HTML sin cerrar").into());
         };
         let inner = text[index + 1..end].trim();
         let closing = inner.starts_with('/');
@@ -169,7 +171,7 @@ pub(crate) fn markup_tokens(text: &str, html: bool) -> Result<Vec<MarkupToken>, 
             name = name.to_ascii_lowercase();
         }
         if name.is_empty() {
-            return Err("etiqueta vacía".into());
+            return Err(crate::i18n::tr("etiqueta vacía").into());
         }
         if closing {
             tokens.push(MarkupToken::End { name });
@@ -248,7 +250,7 @@ fn parse_attributes(text: &str, html: bool) -> Result<Vec<(String, String)>, Str
                     index += 1;
                 }
                 if index >= bytes.len() {
-                    return Err("atributo sin comilla de cierre".into());
+                    return Err(crate::i18n::tr("atributo sin comilla de cierre").into());
                 }
                 let value = text[start..index].to_string();
                 index += 1;
@@ -263,7 +265,7 @@ fn parse_attributes(text: &str, html: bool) -> Result<Vec<(String, String)>, Str
         } else if html {
             String::new()
         } else {
-            return Err(format!("atributo XML sin valor: {name}"));
+            return Err(crate::trf!("atributo XML sin valor: {name}", name = name));
         };
         attributes.push((name, format!("\"{}\"", value.replace('"', "&quot;"))));
     }
@@ -303,17 +305,17 @@ pub fn normalize_ini(text: &str) -> Result<String, String> {
         }
         if line.starts_with('[') {
             let Some(end) = line.find(']') else {
-                return Err(format!("sección INI sin cerrar: {line}"));
+                return Err(crate::trf!("sección INI sin cerrar: {line}", line = line));
             };
             sections.push((line[1..end].trim().to_string(), Vec::new()));
             continue;
         }
         let Some(separator) = line.find(['=', ':']) else {
-            return Err(format!("línea INI inválida: {line}"));
+            return Err(crate::trf!("línea INI inválida: {line}", line = line));
         };
         let key = line[..separator].trim().to_string();
         if key.is_empty() {
-            return Err(format!("clave INI vacía: {line}"));
+            return Err(crate::trf!("clave INI vacía: {line}", line = line));
         }
         sections
             .last_mut()
@@ -363,16 +365,16 @@ pub fn normalize_properties(text: &str) -> Result<String, String> {
         let line = std::mem::take(&mut pending);
         let line = line.trim_start();
         let Some(separator) = line.find(['=', ':']) else {
-            return Err(format!("propiedad sin separador: {line}"));
+            return Err(crate::trf!("propiedad sin separador: {line}", line = line));
         };
         let key = unescape_properties(line[..separator].trim());
         if key.is_empty() {
-            return Err("propiedad con clave vacía".into());
+            return Err(crate::i18n::tr("propiedad con clave vacía").into());
         }
         entries.push((key, unescape_properties(line[separator + 1..].trim_start())));
     }
     if !pending.is_empty() {
-        return Err("propiedad con continuación sin terminar".into());
+        return Err(crate::i18n::tr("propiedad con continuación sin terminar").into());
     }
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(entries
@@ -485,7 +487,7 @@ pub fn normalize_markdown(text: &str) -> Result<String, String> {
         paragraph.push_str(stripped);
     }
     if in_code.is_some() {
-        return Err("bloque de código Markdown sin cerrar".into());
+        return Err(crate::i18n::tr("bloque de código Markdown sin cerrar").into());
     }
     flush_lists(&mut out, &mut lists);
     flush_paragraph(&mut out, &mut paragraph);
@@ -664,7 +666,7 @@ pub fn normalize_sql_structure(text: &str) -> Result<String, String> {
         out.push('\n');
     }
     if out.trim().is_empty() {
-        return Err("el archivo SQL está vacío o solo tiene comentarios".into());
+        return Err(crate::i18n::tr("el archivo SQL está vacío o solo tiene comentarios").into());
     }
     Ok(out)
 }

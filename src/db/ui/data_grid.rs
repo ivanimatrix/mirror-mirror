@@ -32,10 +32,10 @@ pub enum DiffFilter {
 impl DiffFilter {
     pub fn label(self) -> &'static str {
         match self {
-            DiffFilter::All => "Todas",
-            DiffFilter::LeftOnly => "Solo izquierda",
-            DiffFilter::RightOnly => "Solo derecha",
-            DiffFilter::Modified => "Modificadas",
+            DiffFilter::All => crate::i18n::tr("Todas"),
+            DiffFilter::LeftOnly => crate::i18n::tr("Solo izquierda"),
+            DiffFilter::RightOnly => crate::i18n::tr("Solo derecha"),
+            DiffFilter::Modified => crate::i18n::tr("Modificadas"),
         }
     }
 }
@@ -201,7 +201,7 @@ impl DataGridState {
             None => {
                 ui.add_space(20.0);
                 ui.vertical_centered(|ui| {
-                    ui.label("Elige una tabla en la pestaña «Esquema» para comparar sus datos.");
+                    ui.label(crate::i18n::tr("Elige una tabla en la pestaña «Esquema» para comparar sus datos."));
                 });
                 return action;
             }
@@ -211,20 +211,20 @@ impl DataGridState {
         ui.horizontal_wrapped(|ui| {
             let mut filter = self.filter;
             for (value, label, count) in [
-                (DiffFilter::All, "Todas", self.total()),
+                (DiffFilter::All, crate::i18n::tr("Todas"), self.total()),
                 (
                     DiffFilter::LeftOnly,
-                    "Solo izq.",
+                    crate::i18n::tr("Solo izq."),
                     usize::try_from(self.stats.left_only).unwrap_or(usize::MAX),
                 ),
                 (
                     DiffFilter::RightOnly,
-                    "Solo der.",
+                    crate::i18n::tr("Solo der."),
                     usize::try_from(self.stats.right_only).unwrap_or(usize::MAX),
                 ),
                 (
                     DiffFilter::Modified,
-                    "Modificadas",
+                    crate::i18n::tr("Modificadas"),
                     usize::try_from(self.stats.modified).unwrap_or(usize::MAX),
                 ),
             ] {
@@ -238,49 +238,46 @@ impl DataGridState {
             ui.separator();
             let (left_only, right_only, modified) = self.counts();
             ui.label(
-                RichText::new(format!("-{left_only}"))
+                RichText::new(format!("-{left_only}", left_only = left_only))
                     .size(10.5)
                     .color(palette.diff_del_fg),
             );
             ui.label(
-                RichText::new(format!("+{right_only}"))
+                RichText::new(format!("+{right_only}", right_only = right_only))
                     .size(10.5)
                     .color(palette.diff_add_fg),
             );
             ui.label(
-                RichText::new(format!("M{modified}"))
+                RichText::new(format!("M{modified}", modified = modified))
                     .size(10.5)
                     .color(palette.diff_mod_fg),
             );
             ui.separator();
             if self.finished {
                 ui.label(
-                    RichText::new(format!(
-                        "Iguales: {}",
-                        self.stats.identical_rows
-                    ))
+                    RichText::new(crate::trf!("Iguales: {}", _0 = self.stats.identical_rows))
                     .size(10.5)
                     .color(palette.text_muted),
                 );
             } else {
                 ui.spinner();
                 ui.label(
-                    RichText::new("Comparando…")
+                    RichText::new(crate::i18n::tr("Comparando…"))
                         .size(10.5)
                         .color(palette.text_muted),
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add_enabled(self.finished, egui::Button::new("Exportar informe…"))
-                    .on_hover_text("Genera HTML, CSV o JSON desde el almacén temporal, sin cargar todas las filas.")
+                    .add_enabled(self.finished, egui::Button::new(crate::i18n::tr("Exportar informe…")))
+                    .on_hover_text(crate::i18n::tr("Genera HTML, CSV o JSON desde el almacén temporal, sin cargar todas las filas."))
                     .clicked()
                 {
                     action.export_report = true;
                 }
                 if ui
-                    .add_enabled(self.finished, egui::Button::new("Generar Script SQL ⚡"))
-                    .on_hover_text("Genera DDL + DML en una transacción, sin ejecutarlo.")
+                    .add_enabled(self.finished, egui::Button::new(crate::i18n::tr("Generar Script SQL ⚡")))
+                    .on_hover_text(crate::i18n::tr("Genera DDL + DML en una transacción, sin ejecutarlo."))
                     .clicked()
                 {
                     action.generate_script = true;
@@ -289,23 +286,18 @@ impl DataGridState {
         });
         if let Some(checksum) = self.checksum {
             ui.label(
-                RichText::new(format!(
-                    "Checksum (probabilístico): izquierda {} filas | derecha {} filas | {}",
-                    checksum.left_count,
-                    checksum.right_count,
-                    if checksum.equal {
-                        "coinciden (no demuestra igualdad)"
+                RichText::new(crate::trf!("Checksum (probabilístico): izquierda {} filas | derecha {} filas | {}", _0 = checksum.left_count, _1 = checksum.right_count, _2 = if checksum.equal {
+                        crate::i18n::tr("coinciden (no demuestra igualdad)")
                     } else {
-                        "distintas"
-                    }
-                ))
+                        crate::i18n::tr("distintas")
+                    }))
                 .weak()
                 .size(11.0),
             );
         }
         if self.finished && self.stats.mode == crate::db::diff::DiffMode::Merge {
             ui.label(
-                RichText::new("Modo merge por clave única.")
+                RichText::new(crate::i18n::tr("Modo merge por clave única."))
                     .weak()
                     .size(11.0),
             );
@@ -313,7 +305,7 @@ impl DataGridState {
         if self.finished && self.stats.mode == crate::db::diff::DiffMode::Exact {
             ui.label(
                 RichText::new(
-                    "Modo exacto (multiconjunto): sin clave única; las filas modificadas aparecen como una fila sobrante por lado.",
+                    crate::i18n::tr("Modo exacto (multiconjunto): sin clave única; las filas modificadas aparecen como una fila sobrante por lado."),
                 )
                 .weak()
                 .size(11.0),
@@ -332,19 +324,14 @@ impl DataGridState {
                     plan.excluded_right.join(", ")
                 };
                 ui.label(
-                    RichText::new(format!(
-                        "Columnas excluidas | solo izquierda: {left} | solo derecha: {right}"
-                    ))
+                    RichText::new(crate::trf!("Columnas excluidas | solo izquierda: {left} | solo derecha: {right}", left = left, right = right))
                     .weak()
                     .size(10.5),
                 );
             }
             if !plan.excluded_blobs.is_empty() {
                 ui.label(
-                    RichText::new(format!(
-                        "BLOB excluidos del diff y de la sincronización: {}",
-                        plan.excluded_blobs.join(", ")
-                    ))
+                    RichText::new(crate::trf!("BLOB excluidos del diff y de la sincronización: {}", _0 = plan.excluded_blobs.join(", ")))
                     .size(10.5)
                     .color(amber(ui)),
                 );
@@ -352,7 +339,7 @@ impl DataGridState {
             if plan.options.blob_mode == BlobMode::Size {
                 ui.label(
                     RichText::new(
-                        "Modo BLOB «solo tamaño»: dos BLOB del mismo tamaño se consideran iguales aunque su contenido difiera.",
+                        crate::i18n::tr("Modo BLOB «solo tamaño»: dos BLOB del mismo tamaño se consideran iguales aunque su contenido difiera."),
                     )
                     .size(10.5)
                     .color(amber(ui)),
@@ -365,7 +352,7 @@ impl DataGridState {
             {
                 ui.label(
                     RichText::new(
-                        "Los BLOB grandes se comparan por longitud + hash; el DML los omite y lo marca con un comentario.",
+                        crate::i18n::tr("Los BLOB grandes se comparan por longitud + hash; el DML los omite y lo marca con un comentario."),
                     )
                     .size(10.5)
                     .weak(),
@@ -373,7 +360,7 @@ impl DataGridState {
             } else if plan.options.blob_mode == BlobMode::Full {
                 ui.label(
                     RichText::new(
-                        "Modo BLOB «contenido completo»: se leen los BLOB enteros; puede consumir mucha memoria.",
+                        crate::i18n::tr("Modo BLOB «contenido completo»: se leen los BLOB enteros; puede consumir mucha memoria."),
                     )
                     .size(10.5)
                     .color(amber(ui)),
@@ -382,7 +369,7 @@ impl DataGridState {
         }
         if let Some(error) = &self.store_error {
             ui.label(
-                RichText::new(format!("No se pudo leer el almacén temporal: {error}"))
+                RichText::new(crate::trf!("No se pudo leer el almacén temporal: {error}", error = error))
                     .size(10.5)
                     .color(ui.visuals().error_fg_color),
             );
@@ -393,13 +380,13 @@ impl DataGridState {
             ui.add_space(12.0);
             ui.vertical_centered(|ui| {
                 if self.total() > 0 {
-                    ui.label("Ninguna fila coincide con el filtro.");
+                    ui.label(crate::i18n::tr("Ninguna fila coincide con el filtro."));
                 } else if self.checksum.is_some_and(|checksum| !checksum.equal) {
                     ui.label(
-                        "El checksum detecta diferencias, pero la tabla no tiene una clave única para detallarlas.",
+                        crate::i18n::tr("El checksum detecta diferencias, pero la tabla no tiene una clave única para detallarlas."),
                     );
                 } else {
-                    ui.label("No hay diferencias de datos en esta tabla.");
+                    ui.label(crate::i18n::tr("No hay diferencias de datos en esta tabla."));
                 }
             });
             return action;
@@ -422,7 +409,7 @@ impl DataGridState {
         table
             .header(22.0, |mut header| {
                 header.col(|ui| {
-                    ui.strong(RichText::new("Status").size(11.0));
+                    ui.strong(RichText::new(crate::i18n::tr("Status")).size(11.0));
                 });
                 for column in &columns {
                     header.col(|ui| {
@@ -500,17 +487,17 @@ fn paint_status(ui: &mut Ui, diff: &RowDiff) {
     let (glyph, label, color, background) = match diff {
         RowDiff::LeftOnly(_) => (
             "-",
-            "Solo izquierda",
+            crate::i18n::tr("Solo izquierda"),
             palette.diff_del_fg,
             palette.diff_del_bg,
         ),
         RowDiff::RightOnly(_) => (
             "+",
-            "Solo derecha",
+            crate::i18n::tr("Solo derecha"),
             palette.diff_add_fg,
             palette.diff_add_bg,
         ),
-        RowDiff::Modified { .. } => ("M", "Modificada", palette.diff_mod_fg, palette.diff_mod_bg),
+        RowDiff::Modified { .. } => ("M", crate::i18n::tr("Modificada"), palette.diff_mod_fg, palette.diff_mod_bg),
     };
     egui::Frame::none()
         .fill(background)
@@ -518,7 +505,7 @@ fn paint_status(ui: &mut Ui, diff: &RowDiff) {
         .inner_margin(egui::Margin::symmetric(5.0, 1.0))
         .show(ui, |ui| {
             ui.label(
-                RichText::new(format!("{glyph} {label}"))
+                RichText::new(format!("{glyph} {label}", glyph = glyph, label = label))
                     .monospace()
                     .size(10.0)
                     .color(color),
@@ -605,7 +592,7 @@ fn grid_filter_pill(
     count: usize,
     active: bool,
 ) -> egui::Response {
-    let text = format!("{label} · {count}");
+    let text = format!("{label} · {count}", label = label, count = count);
     let font = egui::TextStyle::Small.resolve(ui.style());
     let galley = ui
         .painter()
@@ -668,7 +655,7 @@ pub fn format_value(value: &CanonicalValue, data_type: &CanonicalType) -> String
                     "inf".to_string()
                 }
             } else {
-                format!("{value}")
+                format!("{value}", value = value)
             }
         }
         CanonicalValue::Text(text) => truncate(&text.replace(['\n', '\r'], "\\n"), 240),
@@ -679,20 +666,20 @@ pub fn format_value(value: &CanonicalValue, data_type: &CanonicalType) -> String
                 let shown = bytes
                     .iter()
                     .take(24)
-                    .map(|byte| format!("{byte:02x}"))
+                    .map(|byte| format!("{:02x}", byte))
                     .collect::<String>();
                 if bytes.len() > 24 {
-                    format!("0x{shown}… ({} bytes)", bytes.len())
+                    crate::trf!("0x{shown}… ({} bytes)", shown = shown, _0 = bytes.len())
                 } else {
-                    format!("0x{shown}")
+                    format!("0x{shown}", shown = shown)
                 }
             }
         }
         CanonicalValue::LargeBlob { byte_len, .. } => {
-            format!("<BLOB {byte_len} bytes, solo hash>")
+            crate::trf!("<BLOB {byte_len} bytes, solo hash>", byte_len = byte_len)
         }
         CanonicalValue::LargeBlobSize { byte_len } => {
-            format!("<BLOB {byte_len} bytes, solo tamaño>")
+            crate::trf!("<BLOB {byte_len} bytes, solo tamaño>", byte_len = byte_len)
         }
         CanonicalValue::TimestampMicros(micros) => format_temporal(*micros, data_type),
     }
@@ -718,7 +705,7 @@ fn format_time_micros(micros: i64) -> String {
     let minutes = (absolute / 60_000_000) % 60;
     let seconds = (absolute / 1_000_000) % 60;
     let fraction = absolute % 1_000_000;
-    format!("{sign}{hours:02}:{minutes:02}:{seconds:02}.{fraction:06}")
+    format!("{sign}{hours:02}:{minutes:02}:{seconds:02}.{fraction:06}", sign = sign, hours = hours, minutes = minutes, seconds = seconds, fraction = fraction)
 }
 
 fn truncate(text: &str, max_chars: usize) -> String {

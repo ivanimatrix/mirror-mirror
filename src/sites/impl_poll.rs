@@ -17,7 +17,7 @@ impl App {
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.site_testing = false;
-                self.site_test = Some(Err("la prueba de conexión se interrumpió".into()));
+                self.site_test = Some(Err(crate::i18n::tr("la prueba de conexión se interrumpió").into()));
             }
         }
     }

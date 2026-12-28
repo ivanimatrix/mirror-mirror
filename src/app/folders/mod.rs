@@ -43,7 +43,7 @@ impl App {
             if crate::icons::icon_small_button(
                 ui,
                 crate::icons::Icon::Swap,
-                "Intercambiar izquierda y derecha",
+                crate::i18n::tr("Intercambiar izquierda y derecha"),
                 true,
             )
             .clicked()
@@ -98,30 +98,30 @@ impl App {
         let mut sync_plan = false;
         ui.horizontal(|ui| {
             for (f, label, count) in [
-                (RowFilter::All, "Todas", n_all),
-                (RowFilter::Different, "Diferentes", n_diff),
-                (RowFilter::LeftOnly, "Solo izq.", n_left),
-                (RowFilter::RightOnly, "Solo der.", n_right),
-                (RowFilter::Conflict, "Conflicto", n_conflict),
+                (RowFilter::All, crate::i18n::tr("Todas"), n_all),
+                (RowFilter::Different, crate::i18n::tr("Diferentes"), n_diff),
+                (RowFilter::LeftOnly, crate::i18n::tr("Solo izq."), n_left),
+                (RowFilter::RightOnly, crate::i18n::tr("Solo der."), n_right),
+                (RowFilter::Conflict, crate::i18n::tr("Conflicto"), n_conflict),
             ] {
                 if ui_filter_pill(ui, &palette, label, Some(count), vstate.filter == f).clicked() {
                     vstate.filter = f;
                 }
             }
             ui.label(
-                RichText::new("Buscar")
+                RichText::new(crate::i18n::tr("Buscar"))
                     .size(density.font_small)
                     .color(palette.text_muted),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut vstate.query)
                     .desired_width(160.0)
-                    .hint_text("Filtrar por nombre o ruta…"),
+                    .hint_text(crate::i18n::tr("Filtrar por nombre o ruta…")),
             );
             if !vstate.query.is_empty()
                 && ui
                     .small_button("×")
-                    .on_hover_text("Quitar búsqueda")
+                    .on_hover_text(crate::i18n::tr("Quitar búsqueda"))
                     .clicked()
             {
                 vstate.query.clear();
@@ -130,11 +130,11 @@ impl App {
                 if ui_primary_button(
                     ui,
                     &palette,
-                    "Plan de sincronización…",
+                    crate::i18n::tr("Plan de sincronización…"),
                     !self.busy() && self.spec_l.is_some() && self.spec_r.is_some(),
                 )
                 .on_hover_text(
-                    "Simula (dry-run) y aplica cambios entre los dos lados (Ctrl+Mayús+S)",
+                    crate::i18n::tr("Simula (dry-run) y aplica cambios entre los dos lados (Ctrl+Mayús+S)"),
                 )
                 .clicked()
                 {
@@ -185,7 +185,7 @@ impl App {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(if left { "IZQ" } else { "DER" })
+                                RichText::new(if left { crate::i18n::tr("IZQ") } else { crate::i18n::tr("DER") })
                                     .strong()
                                     .size(9.5)
                                     .color(ui.visuals().weak_text_color()),
@@ -206,13 +206,13 @@ impl App {
                                     if t.gitignore.is_some() {
                                         ui.checkbox(&mut t.hide_gitignored, ".gitignore")
                                             .on_hover_text(
-                                                "Oculta lo que el .gitignore de este lado ignora",
+                                                crate::i18n::tr("Oculta lo que el .gitignore de este lado ignora"),
                                             );
                                     }
-                                    ui.label(RichText::new(format!("{n} elem.")).weak().size(10.5));
+                                    ui.label(RichText::new(crate::trf!("{n} elem.", n = n)).weak().size(10.5));
                                     if info.dirty > 0 {
                                         ui.label(
-                                            RichText::new(format!("{} cambios", info.dirty))
+                                            RichText::new(crate::trf!("{} cambios", _0 = info.dirty))
                                                 .color(warn_color(ui.visuals().dark_mode))
                                                 .size(10.5),
                                         );
@@ -266,20 +266,20 @@ impl App {
             }
         }
         ui.horizontal(|ui| {
-            chip(ui, &format!("{n_same} iguales"), ui.visuals().widgets.inactive.bg_fill, ui.visuals().text_color());
-            chip(ui, &format!("{n_diff} diferentes"), status_color(Status::Different, dark), status_text(Status::Different, dark))
-                .on_hover_text("El contenido es distinto");
+            chip(ui, &crate::trf!("{n_same} iguales", n_same = n_same), ui.visuals().widgets.inactive.bg_fill, ui.visuals().text_color());
+            chip(ui, &crate::trf!("{n_diff} diferentes", n_diff = n_diff), status_color(Status::Different, dark), status_text(Status::Different, dark))
+                .on_hover_text(crate::i18n::tr("El contenido es distinto"));
             if n_meta > 0 {
-                chip(ui, &format!("{n_meta} solo metadatos"), status_color(Status::MetaOnly, dark), status_text(Status::MetaOnly, dark))
-                    .on_hover_text("Contenido idéntico; difieren la fecha de modificación o los permisos");
+                chip(ui, &crate::trf!("{n_meta} solo metadatos", n_meta = n_meta), status_color(Status::MetaOnly, dark), status_text(Status::MetaOnly, dark))
+                    .on_hover_text(crate::i18n::tr("Contenido idéntico; difieren la fecha de modificación o los permisos"));
             }
             if n_eol > 0 {
-                chip(ui, &format!("{n_eol} solo saltos de línea"), status_color(Status::EolOnly, dark), status_text(Status::EolOnly, dark))
-                    .on_hover_text("El texto es igual; difieren los saltos de línea (LF, CRLF…)");
+                chip(ui, &crate::trf!("{n_eol} solo saltos de línea", n_eol = n_eol), status_color(Status::EolOnly, dark), status_text(Status::EolOnly, dark))
+                    .on_hover_text(crate::i18n::tr("El texto es igual; difieren los saltos de línea (LF, CRLF…)"));
             }
-            chip(ui, &format!("{n_left} solo a la izquierda"), status_color(Status::LeftOnly, dark), status_text(Status::LeftOnly, dark));
-            chip(ui, &format!("{n_right} solo a la derecha"), status_color(Status::RightOnly, dark), status_text(Status::RightOnly, dark));
-            ui.label(RichText::new("Clic: seleccionar · Ctrl+clic: varios · Mayús+clic: rango · Doble clic: diferencias · Clic derecho: copiar · Supr: borrar").weak().size(12.0));
+            chip(ui, &crate::trf!("{n_left} solo a la izquierda", n_left = n_left), status_color(Status::LeftOnly, dark), status_text(Status::LeftOnly, dark));
+            chip(ui, &crate::trf!("{n_right} solo a la derecha", n_right = n_right), status_color(Status::RightOnly, dark), status_text(Status::RightOnly, dark));
+            ui.label(RichText::new(crate::i18n::tr("Clic: seleccionar · Ctrl+clic: varios · Mayús+clic: rango · Doble clic: diferencias · Clic derecho: copiar · Supr: borrar")).weak().size(12.0));
         });
         ui.add_space(2.0);
 
@@ -328,32 +328,27 @@ impl App {
             .journal
             .last()
             .map(|r| {
-                format!(
-                    "Restaura «{}» ({}) a como estaba antes de guardar a las {}",
-                    r.file.rel.display(),
-                    if r.left { "izquierda" } else { "derecha" },
-                    r.when
-                )
+                crate::trf!("Restaura «{}» ({}) a como estaba antes de guardar a las {}", _0 = r.file.rel.display(), _1 = if r.left { crate::i18n::tr("izquierda") } else { crate::i18n::tr("derecha") }, _2 = r.when)
             })
             .unwrap_or_default();
         ui.horizontal_wrapped(|ui| {
-            ui.label(format!("{} seleccionados", self.selected.len()));
+            ui.label(crate::trf!("{} seleccionados", _0 = self.selected.len()));
             let any = !self.selected.is_empty() && !busy;
-            if icon_button(ui, Icon::ArrowR, "Copiar selección", any)
-                .on_hover_text("Copia lo seleccionado (archivos o carpetas) de izquierda a derecha")
+            if icon_button(ui, Icon::ArrowR, crate::i18n::tr("Copiar selección"), any)
+                .on_hover_text(crate::i18n::tr("Copia lo seleccionado (archivos o carpetas) de izquierda a derecha"))
                 .clicked()
             {
                 want_copy = Some(true);
             }
-            if icon_button(ui, Icon::ArrowL, "Copiar selección", any)
-                .on_hover_text("Copia lo seleccionado (archivos o carpetas) de derecha a izquierda")
+            if icon_button(ui, Icon::ArrowL, crate::i18n::tr("Copiar selección"), any)
+                .on_hover_text(crate::i18n::tr("Copia lo seleccionado (archivos o carpetas) de derecha a izquierda"))
                 .clicked()
             {
                 want_copy = Some(false);
             }
             let del_btn = ui
-                .add_enabled(any && (can_l || can_r), egui::Button::new("Borrar selección…"))
-                .on_hover_text("Borra de un lado o de ambos los archivos y carpetas seleccionados");
+                .add_enabled(any && (can_l || can_r), egui::Button::new(crate::i18n::tr("Borrar selección…")))
+                .on_hover_text(crate::i18n::tr("Borra de un lado o de ambos los archivos y carpetas seleccionados"));
             #[cfg(test)]
             {
                 self.dbg.toolbar_delete = Some(del_btn.rect);
@@ -361,48 +356,48 @@ impl App {
             if del_btn.clicked() {
                 want_delete = Some(None);
             }
-            ui.menu_button("Nuevo", |ui| {
-                if ui.add_enabled(can_l, egui::Button::new("Carpeta en la izquierda…")).clicked() {
+            ui.menu_button(crate::i18n::tr("Nuevo"), |ui| {
+                if ui.add_enabled(can_l, egui::Button::new(crate::i18n::tr("Carpeta en la izquierda…"))).clicked() {
                     root_manage = Some((true, ManageAct::NewDir));
                     ui.close_menu();
                 }
-                if ui.add_enabled(can_r, egui::Button::new("Carpeta en la derecha…")).clicked() {
+                if ui.add_enabled(can_r, egui::Button::new(crate::i18n::tr("Carpeta en la derecha…"))).clicked() {
                     root_manage = Some((false, ManageAct::NewDir));
                     ui.close_menu();
                 }
                 ui.separator();
-                if ui.add_enabled(can_l, egui::Button::new("Archivo en la izquierda…")).clicked() {
+                if ui.add_enabled(can_l, egui::Button::new(crate::i18n::tr("Archivo en la izquierda…"))).clicked() {
                     root_manage = Some((true, ManageAct::NewFile));
                     ui.close_menu();
                 }
-                if ui.add_enabled(can_r, egui::Button::new("Archivo en la derecha…")).clicked() {
+                if ui.add_enabled(can_r, egui::Button::new(crate::i18n::tr("Archivo en la derecha…"))).clicked() {
                     root_manage = Some((false, ManageAct::NewFile));
                     ui.close_menu();
                 }
             })
             .response
-            .on_hover_text("Crea una carpeta o un archivo en la raíz de un lado");
+            .on_hover_text(crate::i18n::tr("Crea una carpeta o un archivo en la raíz de un lado"));
             let current_side = self.diff_side;
-            ui.menu_button("Seleccionar diferencias", |ui| {
+            ui.menu_button(crate::i18n::tr("Seleccionar diferencias"), |ui| {
                 if ui
-                    .selectable_label(current_side == DiffSide::Both, "Ambos lados")
-                    .on_hover_text("Comportamiento habitual: se muestran y seleccionan todas las diferencias (Ctrl+D)")
+                    .selectable_label(current_side == DiffSide::Both, crate::i18n::tr("Ambos lados"))
+                    .on_hover_text(crate::i18n::tr("Comportamiento habitual: se muestran y seleccionan todas las diferencias (Ctrl+D)"))
                     .clicked()
                 {
                     sel_diffs = Some(DiffSide::Both);
                     ui.close_menu();
                 }
                 if ui
-                    .selectable_label(current_side == DiffSide::Left, "Diferencias del lado izquierdo")
-                    .on_hover_text("En el panel derecho solo se muestran las carpetas y archivos que también existen en el izquierdo (Ctrl+Mayús+D)")
+                    .selectable_label(current_side == DiffSide::Left, crate::i18n::tr("Diferencias del lado izquierdo"))
+                    .on_hover_text(crate::i18n::tr("En el panel derecho solo se muestran las carpetas y archivos que también existen en el izquierdo (Ctrl+Mayús+D)"))
                     .clicked()
                 {
                     sel_diffs = Some(DiffSide::Left);
                     ui.close_menu();
                 }
                 if ui
-                    .selectable_label(current_side == DiffSide::Right, "Diferencias del lado derecho")
-                    .on_hover_text("En el panel izquierdo solo se muestran las carpetas y archivos que también existen en el derecho (Ctrl+Alt+D)")
+                    .selectable_label(current_side == DiffSide::Right, crate::i18n::tr("Diferencias del lado derecho"))
+                    .on_hover_text(crate::i18n::tr("En el panel izquierdo solo se muestran las carpetas y archivos que también existen en el derecho (Ctrl+Alt+D)"))
                     .clicked()
                 {
                     sel_diffs = Some(DiffSide::Right);
@@ -410,20 +405,20 @@ impl App {
                 }
             })
             .response
-            .on_hover_text("Elige qué panel se usa como referencia para ocultar lo que no coincide (Ctrl+D)");
+            .on_hover_text(crate::i18n::tr("Elige qué panel se usa como referencia para ocultar lo que no coincide (Ctrl+D)"));
             if ui
-                .button("Seleccionar todo")
-                .on_hover_text("Selecciona todas las filas visibles (también Ctrl+A)")
+                .button(crate::i18n::tr("Seleccionar todo"))
+                .on_hover_text(crate::i18n::tr("Selecciona todas las filas visibles (también Ctrl+A)"))
                 .clicked()
             {
                 sel_all = true;
             }
-            if ui.button("Limpiar").clicked() {
+            if ui.button(crate::i18n::tr("Limpiar")).clicked() {
                 clear_sel = true;
             }
             let search_btn = ui
-                .button("Buscar…")
-                .on_hover_text("Busca carpetas y archivos en ambos paneles (Ctrl+F)");
+                .button(crate::i18n::tr("Buscar…"))
+                .on_hover_text(crate::i18n::tr("Busca carpetas y archivos en ambos paneles (Ctrl+F)"));
             #[cfg(test)]
             {
                 self.dbg.search_button = Some(search_btn.rect);
@@ -432,17 +427,17 @@ impl App {
                 want_search = true;
             }
             ui.separator();
-            if ui.button("Expandir todo").clicked() {
+            if ui.button(crate::i18n::tr("Expandir todo")).clicked() {
                 expand_all = true;
             }
-            if ui.button("Contraer todo").clicked() {
+            if ui.button(crate::i18n::tr("Contraer todo")).clicked() {
                 collapse_all = true;
             }
             ui.separator();
             if ui
                 .add_enabled(
                     !busy && !self.journal.is_empty(),
-                    egui::Button::new(format!("Deshacer guardado ({})", self.journal.len())),
+                    egui::Button::new(crate::trf!("Deshacer guardado ({})", _0 = self.journal.len())),
                 )
                 .on_hover_text(undo_tip)
                 .clicked()
@@ -542,7 +537,7 @@ impl App {
                     if crate::icons::icon_small_button(
                         ui,
                         crate::icons::Icon::PanelClosed,
-                        "Mostrar árbol de trabajo (Ctrl+B)",
+                        crate::i18n::tr("Mostrar árbol de trabajo (Ctrl+B)"),
                         true,
                     )
                     .clicked()
@@ -659,7 +654,7 @@ impl App {
                     if crate::icons::icon_small_button(
                         ui,
                         crate::icons::Icon::ArrowL,
-                        "Ruta anterior",
+                        crate::i18n::tr("Ruta anterior"),
                         can_back,
                     )
                     .clicked()
@@ -669,7 +664,7 @@ impl App {
                     if crate::icons::icon_small_button(
                         ui,
                         crate::icons::Icon::ArrowR,
-                        "Ruta siguiente",
+                        crate::i18n::tr("Ruta siguiente"),
                         can_fwd,
                     )
                     .clicked()
@@ -679,7 +674,7 @@ impl App {
                     if crate::icons::icon_small_button(
                         ui,
                         crate::icons::Icon::Sync,
-                        "Refrescar la comparación o el listado",
+                        crate::i18n::tr("Refrescar la comparación o el listado"),
                         true,
                     )
                     .clicked()
@@ -713,7 +708,7 @@ impl App {
                             palette.text_primary,
                         );
                         let resp = resp
-                            .on_hover_text("Haz clic para editar la ruta y ver carpetas sugeridas");
+                            .on_hover_text(crate::i18n::tr("Haz clic para editar la ruta y ver carpetas sugeridas"));
                         if resp.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
                         }
@@ -911,12 +906,12 @@ impl App {
                     if ui
                         .add_sized(
                             vec2(examinar_w, ui.spacing().interact_size.y),
-                            egui::Button::new("Examinar…"),
+                            egui::Button::new(crate::i18n::tr("Examinar…")),
                         )
                         .on_hover_text(if remote {
-                            "Explora las carpetas del servidor"
+                            crate::i18n::tr("Explora las carpetas del servidor")
                         } else {
-                            "Elige una carpeta local"
+                            crate::i18n::tr("Elige una carpeta local")
                         })
                         .clicked()
                     {
@@ -1031,7 +1026,7 @@ impl App {
             if crate::icons::icon_small_button(
                 ui,
                 crate::icons::Icon::PanelOpen,
-                "Ocultar árbol de trabajo (Ctrl+B)",
+                crate::i18n::tr("Ocultar árbol de trabajo (Ctrl+B)"),
                 true,
             )
             .clicked()
@@ -1039,7 +1034,7 @@ impl App {
                 hide = true;
             }
             ui.label(
-                RichText::new("Árbol de trabajo")
+                RichText::new(crate::i18n::tr("Árbol de trabajo"))
                     .strong()
                     .size(density.font_small),
             );

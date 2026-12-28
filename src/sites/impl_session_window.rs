@@ -55,7 +55,7 @@ impl App {
             ctx,
             &palette,
             "sessions-window",
-            "Administrar sesiones",
+            crate::i18n::tr("Administrar sesiones"),
             egui::vec2(w, h),
             &mut open,
             |ui| {
@@ -64,13 +64,9 @@ impl App {
 
                 // Cabecera.
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Administrar sesiones").strong().size(16.0));
+                    ui.label(RichText::new(crate::i18n::tr("Administrar sesiones")).strong().size(16.0));
                     ui.label(
-                        RichText::new(format!(
-                            "{} sesiones guardadas · las contraseñas van a {}",
-                            self.sessions.len(),
-                            profiles::keyring_backend()
-                        ))
+                        RichText::new(crate::trf!("{} sesiones guardadas · las contraseñas van a {}", _0 = self.sessions.len(), _1 = profiles::keyring_backend()))
                         .weak()
                         .size(10.5),
                     );
@@ -100,7 +96,7 @@ impl App {
         if let Some(idx) = self.session_delete_confirm {
             if idx < self.sessions.len() {
                 let name = self.sessions[idx].name.clone();
-                egui::Window::new("Borrar sesión")
+                egui::Window::new(crate::i18n::tr("Borrar sesión"))
                     .collapsible(false)
                     .fixed_size([400.0, 190.0])
                     .vscroll(true)
@@ -108,9 +104,9 @@ impl App {
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                     .show(ctx, |ui| {
                         ui.set_max_width(380.0);
-                        ui.label(format!("¿Borrar la sesión «{name}»?"));
+                        ui.label(crate::trf!("¿Borrar la sesión «{name}»?", name = name));
                         ui.label(
-                            RichText::new("Esta acción no se puede deshacer.")
+                            RichText::new(crate::i18n::tr("Esta acción no se puede deshacer."))
                                 .weak()
                                 .size(10.5),
                         );
@@ -118,7 +114,7 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 let del = egui::Button::new(
-                                    RichText::new("Borrar").strong().color(Color32::WHITE),
+                                    RichText::new(crate::i18n::tr("Borrar")).strong().color(Color32::WHITE),
                                 )
                                 .fill(if style.dark {
                                     Color32::from_rgb(180, 70, 70)
@@ -131,7 +127,7 @@ impl App {
                                     self.session_selected = None;
                                     self.session_editor = None;
                                 }
-                                if ui.button("Cancelar").clicked() {
+                                if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                                     self.session_delete_confirm = None;
                                 }
                             });
@@ -179,19 +175,19 @@ impl App {
                 ui.set_min_height(body_h);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.session_search)
-                        .hint_text("Buscar sesión…")
+                        .hint_text(crate::i18n::tr("Buscar sesión…"))
                         .desired_width(f32::INFINITY),
                 );
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("SESIONES")
+                        RichText::new(crate::i18n::tr("SESIONES"))
                             .strong()
                             .size(9.5)
                             .color(ui.visuals().weak_text_color()),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new("ordenadas por nombre").weak().size(9.5));
+                        ui.label(RichText::new(crate::i18n::tr("ordenadas por nombre")).weak().size(9.5));
                     });
                 });
 
@@ -214,9 +210,9 @@ impl App {
                             ui.add_space(8.0);
                             ui.label(
                                 RichText::new(if self.sessions.is_empty() {
-                                    "Todavía no hay sesiones. Pulsa «Guardar sesión» desde el menú Archivo."
+                                    crate::i18n::tr("Todavía no hay sesiones. Pulsa «Guardar sesión» desde el menú Archivo.")
                                 } else {
-                                    "Ninguna sesión coincide con la búsqueda."
+                                    crate::i18n::tr("Ninguna sesión coincide con la búsqueda.")
                                 })
                                 .weak()
                                 .size(11.0),
@@ -241,8 +237,8 @@ impl App {
                 let sel = self.session_selected.filter(|i| *i < self.sessions.len());
                 ui.label(
                     RichText::new(match sel {
-                        Some(i) => format!("Sesión seleccionada: {}", self.sessions[i].name),
-                        None => "Ninguna sesión seleccionada".to_string(),
+                        Some(i) => crate::trf!("Sesión seleccionada: {}", _0 = self.sessions[i].name),
+                        None => crate::i18n::tr("Ninguna sesión seleccionada").to_string(),
                     })
                     .weak()
                     .size(10.5),
@@ -254,7 +250,7 @@ impl App {
                     if ui
                         .add_enabled(
                             sel.is_some(),
-                            egui::Button::new("Cargar sesión").min_size(vec2(bw, 26.0)),
+                            egui::Button::new(crate::i18n::tr("Cargar sesión")).min_size(vec2(bw, 26.0)),
                         )
                         .clicked()
                     {
@@ -265,7 +261,7 @@ impl App {
                     if ui
                         .add_enabled(
                             sel.is_some(),
-                            egui::Button::new("Editar nombre…").min_size(vec2(bw, 26.0)),
+                            egui::Button::new(crate::i18n::tr("Editar nombre…")).min_size(vec2(bw, 26.0)),
                         )
                         .clicked()
                     {
@@ -276,7 +272,7 @@ impl App {
                 });
                 // Segunda fila: Borrar / Guardar actual
                 ui.horizontal(|ui| {
-                    let del = egui::Button::new("Borrar sesión…").min_size(vec2(bw, 26.0));
+                    let del = egui::Button::new(crate::i18n::tr("Borrar sesión…")).min_size(vec2(bw, 26.0));
                     let del = if sel.is_some() {
                         del.fill(if style.dark {
                             Color32::from_rgb(92, 46, 46)
@@ -295,7 +291,7 @@ impl App {
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new("+ Guardar sesión actual…")
+                                RichText::new(crate::i18n::tr("+ Guardar sesión actual…"))
                                     .strong()
                                     .color(Color32::WHITE),
                             )
@@ -343,7 +339,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new(&s.name).strong().size(14.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new("Detalles de la sesión").weak().size(9.5));
+                ui.label(RichText::new(crate::i18n::tr("Detalles de la sesión")).weak().size(9.5));
             });
         });
         ui.add_space(4.0);
@@ -354,7 +350,7 @@ impl App {
                 session_info_content(ui, s, style);
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new("Doble clic en la lista o «Cargar sesión» para abrirla.")
+                    RichText::new(crate::i18n::tr("Doble clic en la lista o «Cargar sesión» para abrirla."))
                         .weak()
                         .size(9.5),
                 );
@@ -374,9 +370,9 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(if ed.index.is_some() {
-                    "Editar sesión"
+                    crate::i18n::tr("Editar sesión")
                 } else {
-                    "Nueva sesión"
+                    crate::i18n::tr("Nueva sesión")
                 })
                 .strong()
                 .size(14.0),
@@ -396,7 +392,7 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
-                    RichText::new("Los cambios se guardan en sessions.json")
+                    RichText::new(crate::i18n::tr("Los cambios se guardan en sessions.json"))
                         .weak()
                         .size(9.5),
                 );
@@ -406,11 +402,11 @@ impl App {
 
         // Nombre de la sesión.
         ui.vertical(|ui| {
-            ui.label(RichText::new("Nombre").size(10.5).weak());
+            ui.label(RichText::new(crate::i18n::tr("Nombre")).size(10.5).weak());
             ui.add(
                 egui::TextEdit::singleline(&mut ed.name)
                     .desired_width(f32::INFINITY)
-                    .hint_text("Mi proyecto"),
+                    .hint_text(crate::i18n::tr("Mi proyecto")),
             );
         });
         ui.add_space(8.0);
@@ -435,7 +431,7 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("Guardar").strong().color(Color32::WHITE))
+                        egui::Button::new(RichText::new(crate::i18n::tr("Guardar")).strong().color(Color32::WHITE))
                             .fill(style.accent)
                             .min_size(vec2(120.0, 26.0)),
                     )
@@ -443,7 +439,7 @@ impl App {
                 {
                     *save = true;
                 }
-                if ui.button("Cancelar").clicked() {
+                if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                     *cancel = true;
                 }
             });
@@ -455,12 +451,12 @@ fn session_empty_state(ui: &mut Ui) {
     ui.add_space(24.0);
     ui.vertical_centered(|ui| {
         ui.label(
-            RichText::new("Selecciona una sesión de la lista")
+            RichText::new(crate::i18n::tr("Selecciona una sesión de la lista"))
                 .strong()
                 .size(12.5),
         );
         ui.label(
-            RichText::new("Haz clic para ver sus datos o usa «Editar nombre…» para renombrarla.")
+            RichText::new(crate::i18n::tr("Haz clic para ver sus datos o usa «Editar nombre…» para renombrarla."))
                 .weak()
                 .size(11.0),
         );
@@ -500,13 +496,13 @@ fn session_list_entry(
             });
             ui.horizontal(|ui| {
                 ui.add(
-                    egui::Label::new(RichText::new(format!("← {left_path}")).size(10.0).weak())
+                    egui::Label::new(RichText::new(format!("← {left_path}", left_path = left_path)).size(10.0).weak())
                         .truncate(),
                 );
             });
             ui.horizontal(|ui| {
                 ui.add(
-                    egui::Label::new(RichText::new(format!("→ {right_path}")).size(10.0).weak())
+                    egui::Label::new(RichText::new(format!("→ {right_path}", right_path = right_path)).size(10.0).weak())
                         .truncate(),
                 );
             });
@@ -526,25 +522,25 @@ fn session_info_row(ui: &mut Ui, label: &str, value: &str, mono: bool) {
 fn session_options_summary(s: &Session) -> String {
     let mut opts = Vec::new();
     if s.only_diff {
-        opts.push("Solo diferencias");
+        opts.push(crate::i18n::tr("Solo diferencias"));
     }
     if s.content_only {
-        opts.push("Solo contenido");
+        opts.push(crate::i18n::tr("Solo contenido"));
     }
     if s.deep {
-        opts.push("Profundo");
+        opts.push(crate::i18n::tr("Profundo"));
     }
     if s.meta_check {
-        opts.push("Metadatos");
+        opts.push(crate::i18n::tr("Metadatos"));
     }
     if s.hide_gitignore_l {
-        opts.push("Ignora .gitignore (izq)");
+        opts.push(crate::i18n::tr("Ignora .gitignore (izq)"));
     }
     if s.hide_gitignore_r {
-        opts.push("Ignora .gitignore (der)");
+        opts.push(crate::i18n::tr("Ignora .gitignore (der)"));
     }
     if opts.is_empty() {
-        return "(ninguna)".to_string();
+        return crate::i18n::tr("(ninguna)").to_string();
     }
     opts.join(", ")
 }
@@ -563,7 +559,7 @@ fn session_exclusions_summary(s: &Session) -> Option<String> {
     let diff_l = s.diff_exclusions_l.len();
     let diff_r = s.diff_exclusions_r.len();
     (text_l + text_r + diff_l + diff_r > 0).then(|| {
-        format!("texto izq {text_l} · der {text_r} · diferencias izq {diff_l} · der {diff_r}")
+        crate::trf!("texto izq {text_l} · der {text_r} · diferencias izq {diff_l} · der {diff_r}", text_l = text_l, text_r = text_r, diff_l = diff_l, diff_r = diff_r)
     })
 }
 
@@ -600,9 +596,9 @@ fn session_side_card(
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(if remote {
-                    "Carpeta remota:"
+                    crate::i18n::tr("Carpeta remota:")
                 } else {
-                    "Carpeta local:"
+                    crate::i18n::tr("Carpeta local:")
                 })
                 .weak()
                 .size(10.0),
@@ -627,16 +623,16 @@ fn session_side_card(
             } else {
                 p.port.trim()
             };
-            session_info_row(ui, "Servidor:", &format!("{host}:{port}"), true);
+            session_info_row(ui, crate::i18n::tr("Servidor:"), &format!("{host}:{port}", host = host, port = port), true);
             let mut auth = profile_auth_label(&p.auth).to_string();
             if p.remember_pw {
-                auth.push_str(" · guardada en el llavero");
+                auth.push_str(crate::i18n::tr(" · guardada en el llavero"));
             }
-            session_info_row(ui, "Autenticación:", &auth, false);
+            session_info_row(ui, crate::i18n::tr("Autenticación:"), &auth, false);
         }
         if let Some(b) = branch {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Rama git:").weak().size(10.0));
+                ui.label(RichText::new(crate::i18n::tr("Rama git:")).weak().size(10.0));
                 ui.label(RichText::new(b).monospace().size(10.0).color(style.accent));
             });
         }
@@ -644,14 +640,14 @@ fn session_side_card(
 }
 
 fn session_info_content(ui: &mut Ui, s: &Session, style: &SessionUiStyle) {
-    session_side_card(ui, "Lado izquierdo", &s.left, s.left_branch.as_ref(), style);
+    session_side_card(ui, crate::i18n::tr("Lado izquierdo"), &s.left, s.left_branch.as_ref(), style);
     ui.add_space(6.0);
-    session_side_card(ui, "Lado derecho", &s.right, s.right_branch.as_ref(), style);
+    session_side_card(ui, crate::i18n::tr("Lado derecho"), &s.right, s.right_branch.as_ref(), style);
     ui.add_space(6.0);
     style.card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(
-            RichText::new("Información de la sesión")
+            RichText::new(crate::i18n::tr("Información de la sesión"))
                 .strong()
                 .size(11.0),
         );
@@ -659,7 +655,7 @@ fn session_info_content(ui: &mut Ui, s: &Session, style: &SessionUiStyle) {
         let created = s.created_at_label();
         session_info_row(
             ui,
-            "Fecha de creación:",
+            crate::i18n::tr("Fecha de creación:"),
             if created.trim().is_empty() {
                 "—"
             } else {
@@ -669,7 +665,7 @@ fn session_info_content(ui: &mut Ui, s: &Session, style: &SessionUiStyle) {
         );
         session_info_row(
             ui,
-            "Última modificación:",
+            crate::i18n::tr("Última modificación:"),
             if s.saved_at.trim().is_empty() {
                 "—"
             } else {
@@ -678,9 +674,9 @@ fn session_info_content(ui: &mut Ui, s: &Session, style: &SessionUiStyle) {
             true,
         );
         let options = session_options_summary(s);
-        session_info_row(ui, "Opciones:", &options, false);
+        session_info_row(ui, crate::i18n::tr("Opciones:"), &options, false);
         if let Some(exclusions) = session_exclusions_summary(s) {
-            session_info_row(ui, "Exclusiones:", &exclusions, false);
+            session_info_row(ui, crate::i18n::tr("Exclusiones:"), &exclusions, false);
         }
     });
 }

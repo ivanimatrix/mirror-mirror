@@ -128,10 +128,10 @@ pub enum RiskLevel {
 impl RiskLevel {
     pub fn label(self) -> &'static str {
         match self {
-            RiskLevel::Safe => "no destructiva",
-            RiskLevel::PotentiallyDestructive => "potencialmente destructiva",
-            RiskLevel::Destructive => "destructiva",
-            RiskLevel::Unsupported => "no soportada automáticamente",
+            RiskLevel::Safe => crate::i18n::tr("no destructiva"),
+            RiskLevel::PotentiallyDestructive => crate::i18n::tr("potencialmente destructiva"),
+            RiskLevel::Destructive => crate::i18n::tr("destructiva"),
+            RiskLevel::Unsupported => crate::i18n::tr("no soportada automáticamente"),
         }
     }
 }
@@ -337,7 +337,7 @@ impl ScriptSink for DdlPlanSink {
             sql,
             risk: self.risk,
             description: if self.description.is_empty() {
-                "operación DDL".to_string()
+                crate::i18n::tr("operación DDL").to_string()
             } else {
                 self.description.clone()
             },
@@ -418,7 +418,7 @@ impl<W: Write> FileSink<W> {
         self.raw("COMMIT;\n")?;
         self.out
             .flush()
-            .map_err(|error| DbError::SyncGen(format!("no se pudo vaciar el script: {error}")))
+            .map_err(|error| DbError::SyncGen(crate::trf!("no se pudo vaciar el script: {error}", error = error)))
     }
 
     /// Acceso al escritor subyacente (por ejemplo, para `sync_all`).
@@ -433,7 +433,7 @@ impl<W: Write> FileSink<W> {
     fn raw(&mut self, text: &str) -> Result<(), DbError> {
         self.out
             .write_all(text.as_bytes())
-            .map_err(|error| DbError::SyncGen(format!("no se pudo escribir el script: {error}")))?;
+            .map_err(|error| DbError::SyncGen(crate::trf!("no se pudo escribir el script: {error}", error = error)))?;
         self.at_line_start = text.ends_with('\n');
         Ok(())
     }
@@ -457,15 +457,15 @@ impl<W: Write> ScriptSink for FileSink<W> {
         }
         self.out
             .write_all(sql.as_bytes())
-            .map_err(|error| DbError::SyncGen(format!("no se pudo escribir el script: {error}")))?;
+            .map_err(|error| DbError::SyncGen(crate::trf!("no se pudo escribir el script: {error}", error = error)))?;
         if !sql.ends_with(';') {
             self.out.write_all(b";").map_err(|error| {
-                DbError::SyncGen(format!("no se pudo escribir el script: {error}"))
+                DbError::SyncGen(crate::trf!("no se pudo escribir el script: {error}", error = error))
             })?;
         }
         self.out
             .write_all(b"\n")
-            .map_err(|error| DbError::SyncGen(format!("no se pudo escribir el script: {error}")))?;
+            .map_err(|error| DbError::SyncGen(crate::trf!("no se pudo escribir el script: {error}", error = error)))?;
         self.at_line_start = true;
         self.statements += 1;
         Ok(())

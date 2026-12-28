@@ -24,7 +24,7 @@ const TAG_BLOB_SIZE: u8 = 9;
 pub(super) fn encode_values(values: &[CanonicalValue]) -> Result<Vec<u8>, DbError> {
     let mut out = Vec::with_capacity(values.len() * 9 + 4);
     let count = u32::try_from(values.len())
-        .map_err(|_| DbError::DataDiff("demasiados valores por fila".into()))?;
+        .map_err(|_| DbError::DataDiff(crate::i18n::tr("demasiados valores por fila").into()))?;
     out.extend_from_slice(&count.to_le_bytes());
     for value in values {
         encode_value(&mut out, value)?;
@@ -78,7 +78,7 @@ fn encode_value(out: &mut Vec<u8>, value: &CanonicalValue) -> Result<(), DbError
 
 fn encode_bytes(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), DbError> {
     let len = u32::try_from(bytes.len())
-        .map_err(|_| DbError::DataDiff("valor demasiado grande para el almacén temporal".into()))?;
+        .map_err(|_| DbError::DataDiff(crate::i18n::tr("valor demasiado grande para el almacén temporal").into()))?;
     out.extend_from_slice(&len.to_le_bytes());
     out.extend_from_slice(bytes);
     Ok(())
@@ -92,7 +92,7 @@ pub(super) fn decode_values(bytes: &[u8]) -> Result<Box<[CanonicalValue]>, DbErr
         values.push(decode_value(&mut reader)?);
     }
     if !reader.is_empty() {
-        return Err(corrupt("sobran bytes al final de los valores"));
+        return Err(corrupt(crate::i18n::tr("sobran bytes al final de los valores")));
     }
     Ok(values.into_boxed_slice())
 }
@@ -105,7 +105,7 @@ fn decode_value(reader: &mut Reader<'_>) -> Result<CanonicalValue, DbError> {
         TAG_DECIMAL => {
             let text = reader.utf8()?;
             let value = text.parse::<BigDecimal>().map_err(|error| {
-                corrupt(&format!("decimal inválido en el almacén temporal: {error}"))
+                corrupt(&crate::trf!("decimal inválido en el almacén temporal: {error}", error = error))
             })?;
             Ok(CanonicalValue::Decimal(value.normalized()))
         }
@@ -128,9 +128,7 @@ fn decode_value(reader: &mut Reader<'_>) -> Result<CanonicalValue, DbError> {
         TAG_TIMESTAMP => Ok(CanonicalValue::TimestampMicros(i64::from_le_bytes(
             reader.array()?,
         ))),
-        other => Err(corrupt(&format!(
-            "etiqueta de valor desconocida en el almacén temporal: {other}"
-        ))),
+        other => Err(corrupt(&crate::trf!("etiqueta de valor desconocida en el almacén temporal: {other}", other = other))),
     }
 }
 
@@ -162,7 +160,7 @@ pub(super) fn decode_u16s(bytes: &[u8]) -> Result<Vec<u16>, DbError> {
 }
 
 fn corrupt(message: &str) -> DbError {
-    DbError::DataDiff(format!("almacén temporal corrupto: {message}"))
+    DbError::DataDiff(crate::trf!("almacén temporal corrupto: {message}", message = message))
 }
 
 struct Reader<'a> {
@@ -217,7 +215,7 @@ impl<'a> Reader<'a> {
 
     fn utf8(&mut self) -> Result<&'a str, DbError> {
         std::str::from_utf8(self.bytes()?)
-            .map_err(|error| corrupt(&format!("texto inválido: {error}")))
+            .map_err(|error| corrupt(&crate::trf!("texto inválido: {error}", error = error)))
     }
 }
 

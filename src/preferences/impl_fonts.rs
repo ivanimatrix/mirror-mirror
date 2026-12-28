@@ -30,7 +30,7 @@ impl App {
                 self.tree_font_path = None;
                 self.tree_font_index = 0;
                 self.tree_font_name = None;
-                self.preferences_error = Some("No se pudo cargar la fuente seleccionada.".into());
+                self.preferences_error = Some(crate::i18n::tr("No se pudo cargar la fuente seleccionada.").into());
             }
             None => {
                 self.tree_font_path = None;
@@ -77,7 +77,7 @@ impl App {
                 self.file_font_path = None;
                 self.file_font_index = 0;
                 self.file_font_name = None;
-                self.preferences_error = Some("No se pudo cargar la fuente seleccionada.".into());
+                self.preferences_error = Some(crate::i18n::tr("No se pudo cargar la fuente seleccionada.").into());
             }
             None => {
                 self.file_font_path = None;
@@ -110,6 +110,7 @@ impl App {
                 dark: self.dark,
                 theme_mode: self.theme_mode,
                 density_mode: self.density_mode,
+                language: self.language,
                 tree_font_path: self.tree_font_path.clone(),
                 tree_font_name: self.tree_font_name.clone(),
                 tree_font_index: self.tree_font_index,
@@ -122,7 +123,7 @@ impl App {
             self.preferences_error = preferences
                 .save()
                 .err()
-                .map(|error| format!("No se pudieron guardar las preferencias: {error}"));
+                .map(|error| crate::trf!("No se pudieron guardar las preferencias: {error}", error = error));
         }
     }
 

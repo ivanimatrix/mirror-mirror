@@ -14,7 +14,7 @@ pub use crate::ssh::{forget_host_key, parse_host_key_mismatch};
 pub(crate) fn connect_sftp(c: &ConnInfo) -> Result<SftpFs, String> {
     let addr = resolve(&c.host, c.port)?;
     let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(15))
-        .map_err(|e| format!("No se pudo conectar a {}:{}: {e}", c.host, c.port))?;
+        .map_err(|e| crate::trf!("No se pudo conectar a {}:{}: {e}", _0 = c.host, _1 = c.port, e = e))?;
     let mut sess = Session::new().map_err(|e| format!("SSH: {e}"))?;
     sess.set_tcp_stream(tcp);
     sess.set_timeout(60_000);
@@ -34,9 +34,9 @@ pub(crate) fn connect_sftp(c: &ConnInfo) -> Result<SftpFs, String> {
         }
         Auth::Agent => sess.userauth_agent(&c.user),
     }
-    .map_err(|e| format!("Autenticación fallida: {e}"))?;
+    .map_err(|e| crate::trf!("Autenticación fallida: {e}", e = e))?;
     if !sess.authenticated() {
-        return Err("Autenticación fallida".into());
+        return Err(crate::i18n::tr("Autenticación fallida").into());
     }
     // Después del handshake y la autenticación: configurarlo antes corrompe el
     // intercambio de claves de libssh2.
@@ -350,7 +350,7 @@ impl Fs for SftpFs {
             }
             self.sftp
                 .mkdir(Path::new(&abs), 0o755)
-                .map_err(|e| format!("No se pudo crear {abs}: {e}"))?;
+                .map_err(|e| crate::trf!("No se pudo crear {abs}: {e}", abs = abs, e = e))?;
         }
         Ok(())
     }

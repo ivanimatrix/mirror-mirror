@@ -26,7 +26,7 @@ impl DbUiState {
     pub(super) fn connections_tab(&mut self, ui: &mut Ui) {
         ui.label(
             RichText::new(
-                "Configura un perfil por lado. Las contraseñas viajan al llavero del sistema, no al archivo de perfiles.",
+                crate::i18n::tr("Configura un perfil por lado. Las contraseñas viajan al llavero del sistema, no al archivo de perfiles."),
             )
             .weak()
             .size(11.0),
@@ -40,14 +40,14 @@ impl DbUiState {
         ui.horizontal(|ui| {
             let ready = !self.running && self.left.form.is_ready() && self.right.form.is_ready();
             if ui
-                .add_enabled(ready, egui::Button::new("Conectar y comparar esquema"))
-                .on_hover_text("Abre las dos conexiones en paralelo e introspecciona el esquema.")
+                .add_enabled(ready, egui::Button::new(crate::i18n::tr("Conectar y comparar esquema")))
+                .on_hover_text(crate::i18n::tr("Abre las dos conexiones en paralelo e introspecciona el esquema."))
                 .clicked()
             {
                 self.start_introspection(ui.ctx());
             }
             if ui
-                .add_enabled(!self.running, egui::Button::new("Cambiar lados"))
+                .add_enabled(!self.running, egui::Button::new(crate::i18n::tr("Cambiar lados")))
                 .clicked()
             {
                 self.cancel_all();
@@ -55,7 +55,7 @@ impl DbUiState {
                 self.schema = None;
                 self.grid.clear(None);
                 self.selected_table = None;
-                self.status = "Lados intercambiados. Vuelve a comparar los esquemas.".to_string();
+                self.status = crate::i18n::tr("Lados intercambiados. Vuelve a comparar los esquemas.").to_string();
             }
         });
     }
@@ -77,7 +77,7 @@ impl DbUiState {
                     }
                 });
                 let selected_text = if state.form.name.trim().is_empty() {
-                    "Personalizado".to_string()
+                    crate::i18n::tr("Personalizado").to_string()
                 } else {
                     state.form.name.clone()
                 };
@@ -96,7 +96,7 @@ impl DbUiState {
                             }
                         }
                         if ui
-                            .selectable_label(state.profile_index.is_none(), "Personalizado")
+                            .selectable_label(state.profile_index.is_none(), crate::i18n::tr("Personalizado"))
                             .clicked()
                         {
                             state.profile_index = None;
@@ -112,7 +112,7 @@ impl DbUiState {
                 ui.label(RichText::new(state.form.summary()).size(11.0).weak());
                 if let Some(version) = &state.version {
                     ui.label(
-                        RichText::new(format!("Versión: {version}"))
+                        RichText::new(crate::trf!("Versión: {version}", version = version))
                             .size(10.5)
                             .weak(),
                     );
@@ -120,10 +120,10 @@ impl DbUiState {
                 if !state.schemas.is_empty() {
                     let previous_schema = state.schema.clone();
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Esquema").size(11.0));
+                        ui.label(RichText::new(crate::i18n::tr("Esquema")).size(11.0));
                         egui::ComboBox::from_id_salt(format!("db-schema-{side:?}"))
                             .selected_text(if state.schema.is_empty() {
-                                "(automático)"
+                                crate::i18n::tr("(automático)")
                             } else {
                                 state.schema.as_str()
                             })
@@ -140,13 +140,13 @@ impl DbUiState {
                     }
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Editar…").clicked() {
+                    if ui.button(crate::i18n::tr("Editar…")).clicked() {
                         action = Some(SideAction::Edit);
                     }
                     if ui
                         .add_enabled(
                             !state.busy && state.form.is_ready(),
-                            egui::Button::new("Probar"),
+                            egui::Button::new(crate::i18n::tr("Probar")),
                         )
                         .clicked()
                     {
@@ -155,7 +155,7 @@ impl DbUiState {
                     if ui
                         .add_enabled(
                             !state.busy && state.form.is_ready(),
-                            egui::Button::new("Guardar"),
+                            egui::Button::new(crate::i18n::tr("Guardar")),
                         )
                         .clicked()
                     {
@@ -176,7 +176,7 @@ impl DbUiState {
             self.schema = None;
             self.selected_table = None;
             self.grid.clear(None);
-            self.status = "Perfil cambiado. Vuelve a conectar.".to_string();
+            self.status = crate::i18n::tr("Perfil cambiado. Vuelve a conectar.").to_string();
         }
 
         match action {
@@ -199,7 +199,7 @@ impl DbUiState {
                         let state = self.side_mut(side);
                         state.profile_index = Some(index);
                         state.form = ConnectionForm::from_profile(&profile);
-                        state.status = "Perfil guardado.".to_string();
+                        state.status = crate::i18n::tr("Perfil guardado.").to_string();
                         state.error = None;
                     }
                     Err(error) => self.side_mut(side).error = Some(error),
@@ -227,9 +227,9 @@ impl DbUiState {
             state.busy = true;
             state.error = None;
             state.test_profile = Some(profile.clone());
-            state.status = "Probando la conexión…".to_string();
+            state.status = crate::i18n::tr("Probando la conexión…").to_string();
         }
-        self.status = format!("{}: probando la conexión…", side.label());
+        self.status = crate::trf!("{}: probando la conexión…", _0 = side.label());
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         let Some(runtime) = self.ensure_runtime() else {
@@ -278,9 +278,9 @@ impl DbUiState {
         self.right.busy = true;
         self.error = None;
         self.status = if reusing {
-            "Comparando esquemas con las conexiones existentes…".to_string()
+            crate::i18n::tr("Comparando esquemas con las conexiones existentes…").to_string()
         } else {
-            "Conectando con las dos bases de datos…".to_string()
+            crate::i18n::tr("Conectando con las dos bases de datos…").to_string()
         };
         let cancel = CancellationToken::new();
         let task = self.next_task();
@@ -322,7 +322,7 @@ impl DbUiState {
         if self.schema.is_none() {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
-                ui.label("Conecta ambos lados para comparar sus esquemas.");
+                ui.label(crate::i18n::tr("Conecta ambos lados para comparar sus esquemas."));
             });
             return;
         }
@@ -341,24 +341,24 @@ impl DbUiState {
             ui.separator();
             ui.vertical(|ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Aplicar cambios:").strong());
+                    ui.label(RichText::new(crate::i18n::tr("Aplicar cambios:")).strong());
                     let can_lr =
                         !self.running && self.selected_can_apply() && self.right.form.is_ready();
                     let can_rl =
                         !self.running && self.selected_can_apply() && self.left.form.is_ready();
                     if ui
-                        .add_enabled(can_lr, egui::Button::new("Izquierda -> Derecha"))
+                        .add_enabled(can_lr, egui::Button::new(crate::i18n::tr("Izquierda -> Derecha")))
                         .on_hover_text(
-                            "Aplica los cambios estructurales de la izquierda en la derecha.",
+                            crate::i18n::tr("Aplica los cambios estructurales de la izquierda en la derecha."),
                         )
                         .clicked()
                     {
                         self.prepare_apply(SyncDirection::LeftToRight);
                     }
                     if ui
-                        .add_enabled(can_rl, egui::Button::new("Derecha -> Izquierda"))
+                        .add_enabled(can_rl, egui::Button::new(crate::i18n::tr("Derecha -> Izquierda")))
                         .on_hover_text(
-                            "Aplica los cambios estructurales de la derecha en la izquierda.",
+                            crate::i18n::tr("Aplica los cambios estructurales de la derecha en la izquierda."),
                         )
                         .clicked()
                     {
@@ -367,7 +367,7 @@ impl DbUiState {
                 });
                 if let Some(name) = self.selected_table.as_deref() {
                     ui.label(
-                        RichText::new(format!("Schema DDL Diff · {name}"))
+                        RichText::new(crate::trf!("Schema DDL Diff · {name}", name = name))
                             .strong()
                             .size(12.0)
                             .color(palette.text_primary),
@@ -384,7 +384,7 @@ impl DbUiState {
                         ui.columns(2, |columns| {
                             columns[0].vertical(|ui| {
                                 ui.label(
-                                    RichText::new("IZQUIERDA")
+                                    RichText::new(crate::i18n::tr("IZQUIERDA"))
                                         .strong()
                                         .size(10.0)
                                         .color(palette.text_muted),
@@ -397,7 +397,7 @@ impl DbUiState {
                             });
                             columns[1].vertical(|ui| {
                                 ui.label(
-                                    RichText::new("DERECHA")
+                                    RichText::new(crate::i18n::tr("DERECHA"))
                                         .strong()
                                         .size(10.0)
                                         .color(palette.text_muted),
@@ -428,13 +428,13 @@ impl DbUiState {
         ui.add(
             egui::TextEdit::singleline(&mut self.table_search)
                 .desired_width(230.0)
-                .hint_text("Buscar objeto…"),
+                .hint_text(crate::i18n::tr("Buscar objeto…")),
         );
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(
                     egui::Button::new(
-                        RichText::new("Generar DDL completo")
+                        RichText::new(crate::i18n::tr("Generar DDL completo"))
                             .size(10.5)
                             .color(palette.text_secondary),
                     )
@@ -450,7 +450,7 @@ impl DbUiState {
                 .add_enabled(
                     !self.running,
                     egui::Button::new(
-                        RichText::new("Recargar")
+                        RichText::new(crate::i18n::tr("Recargar"))
                             .size(10.5)
                             .color(palette.text_secondary),
                     )
@@ -459,7 +459,7 @@ impl DbUiState {
                     .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle)),
                 )
                 .on_hover_text(
-                    "Vuelve a introspeccionar ambos esquemas con la configuración actual.",
+                    crate::i18n::tr("Vuelve a introspeccionar ambos esquemas con la configuración actual."),
                 )
                 .clicked()
             {
@@ -484,7 +484,7 @@ impl DbUiState {
                 .filter(|row| needle.is_empty() || row.name.to_lowercase().contains(&needle))
                 .collect::<Vec<_>>();
             let mut nodes = Vec::new();
-            for (title, kind) in [("TABLES", TableKind::Table), ("VIEWS", TableKind::View)] {
+            for (title, kind) in [(crate::i18n::tr("TABLES"), TableKind::Table), (crate::i18n::tr("VIEWS"), TableKind::View)] {
                 let group = visible_rows
                     .iter()
                     .filter(|row| row.kind == kind)
@@ -573,13 +573,7 @@ impl DbUiState {
                                     );
                                 }
                                 let response = response
-                                    .on_hover_text(format!(
-                                        "{} | {} | {} columnas | {}",
-                                        row.name,
-                                        row.kind_label(),
-                                        row.columns,
-                                        table_status_full(row.status)
-                                    ))
+                                    .on_hover_text(crate::trf!("{} | {} | {} columnas | {}", _0 = row.name, _1 = row.kind_label(), _2 = row.columns, _3 = table_status_full(row.status)))
                                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                                 let pointer_pressed = response.hovered()
                                     && ui.input(|input| input.pointer.primary_pressed());
@@ -635,10 +629,10 @@ impl DbUiState {
         }
         let left_ddl = left_table
             .map(|table| table.canonical_ddl())
-            .unwrap_or_else(|| format!("-- La tabla '{name}' no existe en el lado izquierdo."));
+            .unwrap_or_else(|| crate::trf!("-- La tabla '{name}' no existe en el lado izquierdo.", name = name));
         let right_ddl = right_table
             .map(|table| table.canonical_ddl())
-            .unwrap_or_else(|| format!("-- La tabla '{name}' no existe en el lado derecho."));
+            .unwrap_or_else(|| crate::trf!("-- La tabla '{name}' no existe en el lado derecho.", name = name));
         let changes = match (left_table, right_table) {
             (Some(_), Some(_)) => {
                 if left_ddl == right_ddl {
@@ -703,10 +697,10 @@ fn table_status_badge(status: TableStatus) -> &'static str {
 
 fn table_status_full(status: TableStatus) -> &'static str {
     match status {
-        TableStatus::Same => "Identical",
-        TableStatus::OnlyLeft => "Added Left",
-        TableStatus::OnlyRight => "Added Right",
-        TableStatus::Modified => "Modified - Schema & Data",
+        TableStatus::Same => crate::i18n::tr("Identical"),
+        TableStatus::OnlyLeft => crate::i18n::tr("Added Left"),
+        TableStatus::OnlyRight => crate::i18n::tr("Added Right"),
+        TableStatus::Modified => crate::i18n::tr("Modified - Schema & Data"),
     }
 }
 
@@ -806,7 +800,7 @@ fn pick_schema(
     let fallback = default_schema(profile.engine, schemas, &profile.database);
     if fallback.is_empty() {
         Err(DbError::Connection(
-            "la base de datos no expone ningún esquema visible".to_string(),
+            crate::i18n::tr("la base de datos no expone ningún esquema visible").to_string(),
         ))
     } else {
         Ok(fallback)

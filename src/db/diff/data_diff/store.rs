@@ -84,10 +84,7 @@ impl DiffStore {
             std::process::id()
         ));
         fs::create_dir_all(&dir).map_err(|error| {
-            DbError::DataDiff(format!(
-                "no se pudo crear el almacén temporal {}: {error}",
-                dir.display()
-            ))
+            DbError::DataDiff(crate::trf!("no se pudo crear el almacén temporal {}: {error}", _0 = dir.display(), error = error))
         })?;
         #[cfg(unix)]
         {
@@ -95,10 +92,7 @@ impl DiffStore {
             // Datos potencialmente sensibles: solo el usuario puede leerlos.
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|error| {
                 let _ = fs::remove_dir_all(&dir);
-                DbError::DataDiff(format!(
-                    "no se pudieron restringir los permisos de {}: {error}",
-                    dir.display()
-                ))
+                DbError::DataDiff(crate::trf!("no se pudieron restringir los permisos de {}: {error}", _0 = dir.display(), error = error))
             })?;
         }
         Ok(Self {
@@ -141,10 +135,7 @@ impl DiffStore {
         SqliteConnection::connect_with(&options)
             .await
             .map_err(|error| {
-                DbError::DataDiff(format!(
-                    "no se pudo abrir el almacén temporal {}: {error}",
-                    self.path.display()
-                ))
+                DbError::DataDiff(crate::trf!("no se pudo abrir el almacén temporal {}: {error}", _0 = self.path.display(), error = error))
             })
     }
 
@@ -349,18 +340,14 @@ fn decode_row(row: &sqlx::sqlite::SqliteRow) -> Result<RowDiff, DbError> {
                 diff_cols,
             })
         }
-        other => Err(DbError::DataDiff(format!(
-            "almacén temporal corrupto: tipo de fila {other}"
-        ))),
+        other => Err(DbError::DataDiff(crate::trf!("almacén temporal corrupto: tipo de fila {other}", other = other))),
     }
 }
 
 fn decode_required(value: Option<Vec<u8>>, column: &str) -> Result<Box<[CanonicalValue]>, DbError> {
     match value {
         Some(bytes) => decode_values(&bytes),
-        None => Err(DbError::DataDiff(format!(
-            "almacén temporal corrupto: falta {column}"
-        ))),
+        None => Err(DbError::DataDiff(crate::trf!("almacén temporal corrupto: falta {column}", column = column))),
     }
 }
 

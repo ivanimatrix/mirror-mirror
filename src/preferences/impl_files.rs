@@ -9,9 +9,9 @@ impl App {
         };
         let border = ui.visuals().widgets.noninteractive.bg_stroke.color;
 
-        ui.heading("Comparar archivos");
+        ui.heading(crate::i18n::tr("Comparar archivos"));
         ui.label(
-            RichText::new("Apariencia del texto en la vista de comparación de archivos.")
+            RichText::new(crate::i18n::tr("Apariencia del texto en la vista de comparación de archivos."))
                 .weak()
                 .size(11.0),
         );
@@ -24,10 +24,10 @@ impl App {
             .inner_margin(Margin::symmetric(12.0, 10.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Elegir fuente de los archivos").strong().size(12.5));
+                ui.label(RichText::new(crate::i18n::tr("Elegir fuente de los archivos")).strong().size(12.5));
                 ui.label(
                     RichText::new(
-                        "Elige una fuente monoespaciada instalada en este equipo. La vista previa usa el tamaño actual.",
+                        crate::i18n::tr("Elige una fuente monoespaciada instalada en este equipo. La vista previa usa el tamaño actual."),
                     )
                     .size(11.5),
                 );
@@ -36,7 +36,7 @@ impl App {
                 let selected_text = self
                     .file_font_name
                     .clone()
-                    .unwrap_or_else(|| "Predeterminada".to_string());
+                    .unwrap_or_else(|| crate::i18n::tr("Predeterminada").to_string());
                 let mut choice_path = self.file_font_path.clone();
                 let mut choice_index = self.file_font_index;
                 let mut changed = false;
@@ -47,7 +47,7 @@ impl App {
                         .width(310.0)
                         .show_ui(ui, |ui| {
                             if ui
-                                .selectable_value(&mut choice_path, None, "Predeterminada")
+                                .selectable_value(&mut choice_path, None, crate::i18n::tr("Predeterminada"))
                                 .clicked()
                             {
                                 choice_index = 0;
@@ -71,10 +71,10 @@ impl App {
                         });
                     if self.font_scanning {
                         ui.spinner();
-                        ui.label(RichText::new("Buscando fuentes…").weak().size(10.0));
+                        ui.label(RichText::new(crate::i18n::tr("Buscando fuentes…")).weak().size(10.0));
                     } else if ui
-                        .small_button("Volver a detectar")
-                        .on_hover_text("Vuelve a leer las fuentes instaladas en el sistema")
+                        .small_button(crate::i18n::tr("Volver a detectar"))
+                        .on_hover_text(crate::i18n::tr("Vuelve a leer las fuentes instaladas en el sistema"))
                         .clicked()
                     {
                         self.restart_font_scan(ctx);
@@ -84,7 +84,7 @@ impl App {
                 if self.font_scanning {
                     ui.label(
                         RichText::new(
-                            "Leyendo las fuentes del sistema. Puedes seguir usando la predeterminada.",
+                            crate::i18n::tr("Leyendo las fuentes del sistema. Puedes seguir usando la predeterminada."),
                         )
                         .weak()
                         .size(10.0),
@@ -92,7 +92,7 @@ impl App {
                 } else if self.font_choices.as_ref().is_some_and(Vec::is_empty) {
                     ui.label(
                         RichText::new(
-                            "No se detectaron fuentes instaladas; se usará la fuente predeterminada.",
+                            crate::i18n::tr("No se detectaron fuentes instaladas; se usará la fuente predeterminada."),
                         )
                         .weak()
                         .size(10.0),
@@ -104,7 +104,7 @@ impl App {
                 {
                     ui.label(
                         RichText::new(
-                            "No se detectaron fuentes monoespaciadas; se usará la fuente predeterminada.",
+                            crate::i18n::tr("No se detectaron fuentes monoespaciadas; se usará la fuente predeterminada."),
                         )
                         .weak()
                         .size(10.0),
@@ -127,7 +127,7 @@ impl App {
                 }
 
                 ui.add_space(10.0);
-                ui.label(RichText::new("Vista previa").strong().size(10.5));
+                ui.label(RichText::new(crate::i18n::tr("Vista previa")).strong().size(10.5));
                 Frame::none()
                     .fill(ui.visuals().extreme_bg_color)
                     .stroke(Stroke::new(1.0_f32, border))
@@ -162,9 +162,9 @@ impl App {
             .inner_margin(Margin::symmetric(12.0, 10.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Tamaño de la fuente").strong().size(12.5));
+                ui.label(RichText::new(crate::i18n::tr("Tamaño de la fuente")).strong().size(12.5));
                 ui.label(
-                    RichText::new("Se aplica al texto de la comparación de archivos.").size(11.5),
+                    RichText::new(crate::i18n::tr("Se aplica al texto de la comparación de archivos.")).size(11.5),
                 );
                 ui.add_space(6.0);
                 let mut size = self.file_font_size;
@@ -186,7 +186,7 @@ impl App {
         ui.add_space(8.0);
         ui.label(
             RichText::new(
-                "La fuente y el tamaño afectan al texto de la vista de comparación de archivos y se guardan automáticamente.",
+                crate::i18n::tr("La fuente y el tamaño afectan al texto de la vista de comparación de archivos y se guardan automáticamente."),
             )
             .weak()
             .size(10.5),

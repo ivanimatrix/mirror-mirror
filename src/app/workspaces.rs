@@ -246,7 +246,7 @@ impl App {
         endpoint: &WorkspaceEndpoint,
         warnings: &mut Vec<String>,
     ) -> Option<Spec> {
-        let label = if left { "Izquierda" } else { "Derecha" };
+        let label = if left { crate::i18n::tr("Izquierda") } else { crate::i18n::tr("Derecha") };
         match &endpoint.connection {
             ConnectionProfile::LocalPath { path, .. } => {
                 if left {
@@ -272,7 +272,7 @@ impl App {
             }
             ConnectionProfile::Sftp(_) | ConnectionProfile::Ftp(_) => {
                 let Some(site) = endpoint.connection.to_site() else {
-                    warnings.push(format!("{label}: perfil remoto no reconstruible"));
+                    warnings.push(crate::trf!("{label}: perfil remoto no reconstruible", label = label));
                     return None;
                 };
                 let cfg = if left {
@@ -281,28 +281,23 @@ impl App {
                     &mut self.cfg_r
                 };
                 if let Some(warning) = cfg.apply_profile(&site) {
-                    warnings.push(format!("{label}: {warning}"));
+                    warnings.push(format!("{label}: {warning}", label = label, warning = warning));
                 }
                 cfg.site_just_loaded = true;
                 cfg.site_name = site.name.clone();
                 if cfg.secret().is_some_and(|secret| secret.is_empty()) {
-                    warnings.push(format!(
-                        "{label}: la contraseña de «{}» no está en el llavero",
-                        site.name
-                    ));
+                    warnings.push(crate::trf!("{label}: la contraseña de «{}» no está en el llavero", label = label, _0 = site.name));
                 }
                 match cfg.to_spec() {
                     Ok(spec) => Some(spec),
                     Err(error) => {
-                        warnings.push(format!("{label}: {error}"));
+                        warnings.push(format!("{label}: {error}", label = label, error = error));
                         None
                     }
                 }
             }
             ConnectionProfile::Database(_) => {
-                warnings.push(format!(
-                    "{label}: una base de datos no puede ser una carpeta"
-                ));
+                warnings.push(crate::trf!("{label}: una base de datos no puede ser una carpeta", label = label));
                 None
             }
         }
@@ -314,13 +309,13 @@ impl App {
         ctx: &egui::Context,
         warnings: &mut Vec<String>,
     ) {
-        let left = self.spec_for_endpoint(&file.left, "Izquierda (archivo)", warnings);
-        let right = self.spec_for_endpoint(&file.right, "Derecha (archivo)", warnings);
+        let left = self.spec_for_endpoint(&file.left, crate::i18n::tr("Izquierda (archivo)"), warnings);
+        let right = self.spec_for_endpoint(&file.right, crate::i18n::tr("Derecha (archivo)"), warnings);
         let (Some(left), Some(right)) = (left, right) else {
             return;
         };
         if file.left.path.is_empty() || file.right.path.is_empty() {
-            warnings.push("Una pestaña de archivos no tenía ruta y se omitió".into());
+            warnings.push(crate::i18n::tr("Una pestaña de archivos no tenía ruta y se omitió").into());
             return;
         }
         self.open_tab(
@@ -355,31 +350,26 @@ impl App {
             }),
             ConnectionProfile::Sftp(_) | ConnectionProfile::Ftp(_) => {
                 let Some(site) = endpoint.connection.to_site() else {
-                    warnings.push(format!("{label}: perfil remoto no reconstruible"));
+                    warnings.push(crate::trf!("{label}: perfil remoto no reconstruible", label = label));
                     return None;
                 };
                 let mut cfg = SourceCfg::new();
                 if let Some(warning) = cfg.apply_profile(&site) {
-                    warnings.push(format!("{label}: {warning}"));
+                    warnings.push(format!("{label}: {warning}", label = label, warning = warning));
                 }
                 if cfg.secret().is_some_and(|secret| secret.is_empty()) {
-                    warnings.push(format!(
-                        "{label}: la contraseña de «{}» no está en el llavero",
-                        site.name
-                    ));
+                    warnings.push(crate::trf!("{label}: la contraseña de «{}» no está en el llavero", label = label, _0 = site.name));
                 }
                 match cfg.to_spec() {
                     Ok(spec) => Some(spec),
                     Err(error) => {
-                        warnings.push(format!("{label}: {error}"));
+                        warnings.push(format!("{label}: {error}", label = label, error = error));
                         None
                     }
                 }
             }
             ConnectionProfile::Database(_) => {
-                warnings.push(format!(
-                    "{label}: una base de datos no puede ser un archivo"
-                ));
+                warnings.push(crate::trf!("{label}: una base de datos no puede ser un archivo", label = label));
                 None
             }
         }
@@ -397,8 +387,8 @@ impl App {
 
     pub(crate) fn save_workspace_as(&mut self) {
         let mut dialog = rfd::FileDialog::new()
-            .add_filter("Workspace de Mirror Mirror", &[WORKSPACE_EXTENSION])
-            .set_file_name(format!("workspace.{WORKSPACE_EXTENSION}"));
+            .add_filter(crate::i18n::tr("Workspace de Mirror Mirror"), &[WORKSPACE_EXTENSION])
+            .set_file_name(format!("workspace.{WORKSPACE_EXTENSION}", WORKSPACE_EXTENSION = WORKSPACE_EXTENSION));
         if let Some(path) = self.workspace_path.as_ref().and_then(|p| p.parent()) {
             dialog = dialog.set_directory(path);
         }
@@ -411,23 +401,23 @@ impl App {
         let name = path
             .file_stem()
             .map(|stem| stem.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Workspace".to_string());
+            .unwrap_or_else(|| crate::i18n::tr("Workspace").to_string());
         let workspace = self.capture_workspace(name.clone());
         match workspace.save(path) {
             Ok(()) => {
                 self.workspace_path = Some(path.to_path_buf());
                 self.recent_workspaces = crate::workspace::remember_recent(path, &name);
-                self.msg = format!("Workspace «{name}» guardado");
+                self.msg = crate::trf!("Workspace «{name}» guardado", name = name);
             }
             Err(error) => {
-                self.msg = format!("No se pudo guardar el workspace: {error}");
+                self.msg = crate::trf!("No se pudo guardar el workspace: {error}", error = error);
             }
         }
     }
 
     pub(crate) fn open_workspace_dialog(&mut self, ctx: &egui::Context) {
         let mut dialog =
-            rfd::FileDialog::new().add_filter("Workspace de Mirror Mirror", &[WORKSPACE_EXTENSION]);
+            rfd::FileDialog::new().add_filter(crate::i18n::tr("Workspace de Mirror Mirror"), &[WORKSPACE_EXTENSION]);
         if let Some(path) = self.workspace_path.as_ref().and_then(|p| p.parent()) {
             dialog = dialog.set_directory(path);
         }
@@ -439,26 +429,26 @@ impl App {
     pub(crate) fn open_workspace_path(&mut self, path: &Path, ctx: &egui::Context) {
         if self.busy() {
             self.msg =
-                "Termina o cancela la comparación en curso antes de abrir un workspace".into();
+                crate::i18n::tr("Termina o cancela la comparación en curso antes de abrir un workspace").into();
             return;
         }
         if self.tabs.iter().any(|tab| tab.dirty()) {
             self.msg =
-                "Hay archivos con cambios sin guardar: guárdalos o descártalos antes de abrir un workspace"
+                crate::i18n::tr("Hay archivos con cambios sin guardar: guárdalos o descártalos antes de abrir un workspace")
                     .into();
             return;
         }
         let workspace = match WorkspaceFile::load(path) {
             Ok(workspace) => workspace,
             Err(error) => {
-                self.msg = format!("No se pudo abrir el workspace: {error}");
+                self.msg = crate::trf!("No se pudo abrir el workspace: {error}", error = error);
                 return;
             }
         };
         let name = if workspace.name.trim().is_empty() {
             path.file_stem()
                 .map(|stem| stem.to_string_lossy().to_string())
-                .unwrap_or_else(|| "Workspace".to_string())
+                .unwrap_or_else(|| crate::i18n::tr("Workspace").to_string())
         } else {
             workspace.name.clone()
         };
@@ -466,15 +456,12 @@ impl App {
         self.workspace_path = Some(path.to_path_buf());
         self.recent_workspaces = crate::workspace::remember_recent(path, &name);
         let summary = if warnings.is_empty() {
-            format!("Workspace «{name}» abierto")
+            crate::trf!("Workspace «{name}» abierto", name = name)
         } else {
-            format!(
-                "Workspace «{name}» abierto. Avisos: {}",
-                warnings.join("; ")
-            )
+            crate::trf!("Workspace «{name}» abierto. Avisos: {}", name = name, _0 = warnings.join("; "))
         };
         if self.scanning {
-            self.carry_msg = format!("{summary}. ");
+            self.carry_msg = format!("{summary}. ", summary = summary);
         } else {
             self.msg = summary;
         }

@@ -126,10 +126,10 @@ pub(super) enum TableStatus {
 impl TableStatus {
     pub(super) fn label(self) -> &'static str {
         match self {
-            TableStatus::Same => "igual",
-            TableStatus::OnlyLeft => "solo izquierda",
-            TableStatus::OnlyRight => "solo derecha",
-            TableStatus::Modified => "modificada",
+            TableStatus::Same => crate::i18n::tr("igual"),
+            TableStatus::OnlyLeft => crate::i18n::tr("solo izquierda"),
+            TableStatus::OnlyRight => crate::i18n::tr("solo derecha"),
+            TableStatus::Modified => crate::i18n::tr("modificada"),
         }
     }
 
@@ -154,8 +154,8 @@ pub(super) struct TableRow {
 impl TableRow {
     pub(super) fn kind_label(&self) -> &'static str {
         match self.kind {
-            TableKind::Table => "tabla",
-            TableKind::View => "vista",
+            TableKind::Table => crate::i18n::tr("tabla"),
+            TableKind::View => crate::i18n::tr("vista"),
         }
     }
 }
@@ -273,7 +273,7 @@ impl DbUiState {
             format!("{} | {}", state.form.name.trim(), state.form.summary())
         };
         match &state.version {
-            Some(version) => format!("{profile} · {version}"),
+            Some(version) => format!("{profile} · {version}", profile = profile, version = version),
             None => profile,
         }
     }
@@ -292,12 +292,12 @@ impl DbUiState {
         };
         let table = self.selected_table.as_deref().unwrap_or("");
         let base = if schema.is_empty() {
-            format!("{profile} | {table}")
+            format!("{profile} | {table}", profile = profile, table = table)
         } else {
-            format!("{profile} | {schema}.{table}")
+            format!("{profile} | {schema}.{table}", profile = profile, schema = schema, table = table)
         };
         match &state.version {
-            Some(version) => format!("{base} · {version}"),
+            Some(version) => format!("{base} · {version}", base = base, version = version),
             None => base,
         }
     }
@@ -333,10 +333,10 @@ impl DbUiState {
             modal.testing = false;
         }
         self.status = if applying {
-            "Operación cancelada: si el script ya estaba aplicándose puede haber cambios parciales. Revisa el esquema."
+            crate::i18n::tr("Operación cancelada: si el script ya estaba aplicándose puede haber cambios parciales. Revisa el esquema.")
                 .to_string()
         } else {
-            "Operación cancelada.".to_string()
+            crate::i18n::tr("Operación cancelada.").to_string()
         };
     }
 }

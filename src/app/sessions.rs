@@ -20,8 +20,8 @@ impl App {
         existing: Option<&Session>,
         warnings: &mut Vec<String>,
     ) -> Session {
-        let left = Self::persist_side(&self.cfg_l, &name, "izq", "Izquierda", warnings);
-        let right = Self::persist_side(&self.cfg_r, &name, "der", "Derecha", warnings);
+        let left = Self::persist_side(&self.cfg_l, &name, "izq", crate::i18n::tr("Izquierda"), warnings);
+        let right = Self::persist_side(&self.cfg_r, &name, "der", crate::i18n::tr("Derecha"), warnings);
         let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
         let created_at = Session::preserving_created_at(existing, &now);
         Session {
@@ -48,11 +48,11 @@ impl App {
     pub(crate) fn save_session(&mut self) {
         let name = self.session_name.trim().to_string();
         if name.is_empty() {
-            self.msg = "Escribe un nombre para la sesión".into();
+            self.msg = crate::i18n::tr("Escribe un nombre para la sesión").into();
             return;
         }
         if !Self::is_filled(&self.cfg_l) || !Self::is_filled(&self.cfg_r) {
-            self.msg = "Completa los dos lados antes de guardar la sesión".into();
+            self.msg = crate::i18n::tr("Completa los dos lados antes de guardar la sesión").into();
             return;
         }
         let mut warnings: Vec<String> = Vec::new();
@@ -65,9 +65,9 @@ impl App {
             self.sessions.sort_by_key(|s| s.name.to_lowercase());
         }
         self.msg = match profiles::save_sessions(&self.sessions) {
-            Ok(()) if warnings.is_empty() => format!("Sesión «{name}» guardada"),
-            Ok(()) => format!("Sesión «{name}» guardada. Aviso: {}", warnings.join("; ")),
-            Err(e) => format!("No se pudo guardar la sesión: {e}"),
+            Ok(()) if warnings.is_empty() => crate::trf!("Sesión «{name}» guardada", name = name),
+            Ok(()) => crate::trf!("Sesión «{name}» guardada. Aviso: {}", name = name, _0 = warnings.join("; ")),
+            Err(e) => crate::trf!("No se pudo guardar la sesión: {e}", e = e),
         };
     }
 
@@ -83,10 +83,10 @@ impl App {
         };
         let mut notes: Vec<String> = Vec::new();
         if let Some(n) = self.cfg_l.apply_profile(&s.left) {
-            notes.push(format!("Izquierda: {n}"));
+            notes.push(crate::trf!("Izquierda: {n}", n = n));
         }
         if let Some(n) = self.cfg_r.apply_profile(&s.right) {
-            notes.push(format!("Derecha: {n}"));
+            notes.push(crate::trf!("Derecha: {n}", n = n));
         }
         self.only_diff = s.only_diff;
         self.content_only = s.content_only;
@@ -101,14 +101,14 @@ impl App {
         let mut sl = match self.cfg_l.to_spec() {
             Ok(x) => x,
             Err(e) => {
-                self.msg = format!("Sesión «{}», izquierda: {e}", s.name);
+                self.msg = crate::trf!("Sesión «{}», izquierda: {e}", _0 = s.name, e = e);
                 return;
             }
         };
         let mut sr = match self.cfg_r.to_spec() {
             Ok(x) => x,
             Err(e) => {
-                self.msg = format!("Sesión «{}», derecha: {e}", s.name);
+                self.msg = crate::trf!("Sesión «{}», derecha: {e}", _0 = s.name, e = e);
                 return;
             }
         };
@@ -176,7 +176,7 @@ impl App {
         };
         match gitinfo::checkout(&dir, &branch) {
             Ok(()) => {
-                let notice = format!("Carpeta de trabajo cambiada a «{branch}»");
+                let notice = crate::trf!("Carpeta de trabajo cambiada a «{branch}»", branch = branch);
                 // Si el otro lado es la carpeta de trabajo, su contenido acaba
                 // de cambiar y hay que volver a comparar. Si los dos lados son
                 // ramas, basta con refrescar la información de git.
@@ -184,7 +184,7 @@ impl App {
                     .iter()
                     .any(|s| matches!(s, Some(Spec::Local(p)) if p == &dir));
                 if touches_worktree {
-                    self.carry_msg = format!("{notice}. ");
+                    self.carry_msg = format!("{notice}. ", notice = notice);
                     self.refresh(ctx);
                 } else {
                     self.msg = notice;
@@ -194,7 +194,7 @@ impl App {
                 }
             }
             Err(e) => {
-                self.msg = format!("No se pudo cambiar la carpeta de trabajo a «{branch}»: {e}");
+                self.msg = crate::trf!("No se pudo cambiar la carpeta de trabajo a «{branch}»: {e}", branch = branch, e = e);
             }
         }
     }
@@ -224,7 +224,7 @@ impl App {
             BranchAction::Checkout => match gitinfo::checkout(&dir, branch) {
                 Ok(()) => Spec::Local(dir),
                 Err(e) => {
-                    self.msg = format!("No se pudo cambiar a «{branch}»: {e}");
+                    self.msg = crate::trf!("No se pudo cambiar a «{branch}»: {e}", branch = branch, e = e);
                     return;
                 }
             },
@@ -240,7 +240,7 @@ impl App {
         };
         let mut action = None;
         let mut close = false;
-        egui::Window::new(format!("Rama «{}»", p.branch))
+        egui::Window::new(crate::trf!("Rama «{}»", _0 = p.branch))
             .collapsible(false)
             .fixed_size([450.0, 280.0])
             .vscroll(true)
@@ -249,42 +249,36 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_max_width(420.0);
                 if p.is_head {
-                    ui.label(format!(
-                        "Este lado está viendo otra rama. ¿Volver a la carpeta de trabajo (rama «{}»)?",
-                        p.branch
-                    ));
+                    ui.label(crate::trf!("Este lado está viendo otra rama. ¿Volver a la carpeta de trabajo (rama «{}»)?", _0 = p.branch));
                     ui.horizontal(|ui| {
-                        if ui.button("Volver a la carpeta de trabajo").clicked() {
+                        if ui.button(crate::i18n::tr("Volver a la carpeta de trabajo")).clicked() {
                             action = Some(BranchAction::Work);
                         }
-                        if ui.button("Cancelar").clicked() {
+                        if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                             close = true;
                         }
                     });
                     return;
                 }
-                ui.label("¿Cómo quieres cargar esta rama?");
-                ui.label(RichText::new("- Ver la rama: compara su contenido sin tocar tus archivos; las copias hacia ella se guardan como commits.").size(12.5));
-                ui.label(RichText::new("- Checkout: cambia los archivos de la carpeta a esa rama (git checkout).").size(12.5));
+                ui.label(crate::i18n::tr("¿Cómo quieres cargar esta rama?"));
+                ui.label(RichText::new(crate::i18n::tr("- Ver la rama: compara su contenido sin tocar tus archivos; las copias hacia ella se guardan como commits.")).size(12.5));
+                ui.label(RichText::new(crate::i18n::tr("- Checkout: cambia los archivos de la carpeta a esa rama (git checkout).")).size(12.5));
                 if p.dirty > 0 {
                     ui.label(
-                        RichText::new(format!(
-                            "Atención: hay {} cambios sin confirmar. El checkout no sobrescribe nada: fallará si hay conflictos.",
-                            p.dirty
-                        ))
+                        RichText::new(crate::trf!("Atención: hay {} cambios sin confirmar. El checkout no sobrescribe nada: fallará si hay conflictos.", _0 = p.dirty))
                         .color(warn_color(ui.visuals().dark_mode))
                         .size(12.5),
                     );
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Ver la rama").clicked() {
+                    if ui.button(crate::i18n::tr("Ver la rama")).clicked() {
                         action = Some(BranchAction::Snapshot);
                     }
-                    if ui.button("Hacer checkout").clicked() {
+                    if ui.button(crate::i18n::tr("Hacer checkout")).clicked() {
                         action = Some(BranchAction::Checkout);
                     }
-                    if ui.button("Cancelar").clicked() {
+                    if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                         close = true;
                     }
                 });
@@ -312,9 +306,9 @@ impl App {
         let mut save = false;
         let mut close = false;
         let title = if prompt.save_as {
-            "Guardar sesión como…"
+            crate::i18n::tr("Guardar sesión como…")
         } else {
-            "Guardar sesión"
+            crate::i18n::tr("Guardar sesión")
         };
 
         egui::Window::new(title)
@@ -328,12 +322,12 @@ impl App {
                 ui.set_min_width(380.0);
                 ui.vertical(|ui| {
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Nombre de la sesión").strong().size(12.5));
+                    ui.label(RichText::new(crate::i18n::tr("Nombre de la sesión")).strong().size(12.5));
                     ui.add_space(4.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut prompt_ui.name)
                             .desired_width(f32::INFINITY)
-                            .hint_text("Mi proyecto"),
+                            .hint_text(crate::i18n::tr("Mi proyecto")),
                     );
                     if let Some(e) = &prompt_ui.error {
                         ui.add_space(4.0);
@@ -342,13 +336,13 @@ impl App {
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let cancel_btn = ui.button("Cancelar");
+                            let cancel_btn = ui.button(crate::i18n::tr("Cancelar"));
                             if cancel_btn.clicked() {
                                 close = true;
                             }
                             let save_btn = ui.add(
                                 egui::Button::new(
-                                    RichText::new("Guardar").strong().color(Color32::WHITE),
+                                    RichText::new(crate::i18n::tr("Guardar")).strong().color(Color32::WHITE),
                                 )
                                 .fill(accent),
                             );
@@ -374,20 +368,20 @@ impl App {
             let save_as = prompt.save_as;
             if name.is_empty() {
                 if let Some(p) = self.session_save_prompt.as_mut() {
-                    p.error = Some("Escribe un nombre para la sesión".into());
+                    p.error = Some(crate::i18n::tr("Escribe un nombre para la sesión").into());
                 }
                 return;
             }
             // Validar nombre duplicado si es "Guardar como" o sesión nueva
             if save_as && self.sessions.iter().any(|s| s.name == name) {
                 if let Some(p) = self.session_save_prompt.as_mut() {
-                    p.error = Some("Ya existe una sesión con ese nombre".into());
+                    p.error = Some(crate::i18n::tr("Ya existe una sesión con ese nombre").into());
                 }
                 return;
             }
             if !Self::is_filled(&self.cfg_l) || !Self::is_filled(&self.cfg_r) {
                 if let Some(p) = self.session_save_prompt.as_mut() {
-                    p.error = Some("Completa los dos lados antes de guardar la sesión".into());
+                    p.error = Some(crate::i18n::tr("Completa los dos lados antes de guardar la sesión").into());
                 }
                 return;
             }
@@ -411,9 +405,9 @@ impl App {
         let mut close = false;
 
         // Título con información de la rama actual si es diferente
-        let mut title = format!("Guardar en «{}»", prompt.target_branch);
+        let mut title = crate::trf!("Guardar en «{}»", _0 = prompt.target_branch);
         if !prompt.head_branch.is_empty() && prompt.head_branch != prompt.target_branch {
-            title.push_str(&format!(" (HEAD: «{}»)", prompt.head_branch));
+            title.push_str(&crate::trf!(" (HEAD: «{}»)", _0 = prompt.head_branch));
         }
 
         egui::Window::new(title)
@@ -427,13 +421,13 @@ impl App {
                 ui.set_min_width(380.0);
                 ui.vertical(|ui| {
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Mensaje del commit:").size(12.5));
+                    ui.label(RichText::new(crate::i18n::tr("Mensaje del commit:")).size(12.5));
                     ui.add_space(4.0);
                     ui.add(
                         egui::TextEdit::multiline(&mut prompt_ui.commit_message)
                             .desired_width(f32::INFINITY)
                             .desired_rows(4)
-                            .hint_text("Describe los cambios..."),
+                            .hint_text(crate::i18n::tr("Describe los cambios...")),
                     );
                     if let Some(e) = &prompt_ui.error {
                         ui.add_space(4.0);
@@ -442,20 +436,20 @@ impl App {
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let cancel_btn = ui.button("Cancelar");
+                            let cancel_btn = ui.button(crate::i18n::tr("Cancelar"));
                             if cancel_btn.clicked() {
                                 close = true;
                             }
                             let save_btn = ui.add(
                                 egui::Button::new(
-                                    RichText::new("Guardar").strong().color(Color32::WHITE),
+                                    RichText::new(crate::i18n::tr("Guardar")).strong().color(Color32::WHITE),
                                 )
                                 .fill(accent),
                             );
                             if save_btn.clicked() {
                                 if prompt_ui.commit_message.trim().is_empty() {
                                     if let Some(p) = self.save_prompt.as_mut() {
-                                        p.error = Some("Escribe un mensaje para el commit".into());
+                                        p.error = Some(crate::i18n::tr("Escribe un mensaje para el commit").into());
                                     }
                                     return;
                                 }
@@ -491,7 +485,7 @@ impl App {
         let mut close = false;
         let mut proceed = false;
 
-        egui::Window::new(format!("Advertencia: rama «{}»", p.target_branch))
+        egui::Window::new(crate::trf!("Advertencia: rama «{}»", _0 = p.target_branch))
             .collapsible(false)
             .fixed_size([400.0, 200.0])
             .vscroll(true)
@@ -503,20 +497,17 @@ impl App {
                 ui.vertical(|ui| {
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new(format!(
-                            "La rama destino «{}» no es la rama actual HEAD «{}».\n\nLos cambios se guardarán en «{}» aunque tu carpeta de trabajo esté en «{}».",
-                            p.target_branch, p.head_branch, p.target_branch, p.head_branch
-                        ))
+                        RichText::new(crate::trf!("La rama destino «{}» no es la rama actual HEAD «{}».\n\nLos cambios se guardarán en «{}» aunque tu carpeta de trabajo esté en «{}».", _0 = p.target_branch, _1 = p.head_branch, _2 = p.target_branch, _3 = p.head_branch))
                         .size(12.5),
                     );
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("Cancelar").clicked() {
+                            if ui.button(crate::i18n::tr("Cancelar")).clicked() {
                                 close = true;
                             }
                             if ui
-                                .add_sized([120.0, 30.0], egui::Button::new("Continuar").fill(accent))
+                                .add_sized([120.0, 30.0], egui::Button::new(crate::i18n::tr("Continuar")).fill(accent))
                                 .clicked()
                             {
                                 proceed = true;
