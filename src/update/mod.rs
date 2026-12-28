@@ -442,7 +442,7 @@ Start-Process -FilePath {new_exe} -WindowStyle Hidden
 # Opcional: intentar limpiar la instalación antigua (requiere admin, ignorar errores)
 # Remove-Item -LiteralPath {old_folder} -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $PSCommandPath -Force
-"#
+"#,
         pid = std::process::id(),
         new_exe = ps_literal(&target_exe),
         old_folder = ps_literal(current_folder),);
@@ -504,7 +504,7 @@ if (Test-Path -LiteralPath {old_exe}) {{
     Start-Process -FilePath {old_exe}
 }}
 Remove-Item -LiteralPath $PSCommandPath -Force
-"#
+"#,
         pid = std::process::id(),
         new_exe = ps_literal(&new_exe),
         old_exe = ps_literal(exe),);
@@ -557,7 +557,7 @@ $lnk = $ws.CreateShortcut("$dt\Mirror Mirror.lnk")
 $lnk.TargetPath = '{target}'
 $lnk.IconLocation = '{target},0'
 $lnk.Save()
-"#
+"#,
         target = target_exe.to_string_lossy().replace('\\', "\\\\"),);
 
     let ps_script = std::env::temp_dir().join(format!("mirror-mirror-shortcuts-{}.ps1", std::process::id()));

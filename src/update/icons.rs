@@ -8,7 +8,9 @@
 //! actualice el icono.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(target_os = "windows"))]
+use std::path::PathBuf;
 use std::process::Command;
 #[cfg(target_os = "macos")]
 use std::time::SystemTime;
