@@ -487,12 +487,7 @@ pub(super) fn pane_header(
                     }
                     ui.label(RichText::new(eol).size(10.5).color(palette.text_secondary));
                     ui.label(RichText::new("|").size(10.5).color(palette.border_strong));
-                    let enc = match info {
-                        Some(i) if !i.utf8 => crate::i18n::tr("No UTF-8"),
-                        Some(i) if i.bom => crate::i18n::tr("UTF-8 BOM"),
-                        Some(_) => "UTF-8",
-                        None => "—",
-                    };
+                    let enc = info.map(|i| i.encoding.label()).unwrap_or("—");
                     ui.label(RichText::new(enc).size(10.5).color(palette.text_secondary));
                 });
             });
@@ -532,12 +527,11 @@ pub(super) fn meta_fields(d: &DiffView, left: bool) -> Option<[String; 7]> {
     } else {
         crate::i18n::tr("Sin salto de línea final")
     };
-    let enc = if !i.utf8 {
-        crate::i18n::tr("No es UTF-8")
-    } else if i.bom {
-        crate::i18n::tr("UTF-8 con BOM")
+    let enc_label = d.encoding(left).label();
+    let enc = if d.encoding_changed(left) {
+        crate::trf!("{enc_label} (al guardar)", enc_label = enc_label)
     } else {
-        "UTF-8"
+        enc_label.to_string()
     };
     let modified = fmt_time(i.stat.modified);
     Some([
@@ -645,6 +639,30 @@ fn side_meta_body(ui: &mut Ui, d: &DiffView, left: bool, can: bool, out: &mut Si
         if ui.add_enabled(ok, egui::Button::new(text)).clicked() {
             out.meta = Some(MetaAct::Trail(left, !trailing));
         }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(crate::i18n::tr("Codificación:"));
+        let current = d.encoding(left);
+        ui.add_enabled_ui(ok, |ui| {
+            egui::ComboBox::from_id_salt(if left {
+                "meta_encoding_izq"
+            } else {
+                "meta_encoding_der"
+            })
+            .selected_text(current.label())
+            .width(150.0)
+            .show_ui(ui, |ui| {
+                for enc in Encoding::ALL {
+                    if ui.selectable_label(enc == current, enc.label()).clicked() {
+                        out.meta = Some(MetaAct::Encoding(left, enc));
+                    }
+                }
+            })
+            .response
+            .on_hover_text(crate::i18n::tr(
+                "Codificación con la que se guardará este archivo. Cambiarla convierte el contenido al guardar.",
+            ));
+        });
     });
 }
 

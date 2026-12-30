@@ -84,6 +84,10 @@ pub struct Session {
     pub diff_exclusions_l: Vec<crate::workspace::DiffExclusion>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diff_exclusions_r: Vec<crate::workspace::DiffExclusion>,
+    /// Rutas relativas excluidas manualmente (archivos o carpetas) que se
+    /// ocultan de ambos paneles sin borrarlas del disco.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_paths: Vec<PathBuf>,
     /// Oculta en la vista los archivos que ignora el .gitignore de cada lado.
     #[serde(default)]
     pub hide_gitignore_l: bool,
@@ -224,6 +228,44 @@ mod tests {
         assert_eq!(session.name, "proyecto");
         assert_eq!(session.saved_at, "2026-01-01 10:00");
         assert!(session.created_at.is_empty());
+    }
+
+    #[test]
+    fn la_sesion_guarda_exclusiones_manuales_y_diferencias() {
+        use crate::workspace::{DiffExclusion, ExclusionKind};
+        let session = Session {
+            name: "proyecto".into(),
+            left: Profile {
+                name: "izq".into(),
+                kind: "local".into(),
+                path: "/tmp/a".into(),
+                ..Profile::default()
+            },
+            right: Profile {
+                name: "der".into(),
+                kind: "local".into(),
+                path: "/tmp/b".into(),
+                ..Profile::default()
+            },
+            diff_exclusions_l: vec![DiffExclusion {
+                pattern: "^version:".into(),
+                kind: ExclusionKind::Regex,
+            }],
+            diff_exclusions_r: vec![DiffExclusion {
+                pattern: "aviso".into(),
+                kind: ExclusionKind::Literal,
+            }],
+            excluded_paths: vec![
+                PathBuf::from("docs"),
+                PathBuf::from("build/out.log"),
+            ],
+            ..Session::default()
+        };
+        let json = serde_json::to_string(&session).expect("serializar sesión");
+        let restored: Session = serde_json::from_str(&json).expect("cargar sesión");
+        assert_eq!(restored.excluded_paths, session.excluded_paths);
+        assert_eq!(restored.diff_exclusions_l, session.diff_exclusions_l);
+        assert_eq!(restored.diff_exclusions_r, session.diff_exclusions_r);
     }
 
     #[test]

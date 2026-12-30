@@ -2,7 +2,7 @@
 //! alineadas con números de línea, edición directa en cualquiera de los dos lados
 //! y fusión por bloques o líneas seleccionadas, con deshacer/rehacer en memoria.
 
-use crate::analysis::FileInfo;
+use crate::analysis::{Encoding, FileInfo};
 use crate::highlight::Line;
 use eframe::egui::{self, Color32, FontId};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -317,6 +317,12 @@ pub struct DiffView {
     /// Metadatos y análisis de cada archivo tal como se leyó.
     pub info_l: Option<FileInfo>,
     pub info_r: Option<FileInfo>,
+    /// Codificación actual con la que se guardará cada lado.
+    pub encoding_l: Encoding,
+    pub encoding_r: Encoding,
+    /// Codificación con la que se cargó/guardó cada lado por última vez.
+    saved_encoding_l: Encoding,
+    saved_encoding_r: Encoding,
     /// Resaltado de sintaxis: activado, lenguaje detectado y colores por línea.
     pub highlight: bool,
     pub syntax_l: Option<String>,
@@ -412,6 +418,9 @@ pub struct DiffView {
     /// Botones de fusión por bloque dibujados en el último fotograma (pruebas).
     #[cfg(test)]
     pub dbg_merge_buttons: Vec<(eframe::egui::Rect, usize, bool)>,
+    /// El último fotograma dibujó la vista alineada (pruebas de solo lectura).
+    #[cfg(test)]
+    pub dbg_painted: bool,
 }
 
 struct SemanticBackup {

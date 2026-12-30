@@ -17,6 +17,8 @@ impl App {
         self.cancel.store(true, Ordering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = cancel.clone();
+        let priority = Arc::new(scan::ScanPriority::new());
+        self.scan_priority = priority.clone();
 
         let (tx, rx) = channel();
         self.rx = Some(rx);
@@ -39,7 +41,18 @@ impl App {
         let exclusions_r = crate::scan::parse_text_exclusions(&self.text_exclusions_r);
         let diff_exclusions_l = self.diff_exclusions_l.clone();
         let diff_exclusions_r = self.diff_exclusions_r.clone();
-        let ctx = ctx.clone();
+        // Canal intermedio: un hilo ligero reenvía cada mensaje del escáner a
+        // la interfaz y pide repintar, sin que los trabajadores conozcan egui.
+        let (scan_tx, scan_rx) = channel::<ScanMsg>();
+        let repaint_ctx = ctx.clone();
+        std::thread::spawn(move || {
+            while let Ok(msg) = scan_rx.recv() {
+                if tx.send(msg).is_err() {
+                    break;
+                }
+                repaint_ctx.request_repaint();
+            }
+        });
         std::thread::spawn(move || {
             // Conecta los dos lados en paralelo (el handshake remoto puede ser lento).
             let (fl, fr) = std::thread::scope(|s| {
@@ -56,9 +69,11 @@ impl App {
                 (Ok(fl), Ok(fr)) => {
                     let mut fl = fl;
                     let mut fr = fr;
-                    let entries = scan::compare_with_progressive(
+                    let entries = scan::compare_with_progressive_specs(
                         &mut *fl,
                         &mut *fr,
+                        &sl,
+                        &sr,
                         deep,
                         meta_check,
                         &exclusions_l,
@@ -66,21 +81,22 @@ impl App {
                         &diff_exclusions_l,
                         &diff_exclusions_r,
                         &cancel,
-                        tx.clone(),
+                        &priority,
+                        scan_tx.clone(),
                     );
 
-                    // Convert Result<Vec<Entry>, String> to ScanResult
-                    let result = entries.map(|entries| ScanResult {
-                        entries,
-                        git_l: git_for(&sl),
-                        git_r: git_for(&sr),
-                    });
-
-                    // Send Done message (progressive scan already sent Listed/Verified messages if needed)
-                    if let Ok(res) = &result {
-                        let _ = tx.send(ScanMsg::Done(res.clone()));
+                    match entries {
+                        Ok(entries) => {
+                            let res = ScanResult {
+                                entries,
+                                git_l: git_for(&sl),
+                                git_r: git_for(&sr),
+                            };
+                            let _ = scan_tx.send(ScanMsg::Done(res));
+                            Ok(())
+                        }
+                        Err(e) => Err(e),
                     }
-                    result
                 }
                 (Err(e), _) => Err(crate::trf!("Izquierda: {e}", e = e)),
                 (_, Err(e)) => Err(crate::trf!("Derecha: {e}", e = e)),
@@ -88,20 +104,43 @@ impl App {
 
             // Handle error case - send Error message
             if let Err(e) = &result {
-                let _ = tx.send(ScanMsg::Error(e.clone()));
+                let _ = scan_tx.send(ScanMsg::Error(e.clone()));
             }
-
-            ctx.request_repaint();
         });
+
+        // Nota: `scan_tx` original se descarta al final del hilo escáner; el
+        // reenviador termina cuando se cierra el canal.
+    }
+
+    /// Adelanta la verificación de una carpeta desplegada mientras la
+    /// comparación sigue en curso. No bloquea: solo reordena el trabajo
+    /// pendiente que consumen los hilos de verificación.
+    pub(crate) fn prioritize_folder_scan(&self, rel: &Path) {
+        if self.scanning && !rel.as_os_str().is_empty() {
+            self.scan_priority.prioritize_folder(rel);
+        }
     }
 
     pub(crate) fn poll(&mut self, ctx: &egui::Context) {
         self.poll_entry_updates();
 
-        // Handle progressive scan messages
-        while let Some(rx) = self.rx.as_mut() {
-            match rx.try_recv() {
+        // Handle progressive scan messages. Se limita el trabajo por fotograma
+        // para que una avalancha de mensajes (carpetas enormes) no congele la
+        // interfaz: el resto se procesa en los siguientes repintados.
+        let budget = std::time::Duration::from_millis(8);
+        let started = Instant::now();
+        let mut processed = 0usize;
+        let mut more_pending = false;
+        loop {
+            if processed > 0 && (processed >= 64 || started.elapsed() >= budget) {
+                more_pending = true;
+                break;
+            }
+            let next = self.rx.as_ref().map(|rx| rx.try_recv());
+            let Some(next) = next else { break };
+            match next {
                 Ok(msg) => {
+                    processed += 1;
                     match msg {
                         ScanMsg::Listed(entries) => {
                             // Initial listing received - show immediately without badges
@@ -113,7 +152,10 @@ impl App {
                                 self.spec_r = Some(r);
                             }
                             self.scanning = true;
-                            self.entries = entries;
+                            // Las rutas excluidas manualmente no deben reaparecer
+                            // al llegar el listado de una comparación en curso.
+                            self.entries = self.filter_excluded_entries(entries);
+                            self.scan_index = None;
                             self.entries_version = self.entries_version.wrapping_add(1);
                             self.content_cache = None;
                             self.msg = crate::i18n::tr("Listado recibido, verificando contenido…").into();
@@ -122,12 +164,37 @@ impl App {
                             ctx.request_repaint();
                         }
                         ScanMsg::Verified { idx, entry } => {
-                            // Single file verification completed
-                            if idx < self.entries.len() {
-                                self.entries[idx] = entry;
+                            // Verificación de un archivo completada. Lo normal
+                            // es que el índice siga siendo válido (O(1)); solo si
+                            // una exclusión o borrado desplazó las filas se
+                            // recurre a buscar por ruta.
+                            if self.path_is_excluded(&entry.rel) {
+                                continue;
+                            }
+                            let pos = if self
+                                .entries
+                                .get(idx)
+                                .is_some_and(|e| e.rel == entry.rel)
+                            {
+                                Some(idx)
+                            } else {
+                                if self.scan_index.is_none() {
+                                    self.scan_index = Some(
+                                        self.entries
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(i, e)| (e.rel.clone(), i))
+                                            .collect(),
+                                    );
+                                }
+                                self.scan_index
+                                    .as_ref()
+                                    .and_then(|m| m.get(&entry.rel).copied())
+                            };
+                            if let Some(pos) = pos {
+                                self.entries[pos] = entry;
                                 self.entries_version = self.entries_version.wrapping_add(1);
                                 self.content_cache = None;
-                                ctx.request_repaint();
                             }
                         }
                         ScanMsg::Done(res) => {
@@ -138,15 +205,16 @@ impl App {
                                 self.spec_l = Some(l);
                                 self.spec_r = Some(r);
                             }
-                            let n = res
-                                .entries
+                            let entries = self.filter_excluded_entries(res.entries);
+                            let n = entries
                                 .iter()
                                 .filter(|e| !e.is_dir && e.status != Status::Same)
                                 .count();
                             let pre = std::mem::take(&mut self.carry_msg);
                             self.msg =
                                 crate::trf!("{pre}Comparación terminada: {n} archivos con diferencias", pre = pre, n = n);
-                            self.entries = res.entries;
+                            self.entries = entries;
+                            self.scan_index = None;
                             self.entries_version = self.entries_version.wrapping_add(1);
                             self.content_cache = None;
                             self.git_l = res.git_l;
@@ -193,6 +261,9 @@ impl App {
                     break;
                 }
             }
+        }
+        if more_pending {
+            ctx.request_repaint();
         }
 
         let got = self.op_rx.as_ref().and_then(|rx| rx.try_recv().ok());

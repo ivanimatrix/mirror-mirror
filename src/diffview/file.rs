@@ -1,5 +1,5 @@
 use super::{Caret, DiffView, SemanticBackup, SPAN_CACHE_MAX};
-use crate::analysis::{Eol, FileInfo};
+use crate::analysis::{Encoding, Eol, FileInfo};
 use crate::highlight::Highlighted;
 use std::time::SystemTime;
 
@@ -165,15 +165,18 @@ impl DiffView {
     /// Se guardó un lado: ya no hay cambios pendientes en él.
     pub fn mark_saved(&mut self, left: bool) {
         self.sync_lines_all();
+        let enc = self.encoding(left);
         if left {
             self.saved_buf_l = self.buf_l.clone();
             self.saved_eol_l = self.eol_l;
             self.saved_trail_l = self.trail_l;
+            self.saved_encoding_l = enc;
             self.exists_l = true;
         } else {
             self.saved_buf_r = self.buf_r.clone();
             self.saved_eol_r = self.eol_r;
             self.saved_trail_r = self.trail_r;
+            self.saved_encoding_r = enc;
             self.exists_r = true;
         }
         self.refresh_dirty();
@@ -183,7 +186,10 @@ impl DiffView {
         self.typing_time = f64::NEG_INFINITY;
 
         // Los metadatos pasan a reflejar lo que se escribió.
-        let len = self.bytes(left).len() as u64;
+        let len = self
+            .try_bytes(left)
+            .map(|b| b.len() as u64)
+            .unwrap_or_else(|_| self.bytes(left).len() as u64);
         let (n, eol, trail) = if left {
             (self.lines_l.len(), self.eol_l, self.trail_l)
         } else {
@@ -208,6 +214,9 @@ impl DiffView {
                 i.stat.size = len;
                 i.stat.modified = Some(now);
                 i.lines = n;
+                i.encoding = enc;
+                i.utf8 = enc.is_utf8();
+                i.bom = matches!(enc, Encoding::Utf8Bom);
             }
             None => {
                 *slot = Some(FileInfo {
@@ -218,8 +227,9 @@ impl DiffView {
                     },
                     eol: new_eol,
                     final_newline: trail && n > 0,
-                    bom: false,
-                    utf8: true,
+                    bom: matches!(enc, Encoding::Utf8Bom),
+                    utf8: enc.is_utf8(),
+                    encoding: enc,
                     lines: n,
                 });
             }
@@ -236,7 +246,7 @@ impl DiffView {
         text: &str,
         exists: bool,
         info: Option<FileInfo>,
-        utf8: bool,
+        encoding: Encoding,
     ) {
         if self.semantic {
             self.set_semantic(false, "", "");
@@ -256,6 +266,8 @@ impl DiffView {
             self.trail_l = trail;
             self.saved_eol_l = eol;
             self.saved_trail_l = trail;
+            self.saved_encoding_l = encoding;
+            self.encoding_l = encoding;
             self.exists_l = exists;
             self.info_l = info;
             self.applied_l.clear();
@@ -265,12 +277,11 @@ impl DiffView {
             self.trail_r = trail;
             self.saved_eol_r = eol;
             self.saved_trail_r = trail;
+            self.saved_encoding_r = encoding;
+            self.encoding_r = encoding;
             self.exists_r = exists;
             self.info_r = info;
             self.applied_r.clear();
-        }
-        if !utf8 {
-            self.editable = false;
         }
         self.refresh_buffers();
         // Solo el lado recargado pasa a ser la nueva referencia sin cambios.
@@ -297,6 +308,66 @@ impl DiffView {
         } else {
             self.info_r.as_ref()
         }
+    }
+
+    /// Codificación con la que se guardará (o se guardó) el lado indicado.
+    pub fn encoding(&self, left: bool) -> Encoding {
+        if left {
+            self.encoding_l
+        } else {
+            self.encoding_r
+        }
+    }
+
+    /// ¿La codificación elegida difiere de la que tenía el archivo al cargar/guardar?
+    pub fn encoding_changed(&self, left: bool) -> bool {
+        if left {
+            self.encoding_l != self.saved_encoding_l
+        } else {
+            self.encoding_r != self.saved_encoding_r
+        }
+    }
+
+    /// Fija la codificación detectada al abrir la pestaña sin marcarla como cambio.
+    pub fn set_file_encodings(&mut self, left: Option<Encoding>, right: Option<Encoding>) {
+        self.encoding_l = left.unwrap_or(Encoding::Utf8);
+        self.encoding_r = right.unwrap_or(Encoding::Utf8);
+        self.saved_encoding_l = self.encoding_l;
+        self.saved_encoding_r = self.encoding_r;
+        if let Some(i) = self.info_l.as_mut() {
+            i.encoding = self.encoding_l;
+            i.utf8 = self.encoding_l.is_utf8();
+            i.bom = matches!(self.encoding_l, Encoding::Utf8Bom);
+        }
+        if let Some(i) = self.info_r.as_mut() {
+            i.encoding = self.encoding_r;
+            i.utf8 = self.encoding_r.is_utf8();
+            i.bom = matches!(self.encoding_r, Encoding::Utf8Bom);
+        }
+        self.refresh_dirty();
+    }
+
+    /// Cambia la codificación con la que se guardará un lado.
+    pub fn set_encoding(&mut self, left: bool, encoding: Encoding) {
+        if self.encoding(left) == encoding {
+            return;
+        }
+        if left {
+            self.encoding_l = encoding;
+            if let Some(i) = self.info_l.as_mut() {
+                i.encoding = encoding;
+                i.utf8 = encoding.is_utf8();
+                i.bom = matches!(encoding, Encoding::Utf8Bom);
+            }
+        } else {
+            self.encoding_r = encoding;
+            if let Some(i) = self.info_r.as_mut() {
+                i.encoding = encoding;
+                i.utf8 = encoding.is_utf8();
+                i.bom = matches!(encoding, Encoding::Utf8Bom);
+            }
+        }
+        self.refresh_dirty();
     }
 
     pub fn dirty(&self, left: bool) -> bool {
@@ -354,7 +425,7 @@ impl DiffView {
                 out.push(crate::i18n::tr("salto de línea final"));
             }
         }
-        if a.utf8 != b.utf8 || a.bom != b.bom {
+        if a.encoding != b.encoding {
             out.push(crate::i18n::tr("codificación"));
         }
         if a.stat.size != b.stat.size {
@@ -474,17 +545,37 @@ impl DiffView {
             .collect();
     }
 
-    /// Contenido del lado indicado listo para escribir en disco.
+    /// Contenido del lado indicado listo para escribir en disco, en UTF-8.
+    /// Para guardar se usa [`Self::try_bytes`], que respeta la codificación.
     pub fn bytes(&self, left: bool) -> Vec<u8> {
-        let (buf, eol) = if left {
-            (&self.buf_l, self.eol_l)
+        self.try_bytes(left).unwrap_or_else(|_| {
+            let (buf, eol) = if left {
+                (&self.buf_l, self.eol_l)
+            } else {
+                (&self.buf_r, self.eol_r)
+            };
+            if eol == "\n" {
+                buf.clone().into_bytes()
+            } else {
+                buf.replace('\n', eol).into_bytes()
+            }
+        })
+    }
+
+    /// Codifica el contenido del lado indicado en su codificación actual.
+    /// Devuelve error si algún carácter no se puede representar, para no
+    /// corromper el archivo al guardar.
+    pub fn try_bytes(&self, left: bool) -> Result<Vec<u8>, String> {
+        let (buf, eol, enc) = if left {
+            (&self.buf_l, self.eol_l, self.encoding_l)
         } else {
-            (&self.buf_r, self.eol_r)
+            (&self.buf_r, self.eol_r, self.encoding_r)
         };
-        if eol == "\n" {
-            buf.clone().into_bytes()
+        let text = if eol == "\n" {
+            buf.clone()
         } else {
-            buf.replace('\n', eol).into_bytes()
-        }
+            buf.replace('\n', eol)
+        };
+        enc.encode(&text)
     }
 }

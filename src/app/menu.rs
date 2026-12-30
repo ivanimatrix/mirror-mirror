@@ -211,7 +211,7 @@ impl App {
                 );
                 let excl_count_l = crate::scan::parse_text_exclusions(&self.text_exclusions_l).len() + self.diff_exclusions_l.len();
                 let excl_count_r = crate::scan::parse_text_exclusions(&self.text_exclusions_r).len() + self.diff_exclusions_r.len();
-                let total_excl = excl_count_l + excl_count_r;
+                let total_excl = excl_count_l + excl_count_r + self.excluded_paths.len();
                 let excluded_count = self.entries.iter().filter(|e| e.excluded).count();
                 let label = if total_excl == 0 {
                     crate::i18n::tr("Exclusiones…").to_string()
@@ -225,7 +225,7 @@ impl App {
                     .on_hover_text(
                         crate::i18n::tr("Oculta los archivos cuya única diferencia de contenido sea uno de los textos indicados \
                          o cuyas diferencias coincidan con los criterios por diferencias. \
-                         Cada panel tiene sus propias exclusiones."),
+                         Cada panel tiene sus propias exclusiones. También puedes incluir de nuevo rutas excluidas manualmente."),
                     )
                     .clicked()
                 {

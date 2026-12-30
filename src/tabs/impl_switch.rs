@@ -81,13 +81,19 @@ impl App {
                 }
                 let t = &self.tabs[i];
                 let Some(d) = &t.diff else { continue };
-                let bytes = d.bytes(left);
                 let existed = if left { d.exists_l } else { d.exists_r };
                 let file = if left {
                     t.left.clone()
                 } else {
                     t.right.clone()
                 };
+                let bytes = d.try_bytes(left).map_err(|e| {
+                    crate::trf!(
+                        "No se pudo guardar «{}»: {e}",
+                        _0 = file.rel.display(),
+                        e = e
+                    )
+                })?;
 
                 let mut fs = remote::connect(&file.spec)?;
                 let prev = if existed {

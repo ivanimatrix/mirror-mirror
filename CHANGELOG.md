@@ -5,11 +5,30 @@ Todos los cambios relevantes de Mirror Mirror se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/)
 y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
-## [Sin publicar]
+## [1.0.8] - 2026-12-30
+
+### Añadido
+
+- **Exclusión manual de archivos y carpetas**: nueva acción **Excluir…** en el menú contextual de la tabla de comparación que oculta el archivo o la carpeta (con todo su contenido) de ambos paneles sin borrar nada del disco y sin relanzar la comparación. La ventana **Exclusiones** incorpora la sección de rutas excluidas con **Incluir de nuevo** para restaurarlas al instante desde la caché. Las exclusiones se conservan durante el escaneo y el refresco, y se guardan en sesiones y workspaces.
+- **Codificaciones de texto**: detección de UTF-8, UTF-8 con BOM, ISO-8859-1 (Latin-1), Windows-1252 y UTF-16 LE/BE. Los archivos no UTF-8 se decodifican sin pérdida, se pueden editar y guardar conservando su codificación original o convirtiéndola desde los metadatos; si algún carácter no se puede representar en la codificación elegida se avisa y no se guarda. Los archivos binarios con bytes NUL siguen sin vista de texto.
+- **Comparación concurrente y priorizada**:
+  - conexión y listado en paralelo de ambos lados;
+  - verificación local en un pool acotado de hilos (1–8) con cola dinámica de prioridades;
+  - verificación remota con un pool acotado de conexiones reutilizadas que parte de la conexión ya abierta: hasta 4 conexiones en SFTP con un solo lado remoto y 2 por lado en SFTP+SFTP o FTP/FTPS, ajustadas según tráfico, CPUs y tamaño de archivo, con caída a modo secuencial si el servidor rechaza sesiones adicionales;
+  - abrir una carpeta o un archivo pendiente, o hacer doble clic en una carpeta del árbol, adelanta su verificación; hacer doble clic en una carpeta del árbol antes de comparar lanza la comparación en segundo plano;
+  - la interfaz procesa los resultados con un presupuesto por fotograma y aplica las actualizaciones de filas en O(1).
+
+### Cambiado
+
+- **Menos lecturas remotas**: los archivos con diferencias reutilizan los bytes ya descargados para evaluar las exclusiones por diferencias; si los tamaños difieren no se lee el contenido salvo que las exclusiones lo requieran.
+- **Sesiones y workspaces**: guardan y restauran las exclusiones manuales, las exclusiones por diferencias de cada panel y todas las opciones de comparación.
+- La versión pasa a `1.0.8` en `Cargo.toml`, `Cargo.lock` y la metadata de empaquetado.
 
 ### Corregido
 
 - **Guardar archivos durante la comparación de carpetas**: las pestañas de archivo ya no se bloquean mientras el escaneo general sigue en curso. Se permite editar, fusionar, descartar, deshacer guardado y **guardar cambios** (botón y `Ctrl+S`) sin esperar a que termine la comparación; el refresco de la fila afectada se encola y se aplica automáticamente al finalizar el escaneo.
+- **Exclusiones por diferencias al cargar una sesión**: `load_session` ahora restaura `diff_exclusions_l` y `diff_exclusions_r`, que antes se guardaban pero no se aplicaban.
+- Las rutas excluidas manualmente no reaparecen al llegar el listado o las actualizaciones progresivas de una comparación en curso.
 
 ## [1.0.7] - 2026-12-28
 

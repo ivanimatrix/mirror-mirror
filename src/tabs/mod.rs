@@ -4,7 +4,7 @@
 //! para compararlo va en su propia pestaña. Cada lado de una pestaña puede apuntar a
 //! cualquier archivo (local o remoto), no solo al que salió de la comparación de carpetas.
 
-use crate::analysis::FileInfo;
+use crate::analysis::{Encoding, FileInfo};
 use crate::diffview::{paint_diff_with_font, DiffAction, DiffView};
 use crate::highlight;
 use crate::icons::{icon_button, icon_only, Icon};
@@ -252,6 +252,8 @@ enum FileChange {
 enum MetaAct {
     Eol(bool, &'static str),
     Trail(bool, bool),
+    /// Cambia la codificación con la que se guardará el lado indicado.
+    Encoding(bool, Encoding),
     /// Iguala el estilo de saltos de línea del lado indicado al del otro.
     Match(bool),
 }
@@ -270,7 +272,7 @@ fn elide(s: &str, max: usize) -> String {
 
 struct Side {
     text: String,
-    utf8: bool,
+    encoding: crate::analysis::Encoding,
     info: FileInfo,
 }
 
@@ -282,9 +284,13 @@ fn load_side(f: &FileRef) -> Result<Option<Side>, String> {
     let bytes = fs.read(&f.rel, scan::MAX_TEXT)?;
     let stat = fs.stat(&f.rel);
     let info = FileInfo::analyze(&bytes, stat);
-    let (text, utf8) = scan::decode(bytes)?;
+    let (text, encoding) = scan::decode_encoded(bytes)?;
     // El resaltado de sintaxis NO se calcula al cargar: así el archivo aparece al instante.
-    Ok(Some(Side { text, utf8, info }))
+    Ok(Some(Side {
+        text,
+        encoding,
+        info,
+    }))
 }
 
 fn load_diff(l: &FileRef, r: &FileRef) -> DiffView {
@@ -304,10 +310,15 @@ fn load_diff(l: &FileRef, r: &FileRef) -> DiffView {
         (Ok(a), Ok(b)) => {
             let ta = a.as_ref().map_or("", |s| s.text.as_str());
             let tb = b.as_ref().map_or("", |s| s.text.as_str());
-            let editable = a.as_ref().is_none_or(|s| s.utf8) && b.as_ref().is_none_or(|s| s.utf8);
-            let mut d = DiffView::from_texts(ta, tb, a.is_some(), b.is_some(), editable);
+            // Todo texto decodificado (UTF-8, Latin-1, Windows-1252 o UTF-16)
+            // se puede editar: al guardar se vuelve a codificar igual que se leyó.
+            let mut d = DiffView::from_texts(ta, tb, a.is_some(), b.is_some(), true);
             d.info_l = a.as_ref().map(|s| s.info.clone());
             d.info_r = b.as_ref().map(|s| s.info.clone());
+            d.set_file_encodings(
+                a.as_ref().map(|s| s.encoding),
+                b.as_ref().map(|s| s.encoding),
+            );
             d
         }
         (Err(m), _) | (_, Err(m)) => DiffView::with_note(m),

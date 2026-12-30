@@ -75,7 +75,9 @@ impl App {
             dbg: DbgRects::default(),
             pending: None,
             cancel: Arc::new(AtomicBool::new(false)),
+            scan_priority: Arc::new(scan::ScanPriority::new()),
             entries: vec![],
+            scan_index: None,
             entries_version: 0,
             content_cache: None,
             git_l: None,
@@ -119,6 +121,8 @@ impl App {
             diff_wrap: false,
             diff_semantic: false,
             meta_check: true,
+            excluded_paths: BTreeSet::new(),
+            excluded_entries_cache: Vec::new(),
             text_exclusions_l: String::new(),
             text_exclusions_r: String::new(),
             diff_exclusions_l: Vec::new(),
@@ -298,6 +302,8 @@ impl App {
                 return;
             }
         };
+        self.excluded_paths.clear();
+        self.excluded_entries_cache.clear();
         self.collapse_next = true;
         self.run_scan(sl, sr, ctx);
     }
@@ -339,6 +345,8 @@ impl App {
         if self.spec_l.as_ref() == Some(&l) && self.spec_r.as_ref() == Some(&r) {
             return false; // ya se comparó exactamente esto
         }
+        self.excluded_paths.clear();
+        self.excluded_entries_cache.clear();
         self.collapse_next = true;
         self.run_scan(l, r, ctx);
         true
@@ -619,9 +627,231 @@ impl App {
         }
     }
 
+    /// ¿La ruta relativa está excluida de la comparación actual?
+    pub(crate) fn path_is_excluded(&self, rel: &Path) -> bool {
+        Self::path_excluded_by(&self.excluded_paths, rel)
+    }
+
+    fn path_excluded_by(excluded: &BTreeSet<PathBuf>, rel: &Path) -> bool {
+        !rel.as_os_str().is_empty()
+            && excluded
+                .iter()
+                .any(|p| rel == p.as_path() || rel.starts_with(p))
+    }
+
+    /// Excluye una o varias rutas (archivos o carpetas) de la comparación
+    /// actual, eliminando sus filas de ambos paneles al instante.
+    pub(crate) fn exclude_paths<I>(&mut self, rels: I)
+    where
+        I: IntoIterator<Item = PathBuf>,
+    {
+        let mut count = 0usize;
+        for rel in rels {
+            if rel.as_os_str().is_empty() {
+                continue;
+            }
+            // Si ya está cubierta por una exclusión existente no se duplica.
+            if Self::path_excluded_by(&self.excluded_paths, &rel) {
+                continue;
+            }
+            // Una carpeta excluida sustituye exclusiones hijas redundantes.
+            self.excluded_paths.retain(|p| !p.starts_with(&rel));
+            self.excluded_paths.insert(rel);
+            count += 1;
+        }
+        if count == 0 {
+            return;
+        }
+        self.apply_excluded_paths();
+        self.msg = if count == 1 {
+            crate::i18n::tr("Elemento excluido de la comparación").into()
+        } else {
+            crate::trf!("{count} elementos excluidos de la comparación", count = count)
+        };
+    }
+
+    /// Quita de `entries` las rutas excluidas y recalcula qué carpetas
+    /// contienen diferencias. Guarda una copia de las filas quitadas para
+    /// poder restaurarlas al deshacer la exclusión. No relanza la comparación.
+    pub(crate) fn filter_excluded_entries(&mut self, entries: Vec<Entry>) -> Vec<Entry> {
+        if self.excluded_paths.is_empty() {
+            return entries;
+        }
+        let mut kept: Vec<Entry> = Vec::with_capacity(entries.len());
+        for e in entries {
+            if Self::path_excluded_by(&self.excluded_paths, &e.rel) {
+                self.cache_excluded_entry(e);
+            } else {
+                kept.push(e);
+            }
+        }
+        Self::recompute_entry_diffs(&mut kept);
+        kept
+    }
+
+    fn cache_excluded_entry(&mut self, entry: Entry) {
+        if let Some(slot) = self
+            .excluded_entries_cache
+            .iter_mut()
+            .find(|e| e.rel == entry.rel)
+        {
+            *slot = entry;
+        } else {
+            self.excluded_entries_cache.push(entry);
+        }
+    }
+
+    /// Devuelve a la comparación actual las rutas indicadas que estaban
+    /// excluidas, sin volver a comparar. Las filas se restauran desde la copia
+    /// guardada al excluirlas.
+    pub(crate) fn unexclude_paths<I>(&mut self, rels: I)
+    where
+        I: IntoIterator<Item = PathBuf>,
+    {
+        let mut removed = 0usize;
+        for rel in rels {
+            if self.excluded_paths.remove(&rel) {
+                removed += 1;
+            }
+        }
+        if removed == 0 {
+            return;
+        }
+
+        let selected_rels: HashSet<PathBuf> = self
+            .selected
+            .iter()
+            .filter_map(|&i| self.entries.get(i).map(|e| e.rel.clone()))
+            .collect();
+        let last_rel = self
+            .last_clicked
+            .and_then(|i| self.entries.get(i).map(|e| e.rel.clone()));
+
+        let mut restored_root = false;
+        let mut restored_any = false;
+        let remaining = std::mem::take(&mut self.excluded_entries_cache);
+        for entry in remaining {
+            if Self::path_excluded_by(&self.excluded_paths, &entry.rel) {
+                self.excluded_entries_cache.push(entry);
+                continue;
+            }
+            if entry.depth == 0 {
+                restored_root = true;
+            }
+            restored_any = true;
+            if let Some(pos) = self.entries.iter().position(|e| e.rel == entry.rel) {
+                self.entries[pos] = entry;
+            } else {
+                self.entries.push(entry);
+            }
+        }
+
+        if restored_any {
+            self.scan_index = None;
+            crate::scan::sort_entries_like_explorer(&mut self.entries);
+            Self::recompute_entry_diffs(&mut self.entries);
+            self.selected = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| selected_rels.contains(&e.rel))
+                .map(|(i, _)| i)
+                .collect();
+            self.last_clicked = last_rel.and_then(|r| self.entries.iter().position(|e| e.rel == r));
+            self.entries_version = self.entries_version.wrapping_add(1);
+            self.content_cache = None;
+            if restored_root {
+                // Mantiene sincronizado el árbol lateral cuando reaparece una
+                // entrada de la raíz.
+                self.fill_trees_from_entries();
+            }
+        }
+        self.msg = if removed == 1 {
+            crate::i18n::tr("Elemento incluido de nuevo en la comparación").into()
+        } else {
+            crate::trf!("{removed} elementos incluidos de nuevo en la comparación", removed = removed)
+        };
+    }
+
+    fn recompute_entry_diffs(entries: &mut [Entry]) {
+        let mut dirty: HashSet<PathBuf> = HashSet::new();
+        for e in entries.iter() {
+            if e.status != Status::Same {
+                for anc in e.rel.ancestors().skip(1) {
+                    if anc.as_os_str().is_empty() {
+                        break;
+                    }
+                    dirty.insert(anc.to_path_buf());
+                }
+            }
+        }
+        for e in entries.iter_mut() {
+            if e.is_dir {
+                e.has_diff = e.status != Status::Same || dirty.contains(&e.rel);
+            } else {
+                e.has_diff = e.status != Status::Same;
+            }
+        }
+    }
+
+    /// Aplica las exclusiones actuales sobre las filas ya cargadas, ajusta la
+    /// selección y limpia el árbol lateral sin tocar el hilo de comparación.
+    pub(crate) fn apply_excluded_paths(&mut self) {
+        if self.excluded_paths.is_empty() {
+            return;
+        }
+        let has_removed = self
+            .entries
+            .iter()
+            .any(|e| Self::path_excluded_by(&self.excluded_paths, &e.rel));
+        if has_removed {
+            self.scan_index = None;
+            let excluded = self.excluded_paths.clone();
+            let old = std::mem::take(&mut self.entries);
+            let mut old_to_new = vec![None; old.len()];
+            let mut kept = Vec::with_capacity(old.len());
+            let mut removed = Vec::new();
+            for (old_idx, e) in old.into_iter().enumerate() {
+                if Self::path_excluded_by(&excluded, &e.rel) {
+                    removed.push(e);
+                    continue;
+                }
+                old_to_new[old_idx] = Some(kept.len());
+                kept.push(e);
+            }
+            self.entries = kept;
+            for e in removed {
+                self.cache_excluded_entry(e);
+            }
+            Self::recompute_entry_diffs(&mut self.entries);
+            self.selected = self
+                .selected
+                .iter()
+                .filter_map(|&i| old_to_new.get(i).copied().flatten())
+                .collect();
+            self.last_clicked = self
+                .last_clicked
+                .and_then(|i| old_to_new.get(i).copied().flatten());
+            self.entries_version = self.entries_version.wrapping_add(1);
+            self.content_cache = None;
+        }
+        let excluded = self.excluded_paths.clone();
+        self.tree_l
+            .rows
+            .retain(|r| !Self::path_excluded_by(&excluded, &r.rel));
+        self.tree_r
+            .rows
+            .retain(|r| !Self::path_excluded_by(&excluded, &r.rel));
+    }
+
     /// Sustituye una sola entrada de la comparación y recalcula el estado
     /// «contiene diferencias» de sus carpetas padre.
     pub(crate) fn apply_entry_update(&mut self, side: bool, entry: crate::scan::Entry) {
+        if self.path_is_excluded(&entry.rel) {
+            // Mantiene fresca la copia usada si luego se vuelve a incluir.
+            self.cache_excluded_entry(entry);
+            return;
+        }
         let Some(idx) = self.entries.iter().position(|e| e.rel == entry.rel) else {
             return;
         };
@@ -633,6 +863,7 @@ impl App {
         } else {
             entry.right.clone()
         };
+        self.scan_index = None;
         self.entries[idx].left = entry.left;
         self.entries[idx].right = entry.right;
         self.entries[idx].is_dir = is_dir;
@@ -687,6 +918,7 @@ impl App {
             return;
         };
         self.entries.remove(pos);
+        self.scan_index = None;
         self.selected = self
             .selected
             .iter()

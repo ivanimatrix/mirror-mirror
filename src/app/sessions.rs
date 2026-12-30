@@ -38,6 +38,7 @@ impl App {
             text_exclusions_r: self.text_exclusions_r.clone(),
             diff_exclusions_l: self.diff_exclusions_l.clone(),
             diff_exclusions_r: self.diff_exclusions_r.clone(),
+            excluded_paths: self.excluded_paths.iter().cloned().collect(),
             hide_gitignore_l: self.tree_l.hide_gitignored,
             hide_gitignore_r: self.tree_r.hide_gitignored,
             saved_at: now,
@@ -94,6 +95,8 @@ impl App {
         self.meta_check = s.meta_check;
         self.text_exclusions_l = s.text_exclusions_l.clone();
         self.text_exclusions_r = s.text_exclusions_r.clone();
+        self.diff_exclusions_l = s.diff_exclusions_l.clone();
+        self.diff_exclusions_r = s.diff_exclusions_r.clone();
         self.tree_l.hide_gitignored = s.hide_gitignore_l;
         self.tree_r.hide_gitignored = s.hide_gitignore_r;
         self.session_name = s.name.clone();
@@ -133,6 +136,13 @@ impl App {
         if let Some(x) = br {
             sr = x;
         }
+        self.excluded_paths = s
+            .excluded_paths
+            .iter()
+            .filter(|p| !p.as_os_str().is_empty())
+            .cloned()
+            .collect();
+        self.excluded_entries_cache.clear();
         self.collapse_next = true;
         self.run_scan(sl, sr, ctx);
         if !notes.is_empty() {

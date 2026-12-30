@@ -171,6 +171,11 @@ pub(crate) struct TreeActions {
     properties: Option<(bool, PathBuf)>,
     /// Abrir la ventana de sincronización.
     sync: bool,
+    /// Carpeta recién desplegada: adelantar su verificación si hay un escaneo activo.
+    prioritize_folder: Option<PathBuf>,
+    /// Doble clic en una carpeta antes de comparar: lanzar la comparación en
+    /// segundo plano y priorizar esa carpeta.
+    compare_folder: Option<PathBuf>,
 }
 
 /// Resultado de un listado en segundo plano.

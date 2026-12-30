@@ -98,6 +98,8 @@ impl App {
         let Some(e) = self.entries.get(i) else {
             return;
         };
+        // Abrir un archivo pendiente también adelanta su verificación.
+        self.prioritize_folder_scan(&e.rel);
         let left = FileRef {
             spec: sl,
             rel: e.rel.clone(),
@@ -265,8 +267,16 @@ impl App {
                 let stamp = f.local_path().and_then(|p| file_stamp(&p));
                 if let Some(d) = self.tabs[i].diff.as_mut() {
                     match &side {
-                        Some(s) => d.reload_side(left, &s.text, true, Some(s.info.clone()), s.utf8),
-                        None => d.reload_side(left, "", false, None, true),
+                        Some(s) => {
+                            d.reload_side(left, &s.text, true, Some(s.info.clone()), s.encoding)
+                        }
+                        None => d.reload_side(
+                            left,
+                            "",
+                            false,
+                            None,
+                            crate::analysis::Encoding::Utf8,
+                        ),
                     }
                 }
                 if left {

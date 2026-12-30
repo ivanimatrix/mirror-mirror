@@ -468,16 +468,11 @@ impl App {
                                 ui.label(
                                     RichText::new(eol).size(small).color(palette.text_secondary),
                                 );
-                                let enc = if !info.utf8 {
-                                    crate::i18n::tr("No UTF-8")
-                                } else if info.bom {
-                                    crate::i18n::tr("UTF-8 BOM")
-                                } else {
-                                    "UTF-8"
-                                };
                                 sep(ui);
                                 ui.label(
-                                    RichText::new(enc).size(small).color(palette.text_secondary),
+                                    RichText::new(info.encoding.label())
+                                        .size(small)
+                                        .color(palette.text_secondary),
                                 );
                             }
                         }

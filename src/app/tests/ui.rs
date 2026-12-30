@@ -895,3 +895,66 @@ fn busqueda_por_expresion_regular() {
     let (m3, _) = app.search_matches("guia", false, false);
     assert_eq!(m3.len(), 1);
 }
+
+#[test]
+fn doble_clic_en_carpeta_del_arbol_lanza_comparacion_en_segundo_plano() {
+    use super::egui;
+    use crate::remote::Spec;
+    use egui::Modifiers;
+
+    let base = tempfile::tempdir().expect("carpeta temporal");
+    let l = base.path().join("l");
+    let r = base.path().join("r");
+    std::fs::create_dir_all(l.join("sub")).unwrap();
+    std::fs::create_dir_all(r.join("sub")).unwrap();
+    std::fs::write(l.join("sub/a.txt"), b"uno").unwrap();
+    std::fs::write(r.join("sub/a.txt"), b"dos").unwrap();
+
+    let mut app = super::App::new();
+    app.autostart = false;
+    app.cfg_l.path = l.display().to_string();
+    app.cfg_r.path = r.display().to_string();
+    let ctx = egui::Context::default();
+    super::install_fonts(&ctx);
+    app.list_side(true, &ctx);
+    app.list_side(false, &ctx);
+    let wait = |app: &mut super::App, pred: &dyn Fn(&super::App) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !pred(app) && std::time::Instant::now() < deadline {
+            app.poll_trees();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        app.poll_trees();
+    };
+    wait(&mut app, &|a| {
+        !a.tree_l.rows.is_empty() && !a.tree_r.rows.is_empty()
+    });
+    assert!(app.spec_l.is_none(), "todavía no hay comparación");
+    super::common::ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    let rows = app.dbg.rows.clone();
+    assert!(!rows.is_empty());
+    // Doble clic sobre la carpeta «sub» del panel izquierdo.
+    super::common::ui_click(&mut app, &ctx, rows[0].center(), false, false, false);
+    super::common::ui_click(&mut app, &ctx, rows[0].center(), false, false, false);
+    assert!(
+        app.scanning,
+        "el doble clic debe lanzar la comparación en segundo plano"
+    );
+    assert!(
+        app.pending
+            .as_ref()
+            .is_some_and(|(sl, sr)| *sl == Spec::Local(l.clone()) && *sr == Spec::Local(r.clone())),
+        "debe comparar los dos orígenes configurados"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.scanning && std::time::Instant::now() < deadline {
+        app.poll(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app.poll(&ctx);
+    assert!(!app.scanning, "la comparación debe terminar: {}", app.msg);
+    assert!(app
+        .entries
+        .iter()
+        .any(|e| e.rel == PathBuf::from("sub/a.txt") && e.status == Status::Different));
+}

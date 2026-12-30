@@ -48,6 +48,7 @@ impl App {
                 text_exclusions_r: self.text_exclusions_r.clone(),
                 diff_exclusions_l: self.diff_exclusions_l.clone(),
                 diff_exclusions_r: self.diff_exclusions_r.clone(),
+                excluded_paths: self.excluded_paths.iter().cloned().collect(),
                 hide_gitignore_l: self.tree_l.hide_gitignored,
                 hide_gitignore_r: self.tree_r.hide_gitignored,
                 tree_only_diff: self.tree_only_diff,
@@ -160,6 +161,7 @@ impl App {
             text_exclusions_r,
             diff_exclusions_l,
             diff_exclusions_r,
+            excluded_paths,
             hide_gitignore_l,
             hide_gitignore_r,
             tree_only_diff,
@@ -178,6 +180,10 @@ impl App {
         self.text_exclusions_r = text_exclusions_r;
         self.diff_exclusions_l = diff_exclusions_l;
         self.diff_exclusions_r = diff_exclusions_r;
+        self.excluded_paths = excluded_paths
+            .into_iter()
+            .filter(|p| !p.as_os_str().is_empty())
+            .collect();
         self.tree_l.hide_gitignored = hide_gitignore_l;
         self.tree_r.hide_gitignored = hide_gitignore_r;
         self.tree_only_diff = tree_only_diff;
@@ -218,6 +224,8 @@ impl App {
         self.git_l = None;
         self.git_r = None;
         self.entries.clear();
+        self.excluded_paths.clear();
+        self.excluded_entries_cache.clear();
         self.selected.clear();
         self.last_clicked = None;
         self.collapsed.clear();

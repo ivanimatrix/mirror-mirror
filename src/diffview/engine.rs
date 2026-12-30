@@ -60,6 +60,10 @@ impl DiffView {
             exists_r: false,
             info_l: None,
             info_r: None,
+            encoding_l: super::Encoding::Utf8,
+            encoding_r: super::Encoding::Utf8,
+            saved_encoding_l: super::Encoding::Utf8,
+            saved_encoding_r: super::Encoding::Utf8,
             highlight: true,
             syntax_l: None,
             syntax_r: None,
@@ -115,6 +119,8 @@ impl DiffView {
             csv_keys: Vec::new(),
             #[cfg(test)]
             dbg_merge_buttons: vec![],
+            #[cfg(test)]
+            dbg_painted: false,
         }
     }
 
@@ -234,10 +240,12 @@ impl DiffView {
     pub(super) fn refresh_dirty(&mut self) {
         self.dirty_l = self.buf_l != self.saved_buf_l
             || self.eol_l != self.saved_eol_l
-            || self.trail_l != self.saved_trail_l;
+            || self.trail_l != self.saved_trail_l
+            || self.encoding_l != self.saved_encoding_l;
         self.dirty_r = self.buf_r != self.saved_buf_r
             || self.eol_r != self.saved_eol_r
-            || self.trail_r != self.saved_trail_r;
+            || self.trail_r != self.saved_trail_r
+            || self.encoding_r != self.saved_encoding_r;
     }
 
     /// Recalcula filas y bloques a partir del contenido actual de ambos lados.

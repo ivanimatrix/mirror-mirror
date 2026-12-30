@@ -59,7 +59,13 @@ struct App {
     /// Orígenes de la comparación en curso.
     pending: Option<(Spec, Spec)>,
     cancel: Arc<AtomicBool>,
+    /// Prioridades dinámicas del escaneo en curso (carpetas desplegadas).
+    scan_priority: Arc<scan::ScanPriority>,
     entries: Vec<Entry>,
+    /// Índice ruta→fila para aplicar mensajes `Verified` en O(1) aunque una
+    /// exclusión haya desplazado posiciones durante el escaneo. Se construye
+    /// de forma perezosa solo si el índice enviado deja de coincidir.
+    scan_index: Option<std::collections::HashMap<PathBuf, usize>>,
     /// Sube cada vez que cambian las filas comparadas (invalida cachés de vista).
     entries_version: u64,
     /// Caché del filtro «Solo contenido»: rutas con diferencia real y sus carpetas.
@@ -125,6 +131,12 @@ struct App {
     diff_semantic: bool,
     /// Detectar archivos que solo difieren en metadatos o saltos de línea.
     meta_check: bool,
+    /// Rutas relativas excluidas manualmente de la comparación actual desde el
+    /// menú contextual. Una carpeta excluye también todo su contenido.
+    excluded_paths: BTreeSet<PathBuf>,
+    /// Copia de las filas eliminadas de la vista por `excluded_paths`, para
+    /// poder volver a incluirlas en la misma comparación sin recomparar.
+    excluded_entries_cache: Vec<Entry>,
     /// Textos literales (uno por línea) cuya única diferencia se oculta en la
     /// comparación de carpetas, independientes para cada panel.
     text_exclusions_l: String,

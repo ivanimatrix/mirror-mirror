@@ -339,4 +339,106 @@ mod tests {
         );
         assert!(ref_from_path_text(&cur, base).is_err());
     }
+
+    #[test]
+    fn abre_edita_y_guarda_archivos_no_utf8_conservando_codificacion() {
+        let dir = tmpdir("no-utf8");
+        std::fs::write(dir.join("a.txt"), b"caf\xe9\n").unwrap();
+        std::fs::write(dir.join("b.txt"), b"caf\xe8\n").unwrap();
+        let f = |name: &str| FileRef {
+            spec: Spec::Local(dir.clone()),
+            rel: PathBuf::from(name),
+            exists: true,
+        };
+        let mut dv = load_diff(&f("a.txt"), &f("b.txt"));
+        assert!(dv.note.is_none(), "debe abrir el archivo no UTF-8");
+        assert!(dv.editable, "se debe poder editar conservando su codificación");
+        assert_eq!(dv.encoding(true), crate::analysis::Encoding::Latin1);
+        assert_eq!(dv.encoding(false), crate::analysis::Encoding::Latin1);
+        assert_eq!(dv.lines_l[0], "café");
+        assert_eq!(dv.lines_r[0], "cafè");
+        assert!(dv.added > 0 || dv.removed > 0, "debe mostrar la diferencia");
+
+        // Editar el lado izquierdo y guardarlo: debe escribirse en Latin-1,
+        // no en UTF-8, conservando los bytes de los caracteres existentes.
+        dv.set_caret(true, 0, 0, false);
+        dv.insert_text("¡", 0.0);
+        assert!(dv.dirty(true));
+        let mut app = tab_with_files(&dir, dv);
+        let ctx = egui::Context::default();
+        let saved = app
+            .save_dirty_tabs_blocking(&ctx)
+            .expect("debe guardar el archivo no UTF-8");
+        assert_eq!(saved, 1);
+        assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"\xA1caf\xE9\n");
+        assert_eq!(std::fs::read(dir.join("b.txt")).unwrap(), b"caf\xE8\n");
+        let d = app.tabs[0].diff.as_ref().unwrap();
+        assert!(!d.dirty(true));
+        assert_eq!(d.encoding(true), crate::analysis::Encoding::Latin1);
+
+        // La vista se dibuja y el archivo se sigue abriendo aunque no sea UTF-8.
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))),
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.file_view(ui, 1);
+            });
+        });
+        assert!(
+            app.tabs[0].diff.as_ref().unwrap().dbg_painted,
+            "la vista debe dibujar el diff aunque el archivo no sea UTF-8"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cambiar_codificacion_convierte_el_archivo_al_guardar() {
+        let dir = tmpdir("cambiar-enc");
+        std::fs::write(dir.join("a.txt"), "café\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "café\n").unwrap();
+        let f = |name: &str| FileRef {
+            spec: Spec::Local(dir.clone()),
+            rel: PathBuf::from(name),
+            exists: true,
+        };
+        let mut dv = load_diff(&f("a.txt"), &f("b.txt"));
+        assert_eq!(dv.encoding(true), crate::analysis::Encoding::Utf8);
+        assert!(!dv.dirty(true));
+        dv.set_encoding(true, crate::analysis::Encoding::Latin1);
+        assert!(dv.dirty(true), "cambiar la codificación es un cambio pendiente");
+        let mut app = tab_with_files(&dir, dv);
+        let saved = app
+            .save_dirty_tabs_blocking(&egui::Context::default())
+            .expect("debe guardar");
+        assert_eq!(saved, 1);
+        assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"caf\xE9\n");
+        assert_eq!(std::fs::read(dir.join("b.txt")).unwrap(), "café\n".as_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn guardar_no_corrompe_si_la_codificacion_no_representa_el_texto() {
+        let dir = tmpdir("enc-error");
+        std::fs::write(dir.join("a.txt"), b"caf\xe9\n").unwrap();
+        std::fs::write(dir.join("b.txt"), b"caf\xe8\n").unwrap();
+        let f = |name: &str| FileRef {
+            spec: Spec::Local(dir.clone()),
+            rel: PathBuf::from(name),
+            exists: true,
+        };
+        let mut dv = load_diff(&f("a.txt"), &f("b.txt"));
+        // El euro no cabe en Latin-1: guardar debe fallar sin tocar el archivo.
+        dv.set_caret(true, 0, 0, false);
+        dv.insert_text("€", 0.0);
+        assert!(dv.try_bytes(true).is_err());
+        let mut app = tab_with_files(&dir, dv);
+        let err = app
+            .save_dirty_tabs_blocking(&egui::Context::default())
+            .expect_err("no debe guardar caracteres irrepresentables");
+        assert!(err.contains("no se puede representar"), "error: {err}");
+        assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"caf\xe9\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

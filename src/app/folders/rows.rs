@@ -129,12 +129,13 @@ impl App {
             self.selected = visible.iter().copied().collect();
             self.last_clicked = visible.last().copied();
         }
-        let (mut open, mut click, mut rclick, mut menu_act, mut menu_manage) = (
+        let (mut open, mut click, mut rclick, mut menu_act, mut menu_manage, mut exclude_click) = (
             None,
             None::<(usize, bool, bool)>,
             None,
             None::<(usize, MenuAct)>,
             None::<(usize, bool, ManageAct)>,
+            None::<usize>,
         );
         let mut open_sync = false;
         let mut toggle: Option<PathBuf> = None;
@@ -524,6 +525,17 @@ impl App {
                             menu_act = Some((i, MenuAct::Diff));
                             ui.close_menu();
                         }
+                        let excl_btn = ui
+                            .button(crate::i18n::tr("Excluir…"))
+                            .on_hover_text(crate::i18n::tr("Oculta este elemento de ambos paneles sin volver a comparar"));
+                        #[cfg(test)]
+                        {
+                            self.dbg.context_exclude = Some(excl_btn.rect);
+                        }
+                        if excl_btn.clicked() {
+                            exclude_click = Some(i);
+                            ui.close_menu();
+                        }
                         ui.separator();
                         if ui
                             .add_enabled(can_l, egui::Button::new(crate::i18n::tr("Nueva carpeta…")))
@@ -620,6 +632,17 @@ impl App {
                             menu_act = Some((i, MenuAct::Diff));
                             ui.close_menu();
                         }
+                        let excl_btn = ui
+                            .button(crate::i18n::tr("Excluir…"))
+                            .on_hover_text(crate::i18n::tr("Oculta este elemento de ambos paneles sin volver a comparar"));
+                        #[cfg(test)]
+                        {
+                            self.dbg.context_exclude = Some(excl_btn.rect);
+                        }
+                        if excl_btn.clicked() {
+                            exclude_click = Some(i);
+                            ui.close_menu();
+                        }
                         ui.separator();
                         if ui
                             .add_enabled(can_r, egui::Button::new(crate::i18n::tr("Nueva carpeta…")))
@@ -703,9 +726,14 @@ impl App {
             self.open_sync();
         }
         if let Some(rel) = toggle {
-            if !self.collapsed.remove(&rel) {
-                self.collapsed.insert(rel);
+            let was_collapsed = self.collapsed.remove(&rel);
+            if !was_collapsed {
+                self.collapsed.insert(rel.clone());
             }
+            // Al abrir (o alternar) una carpeta cuyos archivos aún no se han
+            // verificado, se adelanta su comparación en paralelo sin esperar
+            // al resto del escaneo.
+            self.prioritize_folder_scan(&rel);
         }
         if let Some((i, multi, shift)) = click {
             if shift {
@@ -771,6 +799,24 @@ impl App {
                     focus: true,
                 });
             }
+        }
+        // La exclusión lanzada desde el menú contextual se aplica tras dibujar
+        // las filas: quita la ruta (y su subárbol) de ambos paneles sin volver
+        // a lanzar la comparación.
+        if let Some(i) = exclude_click {
+            let rels: Vec<PathBuf> = if self.selected.contains(&i) && self.selected.len() > 1 {
+                self.selected
+                    .iter()
+                    .filter_map(|&idx| self.entries.get(idx).map(|e| e.rel.clone()))
+                    .collect()
+            } else {
+                self.entries
+                    .get(i)
+                    .map(|e| e.rel.clone())
+                    .into_iter()
+                    .collect()
+            };
+            self.exclude_paths(rels);
         }
         // El borrado lanzado desde un menú contextual se procesa después de
         // dibujar las filas (el menú se crea durante ese dibujo).

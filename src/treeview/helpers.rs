@@ -392,6 +392,10 @@ pub(crate) fn tree_side(
                     }
                     if r.is_dir && resp.double_clicked() && !on_tri(rect) {
                         toggle = Some(r.rel.clone());
+                        // Solo al abrir (no al plegar) se lanza/prioriza la comparación.
+                        if !t.expanded.contains(&r.rel) {
+                            actions.compare_folder = Some(r.rel.clone());
+                        }
                     }
 
                     // Clic derecho: menú contextual del lado pulsado.
@@ -574,7 +578,8 @@ pub(crate) fn tree_side(
 
     if let Some(rel) = toggle {
         if !t.expanded.remove(&rel) {
-            t.expanded.insert(rel);
+            t.expanded.insert(rel.clone());
+            actions.prioritize_folder = Some(rel);
         } else {
             // Al contraer manualmente se abandona «Expandir todo».
             t.expand_all = false;

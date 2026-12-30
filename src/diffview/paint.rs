@@ -158,7 +158,10 @@ pub fn paint_diff_with_font(
     let dark = ui.visuals().dark_mode;
     let editable = d.editable_now();
     #[cfg(test)]
-    d.dbg_merge_buttons.clear();
+    {
+        d.dbg_merge_buttons.clear();
+        d.dbg_painted = true;
+    }
     let palette = crate::ui::ThemePalette::from_mode(if dark {
         crate::ui::ThemeMode::Dark
     } else {

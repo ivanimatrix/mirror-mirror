@@ -22,6 +22,9 @@ impl App {
         let mut remove_r_indices: Vec<usize> = Vec::new();
         let mut clear_all_l = false;
         let mut clear_all_r = false;
+        let mut restore_paths: Vec<std::path::PathBuf> = Vec::new();
+        let excluded_path_list: Vec<std::path::PathBuf> =
+            self.excluded_paths.iter().cloned().collect();
 
         let diff_count_l = self.diff_exclusions_l.len();
         let diff_count_r = self.diff_exclusions_r.len();
@@ -222,6 +225,45 @@ impl App {
                             }
                         });
 
+                        ui.add_space(16.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+
+                        // ── Sección 3: Rutas excluidas manualmente ──
+                        ui.heading(crate::i18n::tr("3. Rutas excluidas en esta comparación"));
+                        ui.label(
+                            RichText::new(crate::i18n::tr("Archivos y carpetas ocultos de ambos paneles desde el menú contextual. No se borran del disco."))
+                                .weak()
+                                .size(11.5),
+                        );
+                        ui.add_space(6.0);
+                        if excluded_path_list.is_empty() {
+                            ui.label(
+                                RichText::new(crate::i18n::tr("No hay rutas excluidas manualmente."))
+                                    .weak()
+                                    .size(12.0),
+                            );
+                        } else {
+                            for path in &excluded_path_list {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(path.display().to_string())
+                                            .monospace()
+                                            .size(11.5),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui
+                                            .small_button(crate::i18n::tr("Incluir de nuevo"))
+                                            .on_hover_text(crate::i18n::tr("Vuelve a mostrar este elemento en ambos paneles sin recomparar"))
+                                            .clicked()
+                                        {
+                                            restore_paths.push(path.clone());
+                                        }
+                                    });
+                                });
+                            }
+                        }
+
                         ui.add_space(12.0);
                     });
 
@@ -229,7 +271,8 @@ impl App {
                 let total_excl = excl_l.len()
                     + excl_r.len()
                     + self.diff_exclusions_l.len()
-                    + self.diff_exclusions_r.len();
+                    + self.diff_exclusions_r.len()
+                    + self.excluded_paths.len();
                 ide_modal_footer(ui_container, &palette, |ui| {
                     ui.label(match total_excl {
                         0 => crate::i18n::tr("Total: 0 exclusiones activas").to_string(),
@@ -274,6 +317,10 @@ impl App {
         }
         if clear_all_r {
             self.diff_exclusions_r.clear();
+        }
+
+        if !restore_paths.is_empty() {
+            self.unexclude_paths(restore_paths);
         }
 
         // Manejar efectos lateral de la ventana

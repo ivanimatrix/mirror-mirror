@@ -192,6 +192,9 @@ pub struct ViewOptions {
     pub diff_exclusions_l: Vec<DiffExclusion>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diff_exclusions_r: Vec<DiffExclusion>,
+    /// Rutas relativas excluidas manualmente de la comparación de carpetas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_paths: Vec<PathBuf>,
     #[serde(default)]
     pub hide_gitignore_l: bool,
     #[serde(default)]
@@ -223,6 +226,7 @@ impl Default for ViewOptions {
             text_exclusions_r: String::new(),
             diff_exclusions_l: Vec::new(),
             diff_exclusions_r: Vec::new(),
+            excluded_paths: Vec::new(),
             hide_gitignore_l: false,
             hide_gitignore_r: false,
             tree_only_diff: false,
@@ -459,6 +463,25 @@ mod tests {
         assert_eq!(restored, original);
         assert_eq!(restored.files[0].left.path, "docs/a.txt");
         assert!(restored.view.diff_semantic);
+    }
+
+    #[test]
+    fn el_workspace_guarda_exclusiones_manuales() {
+        use std::path::PathBuf;
+        let workspace = WorkspaceFile {
+            view: ViewOptions {
+                excluded_paths: vec![PathBuf::from("docs"), PathBuf::from("a.log")],
+                ..ViewOptions::default()
+            },
+            ..WorkspaceFile::default()
+        };
+        let json = workspace.to_json().expect("serializar JSON");
+        let restaurado = WorkspaceFile::from_json(&json).expect("cargar JSON");
+        assert_eq!(restaurado.view.excluded_paths, workspace.view.excluded_paths);
+        let toml = workspace.to_toml().expect("serializar TOML");
+        let restaurado = WorkspaceFile::from_toml(&toml).expect("cargar TOML");
+        assert_eq!(restaurado.view.excluded_paths, workspace.view.excluded_paths);
+        assert!(ViewOptions::default().excluded_paths.is_empty());
     }
 
     #[test]

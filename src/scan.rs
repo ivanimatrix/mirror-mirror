@@ -1,13 +1,14 @@
-use crate::remote::{Fs, Listing, CANCELLED};
+use crate::remote::{Fs, Listing, Spec, CANCELLED};
 use crate::workspace::{DiffExclusion, ExclusionKind};
 use regex::Regex;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Sender;
-use std::time::SystemTime;
+use std::sync::mpsc::{channel, Sender};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
 /// Convierte una lista de textos (uno por línea) en un conjunto de exclusiones.
 pub fn parse_text_exclusions(text: &str) -> HashSet<String> {
@@ -459,6 +460,68 @@ fn classify_local_with_exclusions(
         return (Status::EolOnly, false);
     }
     (Status::Different, false)
+}
+
+/// Clasifica dos archivos usando sus orígenes (`Fs`), reutilizando los bytes ya
+/// leídos para comparar y para evaluar las exclusiones por diferencias.
+///
+/// En particular, evita volver a descargar por red un archivo distinto solo
+/// para comprobar si sus cambios están excluidos.
+#[allow(clippy::too_many_arguments)]
+fn classify_remote_with_exclusions(
+    left: &mut dyn Fs,
+    right: &mut dyn Fs,
+    rel: &Path,
+    m1: &Meta,
+    m2: &Meta,
+    meta_check: bool,
+    diff_exclusions_l: &[DiffExclusion],
+    diff_exclusions_r: &[DiffExclusion],
+) -> (Status, bool) {
+    let has_exclusions = !diff_exclusions_l.is_empty() || !diff_exclusions_r.is_empty();
+
+    if m1.size != m2.size {
+        // Si los tamaños difieren ya hay diferencia. Solo se lee el contenido
+        // cuando hay reglas de exclusión que dependan de él.
+        let max = m1.size.max(m2.size);
+        let excluded = if has_exclusions && max <= DEEP_MAX {
+            match (left.read(rel, DEEP_MAX), right.read(rel, DEEP_MAX)) {
+                (Ok(l), Ok(r)) => {
+                    should_exclude_file(&l, &r, diff_exclusions_l, diff_exclusions_r)
+                }
+                _ => false,
+            }
+        } else {
+            false
+        };
+        return (Status::Different, excluded);
+    }
+
+    match (left.read(rel, DEEP_MAX), right.read(rel, DEEP_MAX)) {
+        (Ok(l), Ok(r)) if l == r => {
+            let status = if meta_check && meta_differs(&*left, &*right, m1, m2) {
+                Status::MetaOnly
+            } else {
+                Status::Same
+            };
+            (status, false)
+        }
+        (Ok(l), Ok(r)) => {
+            let status = if looks_text(&l) && looks_text(&r) && eol_equal(&l, &r) {
+                Status::EolOnly
+            } else {
+                Status::Different
+            };
+            let excluded = if status == Status::Different && has_exclusions {
+                should_exclude_file(&l, &r, diff_exclusions_l, diff_exclusions_r)
+            } else {
+                false
+            };
+            (status, excluded)
+        }
+        // No se pudo leer: se conserva el comportamiento previo.
+        _ => (Status::Same, false),
+    }
 }
 
 fn classify_file(
@@ -951,7 +1014,7 @@ pub fn compare_entry(
 /// distinguir mayúsculas. Así un archivo oculto (p. ej. «.gitignore») no
 /// adelanta a las carpetas y los hijos siguen inmediatamente a su carpeta
 /// (orden de árbol que espera la tabla de comparación).
-fn sort_entries_like_explorer(out: &mut [Entry]) {
+pub(crate) fn sort_entries_like_explorer(out: &mut [Entry]) {
     let dirs: HashSet<PathBuf> = out
         .iter()
         .filter(|e| e.is_dir)
@@ -973,21 +1036,34 @@ fn sort_entries_like_explorer(out: &mut [Entry]) {
     });
 }
 
-/// Convierte bytes en texto para el visor de diferencias.
+/// Convierte bytes en texto para el visor de diferencias y devuelve la
+/// codificación detectada.
 ///
-/// Devuelve `(texto, es_utf8_valido)`. Si no es UTF-8 válido se puede ver
-/// (con sustituciones) pero no editar, para no corromper el archivo al guardar.
-pub fn decode(bytes: Vec<u8>) -> Result<(String, bool), String> {
-    if bytes.iter().take(8000).any(|&b| b == 0) {
+/// Los archivos no UTF-8 se decodifican con UTF-16 (si tienen BOM), Windows-1252
+/// o Latin-1, de modo que dos bytes distintos nunca se confundan al comparar.
+pub fn decode_encoded(bytes: Vec<u8>) -> Result<(String, crate::analysis::Encoding), String> {
+    let encoding = crate::analysis::Encoding::detect(&bytes);
+    let utf16 = matches!(
+        encoding,
+        crate::analysis::Encoding::Utf16Le | crate::analysis::Encoding::Utf16Be
+    );
+    if !utf16 && bytes.iter().take(8000).any(|&b| b == 0) {
         return Err(
             crate::i18n::tr("Archivo binario: no hay vista de texto. Puedes copiarlo completo de un lado a otro.")
                 .into(),
         );
     }
-    match String::from_utf8(bytes) {
-        Ok(s) => Ok((s, true)),
-        Err(e) => Ok((String::from_utf8_lossy(e.as_bytes()).into_owned(), false)),
-    }
+    Ok((encoding.decode(&bytes), encoding))
+}
+
+/// Convierte bytes en texto para el visor de diferencias.
+///
+/// Devuelve `(texto, es_utf8_valido)`. Si no es UTF-8 se puede ver y editar
+/// conservando su codificación original al guardar.
+#[allow(dead_code)]
+pub fn decode(bytes: Vec<u8>) -> Result<(String, bool), String> {
+    let (text, encoding) = decode_encoded(bytes)?;
+    Ok((text, encoding.is_utf8()))
 }
 
 fn matches_block(block: &str, exclusions: &[DiffExclusion]) -> bool {
@@ -1098,15 +1174,434 @@ pub fn should_exclude_file(
     true
 }
 
-/// Comparación progresiva que lista inmediatamente y verifica contenido en segundo plano.
+/// Prioridades dinámicas para la verificación progresiva.
 ///
-/// - Si alguno de los orígenes es remoto: lista inmediatamente sin badges, luego verifica
-///   cada archivo secuencialmente enviando mensajes de progreso.
-/// - Ambos locales: usa la comparación de contenido directa sin mensajes.
+/// La interfaz puede pedir que una carpeta se compare antes que el resto
+/// (por ejemplo, al desplegarla mientras el escaneo sigue en curso). Los
+/// trabajadores paralelos consumen estas prioridades sin bloquear la interfaz.
+#[derive(Default)]
+struct PriorityState {
+    dirs: std::sync::Arc<Vec<PathBuf>>,
+    epoch: u64,
+}
+
+/// Prioridades dinámicas de la verificación progresiva.
+///
+/// La interfaz puede pedir que una carpeta se compare antes que el resto
+/// (por ejemplo, al desplegarla mientras el escaneo sigue en curso). Los
+/// trabajadores paralelos consumen estas prioridades sin bloquear la interfaz.
+#[derive(Default)]
+pub struct ScanPriority {
+    state: Mutex<PriorityState>,
+}
+
+impl ScanPriority {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Marca una carpeta (o un archivo) como prioritaria. Las rutas relativas
+    /// bajo ella se verificarán antes que las pendientes normales.
+    pub fn prioritize_folder(&self, rel: &Path) {
+        if rel.as_os_str().is_empty() {
+            return;
+        }
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !st.dirs.iter().any(|p| p == rel) {
+            let mut dirs = (*st.dirs).clone();
+            dirs.push(rel.to_path_buf());
+            st.dirs = std::sync::Arc::new(dirs);
+            st.epoch = st.epoch.wrapping_add(1);
+        }
+    }
+
+    /// Instantánea barata (comparte el `Arc`) de las prioridades y su versión.
+    fn snapshot(&self) -> (u64, std::sync::Arc<Vec<PathBuf>>) {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        (st.epoch, std::sync::Arc::clone(&st.dirs))
+    }
+}
+
+struct LocalTask {
+    idx: usize,
+    rel: PathBuf,
+    pa: PathBuf,
+    pb: PathBuf,
+    m1: Meta,
+    m2: Meta,
+}
+
+struct RemoteTask {
+    idx: usize,
+    rel: PathBuf,
+    m1: Meta,
+    m2: Meta,
+}
+
+trait PendingRel {
+    fn rel(&self) -> &Path;
+}
+
+impl PendingRel for LocalTask {
+    fn rel(&self) -> &Path {
+        &self.rel
+    }
+}
+
+impl PendingRel for RemoteTask {
+    fn rel(&self) -> &Path {
+        &self.rel
+    }
+}
+
+/// Cola de trabajo compartida por los hilos de verificación.
+///
+/// Cuando cambia la versión de prioridades, las tareas bajo las carpetas
+/// abiertas se adelantan una sola vez (no en cada extracción), manteniendo el
+/// coste total lineal.
+struct TaskQueue<T> {
+    tasks: Vec<Option<T>>,
+    order: VecDeque<usize>,
+    applied_epoch: u64,
+}
+
+impl<T: PendingRel> TaskQueue<T> {
+    fn new(tasks: Vec<T>) -> Self {
+        let order = (0..tasks.len()).collect();
+        Self {
+            tasks: tasks.into_iter().map(Some).collect(),
+            order,
+            applied_epoch: 0,
+        }
+    }
+
+    fn pop(&mut self, priorities: &[PathBuf], epoch: u64) -> Option<T> {
+        if epoch > self.applied_epoch {
+            self.applied_epoch = epoch;
+            if !priorities.is_empty() && !self.order.is_empty() {
+                let mut urgent = VecDeque::new();
+                let mut rest = VecDeque::new();
+                while let Some(i) = self.order.pop_front() {
+                    let matches = self.tasks.get(i).and_then(|t| t.as_ref()).is_some_and(|t| {
+                        let rel = t.rel();
+                        priorities.iter().any(|p| rel == p || rel.starts_with(p))
+                    });
+                    if matches {
+                        urgent.push_back(i);
+                    } else {
+                        rest.push_back(i);
+                    }
+                }
+                urgent.extend(rest);
+                self.order = urgent;
+            }
+        }
+        while let Some(i) = self.order.pop_front() {
+            if let Some(task) = self.tasks.get_mut(i).and_then(Option::take) {
+                return Some(task);
+            }
+        }
+        None
+    }
+}
+
+type LocalQueue = TaskQueue<LocalTask>;
+type RemoteQueue = TaskQueue<RemoteTask>;
+
+/// Aplica un resultado de verificación a una fila y devuelve la entrada
+/// actualizada para notificar a la interfaz.
+fn apply_verified(
+    out: &mut [Entry],
+    idx: usize,
+    status: Status,
+    excluded: bool,
+) -> Option<Entry> {
+    let entry = out.get_mut(idx)?;
+    entry.status = status;
+    entry.has_diff = status != Status::Same;
+    entry.text_diff = !entry.is_dir && matches!(status, Status::Different);
+    entry.pending = false;
+    entry.excluded = excluded;
+    Some(entry.clone())
+}
+
+fn spec_is_network_remote(spec: Option<&Spec>) -> bool {
+    matches!(spec, Some(Spec::Sftp(_)) | Some(Spec::Ftp(_)))
+}
+
+/// Límites del pool remoto: pocas conexiones reutilizadas para no saturar al
+/// servidor ni multiplicar el consumo de memoria de archivos grandes.
+const REMOTE_WORKERS_SINGLE_SIDE: usize = 4;
+const REMOTE_WORKERS_TWO_SIDES: usize = 2;
+const REMOTE_WORKERS_FTP: usize = 2;
+const REMOTE_BYTES_PER_WORKER: u64 = 512 * 1024;
+const REMOTE_LARGE_FILE: u64 = 16 * 1024 * 1024;
+const REMOTE_HUGE_FILE: u64 = 48 * 1024 * 1024;
+
+/// Calcula cuántos lectores remotos simultáneos merecen la pena.
+///
+/// Es deliberadamente conservador:
+/// - FTP y escaneos remoto+remoto usan como máximo 2 conexiones por lado
+///   (2–4 conexiones totales).
+/// - Un solo lado SFTP puede usar hasta 4 si hay suficientes archivos y bytes.
+/// - Archivos grandes reducen la concurrencia para acotar la memoria usada.
+fn plan_remote_workers(
+    network_sides: usize,
+    any_ftp: bool,
+    heavy_tasks: usize,
+    network_bytes: u64,
+    max_file: u64,
+) -> usize {
+    if network_sides == 0 || heavy_tasks < 2 {
+        return 1;
+    }
+    let max_proto = if any_ftp {
+        REMOTE_WORKERS_FTP
+    } else if network_sides >= 2 {
+        REMOTE_WORKERS_TWO_SIDES
+    } else {
+        REMOTE_WORKERS_SINGLE_SIDE
+    };
+    let cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 8);
+    let by_bytes = network_bytes
+        .div_ceil(REMOTE_BYTES_PER_WORKER)
+        .max(1)
+        .min(usize::MAX as u64) as usize;
+    let mem_cap = if max_file >= REMOTE_HUGE_FILE {
+        1
+    } else if max_file >= REMOTE_LARGE_FILE {
+        2
+    } else {
+        max_proto
+    };
+    heavy_tasks
+        .min(max_proto)
+        .min(cpus)
+        .min(by_bytes)
+        .min(mem_cap)
+        .max(1)
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn compare_with_progressive(
+fn remote_worker_loop(
     left: &mut dyn Fs,
     right: &mut dyn Fs,
+    queue: &Mutex<RemoteQueue>,
+    priority: &ScanPriority,
+    cancel: &AtomicBool,
+    meta_check: bool,
+    diff_exclusions_l: &[DiffExclusion],
+    diff_exclusions_r: &[DiffExclusion],
+    res_tx: &Sender<(usize, Status, bool)>,
+) {
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let (epoch, dirs) = priority.snapshot();
+        let task = {
+            let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+            q.pop(&dirs, epoch)
+        };
+        let Some(task) = task else {
+            break;
+        };
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let (status, excluded) = classify_remote_with_exclusions(
+            left,
+            right,
+            &task.rel,
+            &task.m1,
+            &task.m2,
+            meta_check,
+            diff_exclusions_l,
+            diff_exclusions_r,
+        );
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        if res_tx.send((task.idx, status, excluded)).is_err() {
+            break;
+        }
+    }
+}
+
+/// Verificación secuencial para orígenes Git o cuando el trabajo remoto es
+/// demasiado pequeño para amortizar conexiones adicionales.
+#[allow(clippy::too_many_arguments)]
+fn run_remote_sequential(
+    left: &mut dyn Fs,
+    right: &mut dyn Fs,
+    out: &mut [Entry],
+    remote_indices: &mut VecDeque<usize>,
+    meta_check: bool,
+    diff_exclusions_l: &[DiffExclusion],
+    diff_exclusions_r: &[DiffExclusion],
+    cancel: &AtomicBool,
+    priority: &ScanPriority,
+    tx: &Sender<ScanMsg>,
+) -> Result<(), String> {
+    let mut applied_epoch = 0u64;
+    while let Some(idx) = {
+        let (epoch, dirs) = priority.snapshot();
+        if epoch > applied_epoch {
+            applied_epoch = epoch;
+            if !dirs.is_empty() {
+                let mut urgent = VecDeque::new();
+                let mut rest = VecDeque::new();
+                while let Some(i) = remote_indices.pop_front() {
+                    let rel = &out[i].rel;
+                    if dirs.iter().any(|p| rel == p || rel.starts_with(p)) {
+                        urgent.push_back(i);
+                    } else {
+                        rest.push_back(i);
+                    }
+                }
+                urgent.extend(rest);
+                *remote_indices = urgent;
+            }
+        }
+        remote_indices.pop_front()
+    } {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
+        let Some(entry) = out.get(idx).cloned() else {
+            continue;
+        };
+        let (Some(m1), Some(m2)) = (entry.left.as_ref(), entry.right.as_ref()) else {
+            continue;
+        };
+        let (status, excluded) = classify_remote_with_exclusions(
+            left,
+            right,
+            &entry.rel,
+            m1,
+            m2,
+            meta_check,
+            diff_exclusions_l,
+            diff_exclusions_r,
+        );
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
+        if let Some(updated) = apply_verified(out, idx, status, excluded) {
+            let _ = tx.send(ScanMsg::Verified { idx, entry: updated });
+        }
+    }
+    Ok(())
+}
+
+/// Verificación remota en paralelo usando la conexión ya abierta como primer
+/// trabajador y abriendo solo las conexiones adicionales necesarias.
+#[allow(clippy::too_many_arguments)]
+fn run_remote_pool(
+    left: &mut dyn Fs,
+    right: &mut dyn Fs,
+    spec_l: &Spec,
+    spec_r: &Spec,
+    out: &mut [Entry],
+    tasks: Vec<RemoteTask>,
+    workers: usize,
+    meta_check: bool,
+    diff_exclusions_l: &[DiffExclusion],
+    diff_exclusions_r: &[DiffExclusion],
+    cancel: &AtomicBool,
+    priority: &ScanPriority,
+    tx: &Sender<ScanMsg>,
+) -> Result<(), String> {
+    let total = tasks.len();
+    let queue = Mutex::new(RemoteQueue::new(tasks));
+    let (res_tx, res_rx) = channel::<(usize, Status, bool)>();
+    let mut cancelled = false;
+    let workers = workers.max(1);
+    std::thread::scope(|s| {
+        let queue = &queue;
+        let res_tx0 = res_tx.clone();
+        let left_ref: &mut dyn Fs = &mut *left;
+        let right_ref: &mut dyn Fs = &mut *right;
+        s.spawn(move || {
+            remote_worker_loop(
+                left_ref,
+                right_ref,
+                queue,
+                priority,
+                cancel,
+                meta_check,
+                diff_exclusions_l,
+                diff_exclusions_r,
+                &res_tx0,
+            );
+        });
+        for _ in 1..workers {
+            let res_tx = res_tx.clone();
+            s.spawn(move || {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                // Si el servidor no permite otra sesión, este trabajador se
+                // retira y el primero sigue encargándose de toda la cola.
+                let Ok(mut l) = crate::remote::connect(spec_l) else {
+                    return;
+                };
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                let Ok(mut r) = crate::remote::connect(spec_r) else {
+                    return;
+                };
+                remote_worker_loop(
+                    &mut *l,
+                    &mut *r,
+                    queue,
+                    priority,
+                    cancel,
+                    meta_check,
+                    diff_exclusions_l,
+                    diff_exclusions_r,
+                    &res_tx,
+                );
+            });
+        }
+        drop(res_tx);
+        let mut received = 0usize;
+        while received < total {
+            if cancel.load(Ordering::Relaxed) {
+                cancelled = true;
+                break;
+            }
+            match res_rx.recv_timeout(Duration::from_millis(25)) {
+                Ok((idx, status, excluded)) => {
+                    received += 1;
+                    if let Some(updated) = apply_verified(out, idx, status, excluded) {
+                        if tx.send(ScanMsg::Verified { idx, entry: updated }).is_err() {
+                            cancelled = true;
+                            break;
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
+    if cancelled || cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED.into());
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compare_with_progressive_inner(
+    left: &mut dyn Fs,
+    right: &mut dyn Fs,
+    spec_l: Option<&Spec>,
+    spec_r: Option<&Spec>,
     deep: bool,
     meta_check: bool,
     exclusions_l: &HashSet<String>,
@@ -1114,6 +1609,7 @@ pub fn compare_with_progressive(
     diff_exclusions_l: &[DiffExclusion],
     diff_exclusions_r: &[DiffExclusion],
     cancel: &AtomicBool,
+    priority: &ScanPriority,
     tx: Sender<ScanMsg>,
 ) -> Result<Vec<Entry>, String> {
     // Siempre usar el comportamiento progresivo (listar inmediatamente y verificar después),
@@ -1185,118 +1681,199 @@ pub fn compare_with_progressive(
         });
     }
 
-    // En modo progresivo: enviar listado inmediatamente y verificar uno por uno
+    // En modo progresivo: enviar el listado inmediatamente y verificar el
+    // contenido en segundo plano. Los archivos locales se comparan en varios
+    // hilos; los remotos usan un pool acotado de conexiones (reutilizando la
+    // ya abierta) o la conexión única si el trabajo es pequeño, respetando
+    // siempre las prioridades pedidas desde la interfaz.
     if is_progressive {
         // Enviar el listado inicial
         let _ = tx.send(ScanMsg::Listed(out.clone()));
 
-        // Verificar archivos secuencialmente
+        let mut local_tasks: Vec<LocalTask> = Vec::new();
+        let mut remote_indices: VecDeque<usize> = VecDeque::new();
         for idx in pending_indices {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(CANCELLED.into());
+            let entry = &out[idx];
+            if let (Some(pa), Some(pb)) = (
+                left.local_path(&entry.rel),
+                right.local_path(&entry.rel),
+            ) {
+                if let (Some(m1), Some(m2)) = (&entry.left, &entry.right) {
+                    local_tasks.push(LocalTask {
+                        idx,
+                        rel: entry.rel.clone(),
+                        pa,
+                        pb,
+                        m1: m1.clone(),
+                        m2: m2.clone(),
+                    });
+                    continue;
+                }
             }
+            remote_indices.push_back(idx);
+        }
 
-            let entry = out.get(idx).cloned();
-            if let Some(entry) = entry {
-                if let (Some(left_path), Some(right_path)) =
-                    (left.local_path(&entry.rel), right.local_path(&entry.rel))
-                {
-                    // Ambos locales: usar compare_local_entries con exclusiones por diferencias
-                    if let Some(m1) = &entry.left {
-                        if let Some(m2) = &entry.right {
-                            let (status, excluded) = classify_local_with_exclusions(
-                                &left_path,
-                                &right_path,
-                                m1,
-                                m2,
-                                meta_check,
-                                diff_exclusions_l,
-                                diff_exclusions_r,
-                            );
-                            let has_diff = status != Status::Same;
-                            let text_diff = !entry.is_dir && matches!(status, Status::Different);
-
-                            let mut updated = entry.clone();
-                            updated.status = status;
-                            updated.has_diff = has_diff;
-                            updated.text_diff = text_diff;
-                            updated.pending = false;
-                            updated.excluded = excluded;
-
-                            out[idx] = updated.clone();
-                            let _ = tx.send(ScanMsg::Verified {
-                                idx,
-                                entry: updated,
-                            });
+        // ── Archivos locales: grupo de trabajadores paralelos ──
+        if !local_tasks.is_empty() {
+            let total = local_tasks.len();
+            let nthreads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1)
+                .clamp(1, 8)
+                .min(total);
+            let queue = Mutex::new(LocalQueue::new(local_tasks));
+            let (res_tx, res_rx) = channel::<(usize, Status, bool)>();
+            let mut cancelled = false;
+            std::thread::scope(|s| {
+                for _ in 0..nthreads {
+                    let res_tx = res_tx.clone();
+                    let queue = &queue;
+                    s.spawn(move || loop {
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
                         }
+                        let (epoch, dirs) = priority.snapshot();
+                        let task = {
+                            let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+                            q.pop(&dirs, epoch)
+                        };
+                        let Some(task) = task else {
+                            break;
+                        };
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let (status, excluded) = classify_local_with_exclusions(
+                            &task.pa,
+                            &task.pb,
+                            &task.m1,
+                            &task.m2,
+                            meta_check,
+                            diff_exclusions_l,
+                            diff_exclusions_r,
+                        );
+                        if res_tx.send((task.idx, status, excluded)).is_err() {
+                            break;
+                        }
+                    });
+                }
+                drop(res_tx);
+                let mut received = 0usize;
+                while received < total {
+                    if cancel.load(Ordering::Relaxed) {
+                        cancelled = true;
+                        break;
                     }
-                } else {
-                    // Al menos uno remoto: descargar y comparar
-                    if let (Some(m1), Some(m2)) = (&entry.left, &entry.right) {
-                        let result = if m1.size != m2.size {
-                            // Tamaños diferentes
-                            Status::Different
-                        } else {
-                            // Intentar leer y comparar contenido
-                            match (
-                                left.read(&entry.rel, DEEP_MAX),
-                                right.read(&entry.rel, DEEP_MAX),
-                            ) {
-                                (Ok(l), Ok(r)) if l == r => {
-                                    if meta_check && meta_differs(&*left, &*right, m1, m2) {
-                                        Status::MetaOnly
-                                    } else {
-                                        Status::Same
-                                    }
-                                }
-                                (Ok(l), Ok(r)) => {
-                                    // Tamaños iguales pero contenido diferente
-                                    // Verificar si solo cambian los saltos de línea
-                                    if looks_text(&l) && looks_text(&r) && eol_equal(&l, &r) {
-                                        Status::EolOnly
-                                    } else {
-                                        Status::Different
-                                    }
-                                }
-                                _ => Status::Same, // No se pudo leer, asumir igual
+                    match res_rx.recv_timeout(Duration::from_millis(25)) {
+                        Ok((idx, status, excluded)) => {
+                            received += 1;
+                            if let Some(updated) = apply_verified(&mut out, idx, status, excluded) {
+                                let _ = tx.send(ScanMsg::Verified { idx, entry: updated });
                             }
-                        };
-
-                        let has_diff = result != Status::Same;
-                        let text_diff = !entry.is_dir && matches!(result, Status::Different);
-
-                        // Verificar exclusiones por diferencias
-                        let excluded = if result != Status::Different {
-                            false
-                        } else {
-                            match (
-                                left.read(&entry.rel, DEEP_MAX),
-                                right.read(&entry.rel, DEEP_MAX),
-                            ) {
-                                (Ok(l), Ok(r)) => should_exclude_file(
-                                    &l,
-                                    &r,
-                                    diff_exclusions_l,
-                                    diff_exclusions_r,
-                                ),
-                                _ => false,
-                            }
-                        };
-
-                        let mut updated = entry.clone();
-                        updated.status = result;
-                        updated.has_diff = has_diff;
-                        updated.text_diff = text_diff;
-                        updated.pending = false;
-                        updated.excluded = excluded;
-
-                        out[idx] = updated.clone();
-                        let _ = tx.send(ScanMsg::Verified {
-                            idx,
-                            entry: updated,
-                        });
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                 }
+            });
+            if cancelled || cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED.into());
+            }
+        }
+
+        // ── Archivos remotos (o de ramas git) ──
+        if !remote_indices.is_empty() {
+            let network_sides = usize::from(spec_is_network_remote(spec_l))
+                + usize::from(spec_is_network_remote(spec_r));
+            let any_ftp = matches!(spec_l, Some(Spec::Ftp(_)))
+                || matches!(spec_r, Some(Spec::Ftp(_)));
+            let has_diff_exclusions =
+                !diff_exclusions_l.is_empty() || !diff_exclusions_r.is_empty();
+            let mut heavy_tasks = 0usize;
+            let mut network_bytes = 0u64;
+            let mut max_file = 0u64;
+            for &idx in &remote_indices {
+                let Some(entry) = out.get(idx) else {
+                    continue;
+                };
+                let (Some(m1), Some(m2)) = (entry.left.as_ref(), entry.right.as_ref()) else {
+                    continue;
+                };
+                let max = m1.size.max(m2.size);
+                // Solo hay descarga si los tamaños coinciden (comparación de
+                // contenido) o si hay exclusiones que necesiten leer ambos.
+                let will_read = m1.size == m2.size || (has_diff_exclusions && max <= DEEP_MAX);
+                if will_read {
+                    heavy_tasks += 1;
+                    network_bytes = network_bytes
+                        .saturating_add(max.saturating_mul(network_sides as u64));
+                    max_file = max_file.max(max);
+                }
+            }
+            let workers = if spec_l.is_some() && spec_r.is_some() {
+                plan_remote_workers(network_sides, any_ftp, heavy_tasks, network_bytes, max_file)
+            } else {
+                1
+            };
+            let use_pool = workers >= 2 && spec_l.is_some() && spec_r.is_some();
+            if use_pool {
+                let tasks: Vec<RemoteTask> = remote_indices
+                    .iter()
+                    .filter_map(|&idx| {
+                        let entry = out.get(idx)?;
+                        let m1 = entry.left.as_ref()?.clone();
+                        let m2 = entry.right.as_ref()?.clone();
+                        Some(RemoteTask {
+                            idx,
+                            rel: entry.rel.clone(),
+                            m1,
+                            m2,
+                        })
+                    })
+                    .collect();
+                if tasks.len() == remote_indices.len() {
+                    run_remote_pool(
+                        left,
+                        right,
+                        spec_l.expect("spec izquierdo"),
+                        spec_r.expect("spec derecho"),
+                        &mut out,
+                        tasks,
+                        workers,
+                        meta_check,
+                        diff_exclusions_l,
+                        diff_exclusions_r,
+                        cancel,
+                        priority,
+                        &tx,
+                    )?;
+                } else {
+                    run_remote_sequential(
+                        left,
+                        right,
+                        &mut out,
+                        &mut remote_indices,
+                        meta_check,
+                        diff_exclusions_l,
+                        diff_exclusions_r,
+                        cancel,
+                        priority,
+                        &tx,
+                    )?;
+                }
+            } else {
+                run_remote_sequential(
+                    left,
+                    right,
+                    &mut out,
+                    &mut remote_indices,
+                    meta_check,
+                    diff_exclusions_l,
+                    diff_exclusions_r,
+                    cancel,
+                    priority,
+                    &tx,
+                )?;
             }
         }
 
@@ -1337,6 +1914,107 @@ pub fn compare_with_progressive(
     }
 }
 
+
+/// Comparación progresiva con prioridades externas (API compatible).
+#[allow(clippy::too_many_arguments)]
+pub fn compare_with_progressive_priority(
+    left: &mut dyn Fs,
+    right: &mut dyn Fs,
+    deep: bool,
+    meta_check: bool,
+    exclusions_l: &HashSet<String>,
+    exclusions_r: &HashSet<String>,
+    diff_exclusions_l: &[DiffExclusion],
+    diff_exclusions_r: &[DiffExclusion],
+    cancel: &AtomicBool,
+    priority: &ScanPriority,
+    tx: Sender<ScanMsg>,
+) -> Result<Vec<Entry>, String> {
+    compare_with_progressive_inner(
+        left,
+        right,
+        None,
+        None,
+        deep,
+        meta_check,
+        exclusions_l,
+        exclusions_r,
+        diff_exclusions_l,
+        diff_exclusions_r,
+        cancel,
+        priority,
+        tx,
+    )
+}
+
+/// Comparación progresiva con orígenes conocidos.
+///
+/// Reutiliza las conexiones ya abiertas (`left`/`right`) y abre un pool
+/// acotado solo cuando hay trabajo remoto suficiente para amortizarlo.
+#[allow(clippy::too_many_arguments)]
+pub fn compare_with_progressive_specs(
+    left: &mut dyn Fs,
+    right: &mut dyn Fs,
+    spec_l: &Spec,
+    spec_r: &Spec,
+    deep: bool,
+    meta_check: bool,
+    exclusions_l: &HashSet<String>,
+    exclusions_r: &HashSet<String>,
+    diff_exclusions_l: &[DiffExclusion],
+    diff_exclusions_r: &[DiffExclusion],
+    cancel: &AtomicBool,
+    priority: &ScanPriority,
+    tx: Sender<ScanMsg>,
+) -> Result<Vec<Entry>, String> {
+    compare_with_progressive_inner(
+        left,
+        right,
+        Some(spec_l),
+        Some(spec_r),
+        deep,
+        meta_check,
+        exclusions_l,
+        exclusions_r,
+        diff_exclusions_l,
+        diff_exclusions_r,
+        cancel,
+        priority,
+        tx,
+    )
+}
+
+/// Versión compatible de la comparación progresiva sin prioridades externas.
+#[allow(dead_code, clippy::too_many_arguments)]
+pub fn compare_with_progressive(
+    left: &mut dyn Fs,
+    right: &mut dyn Fs,
+    deep: bool,
+    meta_check: bool,
+    exclusions_l: &HashSet<String>,
+    exclusions_r: &HashSet<String>,
+    diff_exclusions_l: &[DiffExclusion],
+    diff_exclusions_r: &[DiffExclusion],
+    cancel: &AtomicBool,
+    tx: Sender<ScanMsg>,
+) -> Result<Vec<Entry>, String> {
+    let priority = ScanPriority::new();
+    compare_with_progressive_priority(
+        left,
+        right,
+        deep,
+        meta_check,
+        exclusions_l,
+        exclusions_r,
+        diff_exclusions_l,
+        diff_exclusions_r,
+        cancel,
+        &priority,
+        tx,
+    )
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::{classify_local, compare, eol_equal, Meta, RelocationKind, Status};
@@ -1358,6 +2036,373 @@ mod tests {
         let mut f = std::fs::File::create(&p).unwrap();
         f.write_all(bytes).unwrap();
         p
+    }
+
+    #[test]
+    fn la_prioridad_adelanta_las_tareas_de_la_carpeta_abierta() {
+        let task = |idx: usize, rel: &str| super::LocalTask {
+            idx,
+            rel: PathBuf::from(rel),
+            pa: PathBuf::from(rel),
+            pb: PathBuf::from(rel),
+            m1: Meta::default(),
+            m2: Meta::default(),
+        };
+        let mut queue = super::LocalQueue::new(vec![
+            task(0, "a/uno.txt"),
+            task(1, "otra/dos.txt"),
+            task(2, "abrir/tres.txt"),
+            task(3, "abrir/sub/cuatro.txt"),
+        ]);
+        let priority = super::ScanPriority::new();
+        priority.prioritize_folder(Path::new("abrir"));
+        let mut order = Vec::new();
+        loop {
+            let (epoch, dirs) = priority.snapshot();
+            let Some(next) = queue.pop(&dirs, epoch) else {
+                break;
+            };
+            order.push(next.rel);
+        }
+        assert_eq!(order.len(), 4, "no se debe perder ninguna tarea");
+        assert_eq!(
+            &order[..2],
+            &[PathBuf::from("abrir/tres.txt"), PathBuf::from("abrir/sub/cuatro.txt")],
+            "las tareas de la carpeta abierta deben ir primero"
+        );
+        // Una carpeta con prefijo parecido no debe colarse en la prioridad.
+        assert!(order[2..].contains(&PathBuf::from("a/uno.txt")));
+        assert!(order[2..].contains(&PathBuf::from("otra/dos.txt")));
+    }
+
+    #[test]
+    fn la_comparacion_progresiva_paralela_verifica_todos_los_archivos() {
+        use crate::remote::{connect, Spec};
+        use std::sync::mpsc::channel;
+
+        let left = tempfile::tempdir().expect("izquierda");
+        let right = tempfile::tempdir().expect("derecha");
+        for i in 0..48 {
+            let dir = if i % 2 == 0 { "abrir" } else { "resto" };
+            let lp = left.path().join(dir).join(format!("f{i}.txt"));
+            let rp = right.path().join(dir).join(format!("f{i}.txt"));
+            std::fs::create_dir_all(lp.parent().unwrap()).unwrap();
+            std::fs::create_dir_all(rp.parent().unwrap()).unwrap();
+            std::fs::write(&lp, format!("contenido {i}\n")).unwrap();
+            std::fs::write(
+                &rp,
+                if i % 3 == 0 {
+                    format!("contenido {i} distinto\n")
+                } else {
+                    format!("contenido {i}\n")
+                },
+            )
+            .unwrap();
+        }
+        let spec_l = Spec::Local(left.path().to_path_buf());
+        let spec_r = Spec::Local(right.path().to_path_buf());
+        let (tx, rx) = channel();
+        let handle = std::thread::spawn(move || {
+            let mut l = connect(&spec_l).expect("izq");
+            let mut r = connect(&spec_r).expect("der");
+            let priority = super::ScanPriority::new();
+            priority.prioritize_folder(Path::new("abrir"));
+            super::compare_with_progressive_priority(
+                &mut *l,
+                &mut *r,
+                false,
+                false,
+                &std::collections::HashSet::new(),
+                &std::collections::HashSet::new(),
+                &[],
+                &[],
+                &AtomicBool::new(false),
+                &priority,
+                tx,
+            )
+            .expect("comparación")
+        });
+
+        let mut listed = 0usize;
+        let mut verified = 0usize;
+        while let Ok(msg) = rx.recv() {
+            match msg {
+                super::ScanMsg::Listed(entries) => {
+                    listed += 1;
+                    assert_eq!(entries.iter().filter(|e| e.pending).count(), 48);
+                }
+                super::ScanMsg::Verified { entry, .. } => {
+                    verified += 1;
+                    assert!(!entry.pending);
+                }
+                super::ScanMsg::Done(_) => {}
+                super::ScanMsg::Error(e) => panic!("error inesperado: {e}"),
+            }
+        }
+        let entries = handle.join().expect("hilo de comparación");
+        assert_eq!(listed, 1);
+        assert_eq!(verified, 48, "cada archivo debe verificarse una vez");
+        assert_eq!(entries.len(), 50, "48 archivos y 2 carpetas");
+        let different = entries
+            .iter()
+            .filter(|e| !e.is_dir && e.status == super::Status::Different)
+            .count();
+        assert_eq!(different, 16, "16 archivos (i múltiplo de 3) son distintos");
+        assert!(entries.iter().all(|e| !e.pending));
+    }
+
+    #[test]
+    fn el_plan_remoto_limita_conexiones_y_memoria() {
+        use super::plan_remote_workers;
+        let cpus = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, 8);
+        // Sin lados de red o con un solo archivo pesado no se abren conexiones.
+        assert_eq!(plan_remote_workers(0, false, 100, 100_000_000, 1024), 1);
+        assert_eq!(plan_remote_workers(1, false, 1, 100_000_000, 1024), 1);
+        // Con poco tráfico no compensa el handshake adicional.
+        assert_eq!(plan_remote_workers(1, false, 20, 100 * 1024, 1024), 1);
+        // Un archivo enorme reduce la concurrencia para acotar memoria.
+        assert_eq!(
+            plan_remote_workers(1, false, 20, 100_000_000, 60 * 1024 * 1024),
+            1
+        );
+        // SFTP + SFTP y FTP se mantienen en 2 como máximo por lado.
+        assert_eq!(
+            plan_remote_workers(2, false, 20, 100_000_000, 1024),
+            2.min(cpus)
+        );
+        assert_eq!(
+            plan_remote_workers(1, true, 20, 100_000_000, 1024),
+            2.min(cpus)
+        );
+        // Un solo SFTP puede usar hasta 4, siempre acotado por CPUs y trabajo.
+        assert_eq!(
+            plan_remote_workers(1, false, 20, 4 * 1024 * 1024, 1024),
+            cpus.min(4)
+        );
+        assert_eq!(
+            plan_remote_workers(1, false, 3, 4 * 1024 * 1024, 1024),
+            cpus.min(4).min(3)
+        );
+    }
+
+    struct FsQueCuentaLecturas {
+        inner: Box<dyn super::Fs>,
+        reads: std::sync::Arc<AtomicUsize>,
+    }
+
+    impl super::Fs for FsQueCuentaLecturas {
+        fn list(
+            &mut self,
+            cancel: &AtomicBool,
+        ) -> Result<crate::remote::Listing, String> {
+            self.inner.list(cancel)
+        }
+        fn list_dir(
+            &mut self,
+            rel: &Path,
+            cancel: &AtomicBool,
+        ) -> Result<Vec<(String, bool)>, String> {
+            self.inner.list_dir(rel, cancel)
+        }
+        fn list_children(
+            &mut self,
+            rel: &Path,
+            cancel: &AtomicBool,
+        ) -> Result<Vec<(PathBuf, bool, super::Meta)>, String> {
+            self.inner.list_children(rel, cancel)
+        }
+        fn real_dir(&mut self, rel: &Path) -> Result<String, String> {
+            self.inner.real_dir(rel)
+        }
+        fn read(&mut self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            self.inner.read(rel, max)
+        }
+        fn mkdir_all(&mut self, rel: &Path) -> Result<(), String> {
+            self.inner.mkdir_all(rel)
+        }
+        fn write(
+            &mut self,
+            rel: &Path,
+            data: &[u8],
+            mtime: Option<std::time::SystemTime>,
+        ) -> Result<(), String> {
+            self.inner.write(rel, data, mtime)
+        }
+        fn remove_file(&mut self, rel: &Path) -> Result<(), String> {
+            self.inner.remove_file(rel)
+        }
+        fn remove_dir(&mut self, rel: &Path) -> Result<(), String> {
+            self.inner.remove_dir(rel)
+        }
+        fn rename(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+            self.inner.rename(from, to)
+        }
+        fn local_path(&self, rel: &Path) -> Option<PathBuf> {
+            self.inner.local_path(rel)
+        }
+        fn is_remote(&self) -> bool {
+            self.inner.is_remote()
+        }
+        fn has_real_mtime(&self) -> bool {
+            self.inner.has_real_mtime()
+        }
+        fn mtime_tolerance(&self) -> u64 {
+            self.inner.mtime_tolerance()
+        }
+    }
+
+    #[test]
+    fn la_verificacion_remota_no_relee_archivos_distintos() {
+        use crate::remote::{connect, Spec};
+        let left = tempfile::tempdir().expect("izquierda");
+        let right = tempfile::tempdir().expect("derecha");
+        std::fs::write(left.path().join("igual.txt"), b"aaaa").unwrap();
+        std::fs::write(right.path().join("igual.txt"), b"bbbb").unwrap();
+        std::fs::write(left.path().join("distinto.txt"), b"corto").unwrap();
+        std::fs::write(right.path().join("distinto.txt"), b"mucho mas largo").unwrap();
+
+        let reads_l = std::sync::Arc::new(AtomicUsize::new(0));
+        let reads_r = std::sync::Arc::new(AtomicUsize::new(0));
+        let mut l = FsQueCuentaLecturas {
+            inner: connect(&Spec::Local(left.path().to_path_buf())).unwrap(),
+            reads: reads_l.clone(),
+        };
+        let mut r = FsQueCuentaLecturas {
+            inner: connect(&Spec::Local(right.path().to_path_buf())).unwrap(),
+            reads: reads_r.clone(),
+        };
+        let m = |n: u64| super::Meta {
+            size: n,
+            ..Default::default()
+        };
+
+        let (st, excl) = super::classify_remote_with_exclusions(
+            &mut l,
+            &mut r,
+            Path::new("igual.txt"),
+            &m(4),
+            &m(4),
+            false,
+            &[],
+            &[],
+        );
+        assert_eq!(st, Status::Different);
+        assert!(!excl);
+        assert_eq!(reads_l.load(Ordering::Relaxed), 1, "una lectura izquierda");
+        assert_eq!(reads_r.load(Ordering::Relaxed), 1, "una lectura derecha");
+
+        let (st, excl) = super::classify_remote_with_exclusions(
+            &mut l,
+            &mut r,
+            Path::new("distinto.txt"),
+            &m(5),
+            &m(17),
+            false,
+            &[],
+            &[],
+        );
+        assert_eq!(st, Status::Different);
+        assert!(!excl);
+        assert_eq!(
+            reads_l.load(Ordering::Relaxed),
+            1,
+            "no debe leer si el tamaño ya decide la diferencia"
+        );
+        assert_eq!(reads_r.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn el_pool_remoto_verifica_todas_las_tareas_con_dos_trabajadores() {
+        use crate::remote::{connect, Spec};
+        use std::sync::mpsc::channel;
+        let left = tempfile::tempdir().expect("izquierda");
+        let right = tempfile::tempdir().expect("derecha");
+        let mut out = Vec::new();
+        let mut tasks = Vec::new();
+        for i in 0..24 {
+            let rel = format!("abrir/f{i}.txt");
+            let content_l = format!("contenido {i}\n");
+            let content_r = if i % 3 == 0 {
+                format!("otro {i}\n")
+            } else {
+                content_l.clone()
+            };
+            let lp = left.path().join(&rel);
+            let rp = right.path().join(&rel);
+            std::fs::create_dir_all(lp.parent().unwrap()).unwrap();
+            std::fs::create_dir_all(rp.parent().unwrap()).unwrap();
+            std::fs::write(&lp, &content_l).unwrap();
+            std::fs::write(&rp, &content_r).unwrap();
+            let idx = out.len();
+            let meta = super::Meta {
+                size: content_l.len() as u64,
+                ..Default::default()
+            };
+            out.push(super::Entry {
+                rel: PathBuf::from(&rel),
+                is_dir: false,
+                depth: 1,
+                left: Some(meta.clone()),
+                right: Some(meta),
+                status: Status::Same,
+                has_diff: false,
+                relocation: None,
+                text_diff: false,
+                pending: true,
+                excluded: false,
+            });
+            tasks.push(super::RemoteTask {
+                idx,
+                rel: PathBuf::from(&rel),
+                m1: super::Meta {
+                    size: content_l.len() as u64,
+                    ..Default::default()
+                },
+                m2: super::Meta {
+                    size: content_r.len() as u64,
+                    ..Default::default()
+                },
+            });
+        }
+        let spec_l = Spec::Local(left.path().to_path_buf());
+        let spec_r = Spec::Local(right.path().to_path_buf());
+        let mut l = connect(&spec_l).unwrap();
+        let mut r = connect(&spec_r).unwrap();
+        let (tx, rx) = channel();
+        let cancel = AtomicBool::new(false);
+        let priority = super::ScanPriority::new();
+        priority.prioritize_folder(Path::new("abrir"));
+        super::run_remote_pool(
+            &mut *l,
+            &mut *r,
+            &spec_l,
+            &spec_r,
+            &mut out,
+            tasks,
+            2,
+            false,
+            &[],
+            &[],
+            &cancel,
+            &priority,
+            &tx,
+        )
+        .expect("pool");
+        drop(tx);
+        let verified: Vec<_> = rx.try_iter().collect();
+        assert_eq!(verified.len(), 24);
+        assert!(out.iter().all(|e| !e.pending));
+        assert_eq!(
+            out.iter()
+                .filter(|e| e.status == Status::Different)
+                .count(),
+            8,
+            "i múltiplo de 3"
+        );
     }
 
     #[test]
@@ -1855,6 +2900,22 @@ mod tests {
             &excl_l,
             &excl_r3
         ));
+    }
+
+    #[test]
+    fn decodifica_archivos_no_utf8_sin_perder_bytes() {
+        let (texto, utf8) = super::decode(b"caf\xe9\n".to_vec()).unwrap();
+        assert!(!utf8);
+        assert_eq!(texto, "café\n");
+
+        // Dos bytes inválidos distintos deben seguir siendo distintos.
+        let (otro, _) = super::decode(b"caf\xe8\n".to_vec()).unwrap();
+        assert_ne!(texto, otro);
+
+        // UTF-16 con BOM se muestra como texto con su codificación detectada.
+        let (utf16, utf8) = super::decode(vec![0xFF, 0xFE, b'h', 0, b'i', 0]).unwrap();
+        assert_eq!(utf16, "hi");
+        assert!(!utf8);
     }
 
     #[test]

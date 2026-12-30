@@ -496,6 +496,25 @@ impl App {
         if actions.sync {
             self.open_sync();
         }
+        if let Some(rel) = actions.prioritize_folder {
+            self.prioritize_folder_scan(&rel);
+        }
+        // Doble clic en una carpeta aún sin comparar: si ambos lados son
+        // válidos, se lanza la comparación en segundo plano y esa carpeta se
+        // adelanta en la cola paralela sin bloquear la interfaz.
+        if let Some(rel) = actions.compare_folder {
+            if !self.scanning && self.cfg_l.to_spec().is_ok() && self.cfg_r.to_spec().is_ok() {
+                let ctx = ui.ctx().clone();
+                if self.maybe_autocompare(&ctx) {
+                    // La carpeta que el usuario acaba de abrir queda desplegada
+                    // al llegar el listado, no plegada como el resto.
+                    self.collapse_next = false;
+                    self.collapsed
+                        .retain(|p| p != &rel && !rel.starts_with(p));
+                    self.prioritize_folder_scan(&rel);
+                }
+            }
+        }
 
         // Abre el diálogo de borrado por lotes para la selección del árbol.
         if let Some(side) = want_delete {

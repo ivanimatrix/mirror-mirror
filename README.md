@@ -30,7 +30,7 @@ Compara carpetas de forma recursiva y archivos línea por línea, lado a lado. F
 
 ## ✨ Características principales
 
-- **Comparación de carpetas**: lista instantánea, expansión/contracción de carpetas, resaltado ámbar en carpetas con diferencias y apertura, edición y guardado de archivos con doble clic incluso mientras la verificación general sigue en curso.
+- **Comparación de carpetas**: lista instantánea y verificación progresiva en paralelo (hilos locales y conexiones remotas reutilizadas), con prioridad para las carpetas que despliegas o abres. Expansión/contracción de carpetas, resaltado ámbar en carpetas con diferencias, apertura, edición y guardado de archivos con doble clic incluso mientras la verificación sigue en curso, y exclusión manual de archivos o carpetas desde el menú contextual sin borrarlos ni recomparar.
 - **Comparación de archivos**: vista alineada con números de línea, edición directa en ambos lados, deshacer/rehacer y **deshacer guardado** (Ctrl+Z tras guardar).
 - **Vistas Side-by-Side, Unified e Inline**: dos paneles alineados, columna única con doble numeración o vista compacta solo de diferencias, con **Fold Unchanged**, **Show Whitespace**, ajuste de líneas (**Wrap**) y detección de bloques movidos.
 - **Bloques movidos**: detecta líneas y bloques reubicados —también con cambios pequeños y longitudes grandes—, los resalta en morado y dibuja una cinta entre origen y destino; las insignias `[Moved …]` permiten saltar al bloque opuesto.
@@ -38,7 +38,7 @@ Compara carpetas de forma recursiva y archivos línea por línea, lado a lado. F
 - **Barra de rutas con autocompletado**: una sola barra por panel, local o remota, con historial (`←`/`→`), refresco (`↻`), sugerencias de solo carpetas y `Examinar…`. Al elegir una carpeta con clic, `Tab` o `Enter` se lista o se vuelve a comparar al instante. El desplegable **Lugares** de cada lado carga un sitio guardado o «Este equipo» directamente en esa barra.
 - **Pestañas**: la comparación de carpetas es la pestaña base; cada archivo se abre en su propia pestaña sin perder la lista.
 - **Cambiar archivo** en cualquier pestaña: carga otro archivo local, remoto o de un **sitio guardado**.
-- **Soporte remoto**: SFTP (con verificación de `known_hosts`) y FTP; gestor de sitios al estilo FileZilla.
+- **Soporte remoto**: SFTP (con verificación de `known_hosts`) y FTP/FTPS; gestor de sitios al estilo FileZilla. La comparación remota usa un pool acotado de conexiones reutilizadas (hasta 4 en SFTP con un solo lado remoto y 2 por lado en FTP o entre dos servidores), evita descargar dos veces el mismo archivo y respeta prioridades y cancelación.
 - **Git**: muestra la rama actual, cambios sin confirmar y lista de ramas; permite cargar otra rama, comparar la misma carpeta entre dos ramas, cambiar la carpeta de trabajo a cualquiera de las ramas comparadas y pasar diferencias de una a otra creando un commit en la rama de destino.
 - **Database Compare**: compara esquemas y datos entre PostgreSQL, MySQL/MariaDB y SQLite, con perfiles, túnel SSH, filtros por lado, modo exacto/checksum, generación de SQL DDL/DML y aplicación con control de riesgos.
 - **Renombrados y movimientos**: detecta archivos reubicados por tamaño + hash completo y los incorpora a la simulación de sincronización.
@@ -46,11 +46,12 @@ Compara carpetas de forma recursiva y archivos línea por línea, lado a lado. F
 - **Diff semántico ampliado**: JSON, YAML, TOML, CSV/TSV, XML, HTML, INI, `.properties`, Markdown y SQL.
 - **Informes Database Compare**: exportación HTML, CSV y JSON con estadísticas, opciones, advertencias y diferencias por fila.
 - **Líneas y bloques**: selección por líneas (clic en margen), bloques (doble clic en margen) y paso bidireccional con botones centrales → / ←; las líneas pasadas se marcan en turquesa.
-- **Metadatos y saltos de línea**: tamaño, fecha, permisos, tipo de salto (LF/CRLF/CR/mixtos), salto final y codificación; conversión al guardar.
+- **Metadatos, saltos de línea y codificación**: tamaño, fecha, permisos, tipo de salto (LF/CRLF/CR/mixtos), salto final y codificación detectada (UTF-8, UTF-8 con BOM, ISO-8859-1, Windows-1252, UTF-16 LE/BE). Los archivos no UTF-8 se pueden editar y guardar conservando su codificación o convirtiéndola al guardar; si algún carácter no se puede representar, no se guarda para no corromper el archivo. Los binarios con bytes NUL siguen sin vista de texto.
 - **Exclusiones de texto**: oculta archivos cuya única diferencia de contenido sea un texto literal configurado (por ejemplo, una línea de versión generada); si además cambia cualquier otra cosa, el archivo sigue visible.
 - **Exclusiones avanzadas (por diferencias)**: excluir archivos que coincidan con patrones específicos en el contenido. Puedes usar patrones literales o expresiones regulares para definir qué líneas deben omitirse al comparar (por ejemplo, ocultar diferencias en líneas de versión generadas o timestamps).
+- **Exclusiones manuales por ruta**: con clic derecho → **Excluir…** ocultas archivos o carpetas de ambos paneles sin borrarlos del disco; **Incluir de nuevo** en la ventana Exclusiones los restaura al instante sin recomparar. Las rutas excluidas se guardan con la sesión o el workspace.
 - **Resaltado de sintaxis** diferido (Rust, Python, JS/TS, C/C++, Java, HTML, CSS, JSON, YAML, Markdown, SQL, shell…): abre al instante, colorea en pausa.
-- **Sesiones**: guarda la comparación completa (dos lados, ramas, opciones) y vuelve a abrirla con un clic; **Administrar sesiones** muestra al instante los detalles de cada una (carpetas locales o remotas, servidor, ramas, fechas de creación y última modificación, opciones y exclusiones); contraseñas en el llavero del sistema.
+- **Sesiones**: guarda la comparación completa (dos lados, ramas, opciones de comparación, exclusiones de texto, por diferencias y rutas excluidas manualmente) y vuelve a abrirla con un clic; **Administrar sesiones** muestra al instante los detalles de cada una (carpetas locales o remotas, servidor, ramas, fechas de creación y última modificación, opciones y exclusiones); contraseñas en el llavero del sistema.
 - **Búsqueda e Ir a línea** por lado (Ctrl+F / Ctrl+G), con desplazamiento sincronizado.
 - **Navegación entre diferencias**: ↑/↓ (F4 / Mayús+F4, Alt+↓/↑), contador «Diferencia 3 de 12», enmarcado naranja.
 - **Tema claro/oscuro** configurable en *Archivo → Preferencias*. En modo oscuro las filas modificadas usan azul frío y el texto, los números de línea, los signos y el resaltado intralínea mantienen contraste legible sobre los fondos de diff.
@@ -168,6 +169,7 @@ mirror-mirror carpeta_izq carpeta_der # compara dos carpetas al abrir
 - **Clic** selecciona, **Ctrl+clic** suma, **doble clic** abre las diferencias de un archivo, **clic derecho** copia al otro lado o gestiona cada lado. La lista aparece en cuanto se listan las dos carpetas y puedes abrir un archivo con doble clic aunque la verificación del contenido siga en curso; la fila se actualiza cuando termina la revisión general.
 - En la tabla de comparación, el **clic derecho** abre «Lado izquierdo» y «Lado derecho» con **Nueva carpeta**, **Nuevo archivo**, **Renombrar** y **Borrar**. Cada acción afecta solo al lado elegido, aunque el elemento exista en los dos. Al crear sobre una carpeta se crea dentro de ella; sobre un archivo, a su mismo nivel. El menú **Nuevo** de la barra crea en la raíz de un lado. Borrar una carpeta elimina también todo su contenido y no se puede deshacer.
 - Cuando los dos lados tienen una carpeta válida, la comparación **se inicia automáticamente**. Si cambias la carpeta de cualquiera de los lados (ruta local, sitio remoto o **Cargar** desde el explorador), se vuelve a comparar al instante.
+- **Clic derecho → Excluir…** oculta el archivo o la carpeta (con todo su contenido) de ambos paneles sin borrar nada; puedes restaurarla desde **Exclusiones… → Incluir de nuevo** sin volver a comparar. Al abrir o desplegar una carpeta, o hacer doble clic en ella en el árbol, su verificación se adelanta en la cola de comparación; si aún no se estaba comparando, el doble clic en el árbol lanza la comparación en segundo plano.
 - Cada panel tiene una **única barra de ruta**. Haz clic en la ruta para editarla: mientras escribes se sugieren únicamente carpetas del directorio (también en servidores remotos); elige una con clic, `Tab` o las flechas `↑`/`↓` y `Enter`. Al confirmar con `Enter` o al salir del campo se lista la carpeta o se relanza la comparación. Las flechas `←`/`→` recorren el historial de rutas, `↻` refresca el listado o la comparación y `Examinar…` abre el selector de carpeta local o el explorador remoto. El desplegable **Lugares** de cada lado aplica el sitio guardado o «Este equipo» en esa misma barra.
 - **F5** repite la comparación.
 - En la vista de un archivo: **haz clic en el texto y escribe** directamente; el cursor, la selección con arrastre o Mayús+clic, Copiar/Cortar/Pegar y las flechas funcionan como en un editor. Intro parte la línea y Retroceso al principio la une con la anterior.
@@ -226,7 +228,7 @@ Si la carpeta de instalación está protegida (por ejemplo `/usr/bin` o `Program
 
 ## 💾 Sesiones
 
-Una **sesión** guarda la comparación completa: los dos lados (carpetas locales o servidores SFTP/FTP), la rama de git abierta en cada uno, y las opciones «Solo diferencias», «Verificar contenido remoto» y las exclusiones de texto.
+Una **sesión** guarda la comparación completa: los dos lados (carpetas locales o servidores SFTP/FTP), la rama de git abierta en cada uno, las opciones de comparación (solo diferencias, solo contenido, comparación profunda, metadatos, ignorar `.gitignore`), las exclusiones de texto y por diferencias de cada panel y las rutas excluidas manualmente. Los workspaces también conservan estas opciones y exclusiones.
 
 Para guardar una sesión, deja los dos lados como los quieres, escribe un nombre en el campo **Sesión** y pulsa **Guardar sesión**. Para usarla, elígela en la lista: se restauran las dos carpetas y se compara sola. Si guardas con el mismo nombre, se actualiza.
 
@@ -238,7 +240,7 @@ En **Archivo → Administrar sesiones…** puedes buscar, cargar, renombrar, bor
 
 - **Lado izquierdo y derecho**: indica si cada carpeta es **local** o **remota** (SFTP, FTP o FTPS), muestra la ruta local o la carpeta remota y, en conexiones remotas, el servidor (`usuario@host:puerto`) y el método de autenticación. Si había una rama de git abierta en ese lado, también aparece.
 - **Fechas**: muestra la **fecha de creación** de la sesión y la **fecha de su última modificación**.
-- **Configuración**: resume las opciones activas (solo diferencias, solo contenido, comparación profunda, metadatos, ignorar `.gitignore`) y las exclusiones de texto y por diferencias configuradas.
+- **Configuración**: resume las opciones activas (solo diferencias, solo contenido, comparación profunda, metadatos, ignorar `.gitignore`) y las exclusiones de texto, por diferencias y rutas excluidas manualmente.
 
 La fecha de creación se conserva al actualizar o renombrar una sesión. En sesiones antiguas que no tenían ese dato se muestra la fecha de su última modificación. Para abrir una sesión, haz **doble clic** sobre ella o pulsa **Cargar sesión**.
 

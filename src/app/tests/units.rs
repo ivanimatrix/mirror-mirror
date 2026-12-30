@@ -751,6 +751,91 @@ fn abrir_workspace_restaura_pestanas_y_opciones() {
 }
 
 #[test]
+fn load_session_restaura_exclusiones_y_diferencias() {
+    use crate::workspace::{DiffExclusion, ExclusionKind};
+
+    let left = tempfile::tempdir().expect("izquierda");
+    let right = tempfile::tempdir().expect("derecha");
+    std::fs::write(left.path().join("a.txt"), "uno\n").expect("archivo izq");
+    std::fs::write(right.path().join("a.txt"), "uno\n").expect("archivo der");
+    std::fs::write(left.path().join("oculto.txt"), "secreto\n").expect("oculto izq");
+    std::fs::write(right.path().join("oculto.txt"), "secreto\n").expect("oculto der");
+
+    let mut app = super::App::new();
+    app.sessions.insert(0, crate::profiles::Session {
+        name: "guardada".into(),
+        left: crate::profiles::Profile {
+            name: "izq".into(),
+            kind: "local".into(),
+            path: left.path().display().to_string(),
+            ..Default::default()
+        },
+        right: crate::profiles::Profile {
+            name: "der".into(),
+            kind: "local".into(),
+            path: right.path().display().to_string(),
+            ..Default::default()
+        },
+        deep: true,
+        meta_check: false,
+        diff_exclusions_l: vec![DiffExclusion {
+            pattern: "version".into(),
+            kind: ExclusionKind::Literal,
+        }],
+        diff_exclusions_r: vec![DiffExclusion {
+            pattern: "^fecha".into(),
+            kind: ExclusionKind::Regex,
+        }],
+        excluded_paths: vec![PathBuf::from("oculto.txt")],
+        ..Default::default()
+    });
+
+    let ctx = egui::Context::default();
+    app.load_session(0, &ctx);
+
+    assert_eq!(app.diff_exclusions_l.len(), 1);
+    assert_eq!(app.diff_exclusions_l[0].pattern, "version");
+    assert!(matches!(app.diff_exclusions_l[0].kind, ExclusionKind::Literal));
+    assert_eq!(app.diff_exclusions_r.len(), 1);
+    assert_eq!(app.diff_exclusions_r[0].pattern, "^fecha");
+    assert!(matches!(app.diff_exclusions_r[0].kind, ExclusionKind::Regex));
+    assert!(app.path_is_excluded(PathBuf::from("oculto.txt").as_path()));
+
+    // Al guardar de nuevo la sesión, las exclusiones manuales se conservan.
+    let saved = app.build_current_session("guardada".into(), None, &mut Vec::new());
+    assert_eq!(saved.excluded_paths, vec![PathBuf::from("oculto.txt")]);
+    assert_eq!(saved.diff_exclusions_l, app.diff_exclusions_l);
+    assert_eq!(saved.diff_exclusions_r, app.diff_exclusions_r);
+    app.cancel_all();
+}
+
+#[test]
+fn abrir_workspace_restaura_rutas_excluidas() {
+    use crate::workspace::{ViewOptions, WorkspaceFile};
+    let mut workspace = WorkspaceFile::default();
+    workspace.view = ViewOptions {
+        excluded_paths: vec![PathBuf::from("docs"), PathBuf::from("build/out.log")],
+        ..ViewOptions::default()
+    };
+    let ctx = egui::Context::default();
+    let mut app = super::App::new();
+    app.exclude_paths([PathBuf::from("viejo")]);
+    let warnings = app.restore_workspace(&workspace, &ctx);
+    assert!(warnings.is_empty());
+    assert!(app.path_is_excluded(PathBuf::from("docs").as_path()));
+    assert!(app.path_is_excluded(PathBuf::from("docs/sub/a.txt").as_path()));
+    assert!(app.path_is_excluded(PathBuf::from("build/out.log/extra").as_path()));
+    assert!(app.path_is_excluded(PathBuf::from("build/out.log").as_path()));
+    assert!(!app.path_is_excluded(PathBuf::from("viejo").as_path()));
+
+    let captured = app.capture_workspace("prueba".into());
+    assert_eq!(
+        captured.view.excluded_paths,
+        vec![PathBuf::from("build/out.log"), PathBuf::from("docs")]
+    );
+}
+
+#[test]
 fn oculta_gitignore_por_lado() {
     let mut b = ignore::gitignore::GitignoreBuilder::new("/repo");
     b.add_line(None, "*.log").unwrap();

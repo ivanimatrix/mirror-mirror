@@ -18,6 +18,7 @@ impl App {
             self.dbg.rows.clear();
             self.dbg.toolbar_delete = None;
             self.dbg.context_delete = None;
+            self.dbg.context_exclude = None;
             self.dbg.search_button = None;
             self.dbg.path_l = None;
             self.dbg.path_r = None;
@@ -1183,9 +1184,11 @@ impl App {
             Stroke::new(1.0_f32, palette.border_subtle),
         );
         if let Some(rel) = toggle {
-            if !self.collapsed.remove(&rel) {
-                self.collapsed.insert(rel);
+            let was_collapsed = self.collapsed.remove(&rel);
+            if !was_collapsed {
+                self.collapsed.insert(rel.clone());
             }
+            self.prioritize_folder_scan(&rel);
         }
         if let Some((i, multi)) = select {
             if multi {

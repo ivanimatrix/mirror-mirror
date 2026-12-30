@@ -401,3 +401,59 @@ fn ui_flujo_borrado_multiple_en_arbol() {
     assert!(!r.join("sub").exists());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn ui_excluir_archivo_y_carpeta_desde_menu_contextual() {
+    use super::egui;
+    use egui::{Event, Modifiers, PointerButton};
+
+    let mut app = super::App::new();
+    app.entries = vec![
+        entry("docs", true, Some(meta(0)), Some(meta(0)), Status::Same),
+        entry("docs/a.txt", false, Some(meta(1)), Some(meta(1)), Status::Different),
+        entry("suelto.txt", false, Some(meta(1)), Some(meta(1)), Status::Same),
+    ];
+    app.entries[0].has_diff = true;
+    app.entries[1].has_diff = true;
+    app.scanning = true; // sigue comparando: excluir no debe relanzar el escaneo
+
+    let ctx = egui::Context::default();
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    let rows = app.dbg.rows.clone();
+    let p = egui::pos2(rows[0].left() + 100.0, rows[0].center().y);
+    let mods = Modifiers::default();
+    for ev in [
+        Event::PointerMoved(p),
+        Event::PointerButton {
+            pos: p,
+            button: PointerButton::Secondary,
+            pressed: true,
+            modifiers: mods,
+        },
+        Event::PointerButton {
+            pos: p,
+            button: PointerButton::Secondary,
+            pressed: false,
+            modifiers: mods,
+        },
+    ] {
+        ui_render(&mut app, &ctx, vec![ev], mods, false);
+    }
+    ui_render(&mut app, &ctx, vec![], mods, false);
+    ui_render(&mut app, &ctx, vec![], mods, false);
+    let item = app.dbg.context_exclude.expect("sin «Excluir…» en el menú");
+    ui_click(&mut app, &ctx, item.center(), false, false, false);
+
+    assert!(app.scanning, "excluir no debe cancelar/reiniciar la comparación");
+    assert_eq!(app.entries.len(), 1);
+    assert_eq!(app.entries[0].rel, PathBuf::from("suelto.txt"));
+    assert!(app.path_is_excluded(PathBuf::from("docs/a.txt").as_path()));
+
+    // Sacar la carpeta de la exclusión la restaura (con sus hijos) sin recomparar.
+    app.unexclude_paths([PathBuf::from("docs")]);
+    assert!(app.scanning, "incluir de nuevo tampoco debe relanzar el escaneo");
+    assert_eq!(app.entries.len(), 3);
+    assert!(app.entries.iter().any(|e| e.rel == PathBuf::from("docs")));
+    assert!(app.entries.iter().any(|e| e.rel == PathBuf::from("docs/a.txt")));
+    assert!(!app.path_is_excluded(PathBuf::from("docs/a.txt").as_path()));
+}

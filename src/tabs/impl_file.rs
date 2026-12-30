@@ -337,7 +337,12 @@ impl App {
             // Todas las acciones que trasladan contenido entre los dos archivos
             // viven juntas aquí, lejos de las opciones de vista y edición.
             let can_merge = d.note.is_none() && d.editable_now() && !read_only && !busy;
-            let can_copy = d.editable_now() && !dirty && !busy;
+            let can_copy = d.note.is_none()
+                && !dirty
+                && !busy
+                && !d.semantic
+                && !d.structural
+                && !d.csv_table;
             egui::Frame::none()
                 .fill(ui.visuals().faint_bg_color)
                 .rounding(6.0)
@@ -484,41 +489,34 @@ impl App {
                     };
                     ui.label(RichText::new(text).color(color));
                 }
-                if !d.editable {
+                if d.semantic {
                     ui.label(
-                        RichText::new(crate::i18n::tr("Vista de solo lectura: un archivo no es UTF-8. Puedes copiarlo completo."))
-                            .color(warn_color(ui.visuals().dark_mode))
-                            .size(12.0),
+                        RichText::new(
+                            crate::i18n::tr("Diff semántico: vista normalizada y de solo lectura. Desactiva la casilla para volver al texto original."),
+                        )
+                        .weak()
+                        .size(12.0),
                     );
                 } else {
-                    if d.semantic {
-                        ui.label(
-                            RichText::new(
-                                crate::i18n::tr("Diff semántico: vista normalizada y de solo lectura. Desactiva la casilla para volver al texto original."),
-                            )
-                            .weak()
-                            .size(12.0),
-                        );
-                    } else {
-                        ui.label(
-                            RichText::new(
-                                crate::i18n::tr("Haz clic en el texto para escribir directamente; el cursor y la selección funcionan como en un editor. Doble clic: palabra · Clic en el margen o Ctrl+clic: fila · Doble clic en el margen: bloque · Flechas izquierda/derecha: pasar el bloque · En turquesa: lo que pasaste · Ctrl+F buscar · Ctrl+G ir a línea"),
-                            )
-                            .weak()
-                            .size(12.0),
-                        );
-                    }
-                    // La misma vista alineada sirve para ver las diferencias y editar.
-                    if !modal_open {
-                        let can_edit = d.editable_now() && !read_only;
-                        act = paint_diff_with_font(
-                            ui,
-                            d,
-                            can_l && can_edit,
-                            can_r && can_edit,
-                            &file_font,
-                        );
-                    }
+                    ui.label(
+                        RichText::new(
+                            crate::i18n::tr("Haz clic en el texto para escribir directamente; el cursor y la selección funcionan como en un editor. Doble clic: palabra · Clic en el margen o Ctrl+clic: fila · Doble clic en el margen: bloque · Flechas izquierda/derecha: pasar el bloque · En turquesa: lo que pasaste · Ctrl+F buscar · Ctrl+G ir a línea"),
+                        )
+                        .weak()
+                        .size(12.0),
+                    );
+                }
+                // La misma vista alineada sirve para ver las diferencias y editar.
+                // Un archivo no UTF-8 se muestra igual, pero en solo lectura.
+                if !modal_open {
+                    let can_edit = d.editable_now() && !read_only;
+                    act = paint_diff_with_font(
+                        ui,
+                        d,
+                        can_l && can_edit,
+                        can_r && can_edit,
+                        &file_font,
+                    );
                 }
             }
         }
@@ -571,6 +569,7 @@ impl App {
                 match a {
                     MetaAct::Eol(left, eol) => d.set_eol(left, eol),
                     MetaAct::Trail(left, on) => d.set_trailing(left, on),
+                    MetaAct::Encoding(left, enc) => d.set_encoding(left, enc),
                     MetaAct::Match(target_left) => {
                         let (eol, trail) = if target_left {
                             (d.eol_r, d.trail_r)

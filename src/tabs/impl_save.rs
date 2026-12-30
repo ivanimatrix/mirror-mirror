@@ -80,21 +80,43 @@ impl App {
         });
     }
 
+    /// Prepara los bytes que se guardarán en un lado. Si algún carácter no se
+    /// puede representar en su codificación, avisa y devuelve `None`.
+    fn bytes_to_save(&mut self, tab_id: u64, left: bool) -> Option<(Vec<u8>, bool, FileRef)> {
+        let (res, existed, file) = {
+            let Some(i) = self.tab_index(tab_id) else {
+                return None;
+            };
+            let t = &self.tabs[i];
+            let Some(d) = &t.diff else {
+                return None;
+            };
+            let existed = if left { d.exists_l } else { d.exists_r };
+            let file = if left {
+                t.left.clone()
+            } else {
+                t.right.clone()
+            };
+            (d.try_bytes(left), existed, file)
+        };
+        match res {
+            Ok(bytes) => Some((bytes, existed, file)),
+            Err(e) => {
+                self.msg = crate::trf!(
+                    "No se guardó «{}»: {e}",
+                    _0 = file.rel.display(),
+                    e = e
+                )
+                .into();
+                None
+            }
+        }
+    }
+
     /// Guarda el contenido fusionado de un lado de la pestaña.
     pub fn start_save(&mut self, tab_id: u64, left: bool, ctx: &egui::Context) {
-        let Some(i) = self.tab_index(tab_id) else {
+        let Some((bytes, existed, file)) = self.bytes_to_save(tab_id, left) else {
             return;
-        };
-        let t = &self.tabs[i];
-        let Some(d) = &t.diff else {
-            return;
-        };
-        let bytes = d.bytes(left);
-        let existed = if left { d.exists_l } else { d.exists_r };
-        let file = if left {
-            t.left.clone()
-        } else {
-            t.right.clone()
         };
         // Check if saving to a git branch - if so, show save prompt first
         match &file.spec {
@@ -145,20 +167,8 @@ impl App {
         commit_message: String,
         ctx: &egui::Context,
     ) {
-        // Get file info from the pending save or from current tab
-        let Some(i) = self.tab_index(tab_id) else {
+        let Some((bytes, existed, file)) = self.bytes_to_save(tab_id, left) else {
             return;
-        };
-        let t = &self.tabs[i];
-        let Some(d) = &t.diff else {
-            return;
-        };
-        let bytes = d.bytes(left);
-        let existed = if left { d.exists_l } else { d.exists_r };
-        let file = if left {
-            t.left.clone()
-        } else {
-            t.right.clone()
         };
         self.begin_write(
             file,
