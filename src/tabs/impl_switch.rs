@@ -126,7 +126,7 @@ impl App {
         }
         // Solo se recalcula en segundo plano cada archivo guardado.
         for file in &changed_files {
-            self.spawn_entry_refresh_for(file, ctx);
+            self.refresh_file_entry(file, ctx);
         }
         Ok(saved)
     }
@@ -178,7 +178,7 @@ impl App {
             });
         match decision {
             Some(SwitchDecision::Save) => {
-                if self.busy() {
+                if self.copying {
                     self.msg =
                         crate::i18n::tr("Espera a que termine la operación en curso antes de guardar y cambiar de vista")
                             .into();

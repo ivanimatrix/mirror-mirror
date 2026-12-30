@@ -110,6 +110,9 @@ struct App {
     /// La lista de carpetas necesita un refresco completo (p. ej. al deshacer
     /// un guardado). Guardar un archivo actualiza solo su fila.
     stale: bool,
+    /// Archivos guardados durante una comparación de carpetas: su fila se
+    /// recalcula en cuanto el escaneo termine.
+    pending_entry_refreshes: Vec<FileRef>,
     carry_msg: String,
     /// Vista de archivo: todo el código (true) o solo diferencias (false).
     diff_show_all: bool,

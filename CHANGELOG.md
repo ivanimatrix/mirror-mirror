@@ -7,6 +7,10 @@ y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
 ## [Sin publicar]
 
+### Corregido
+
+- **Guardar archivos durante la comparación de carpetas**: las pestañas de archivo ya no se bloquean mientras el escaneo general sigue en curso. Se permite editar, fusionar, descartar, deshacer guardado y **guardar cambios** (botón y `Ctrl+S`) sin esperar a que termine la comparación; el refresco de la fila afectada se encola y se aplica automáticamente al finalizar el escaneo.
+
 ## [1.0.7] - 2026-12-28
 
 ### Corregido

@@ -17,7 +17,7 @@ impl App {
         commit_message: String,
         ctx: &egui::Context,
     ) {
-        if self.busy() {
+        if self.copying {
             return;
         }
         self.pending_save = Some(PendingSave {
@@ -212,7 +212,7 @@ impl App {
 
     /// Restaura un archivo al contenido que tenía antes de un guardado.
     pub fn undo_save(&mut self, idx: usize, ctx: &egui::Context) {
-        if self.busy() || idx >= self.journal.len() {
+        if self.copying || idx >= self.journal.len() {
             return;
         }
         let rec = &self.journal[idx];
@@ -288,7 +288,7 @@ impl App {
         self.reload_matching(&ps.file, Some(ps.tab_id), ctx);
         // En vez de repetir la comparación completa, se recalcula en segundo
         // plano únicamente la fila de la carpeta afectada.
-        self.spawn_entry_refresh_for(&ps.file, ctx);
+        self.refresh_file_entry(&ps.file, ctx);
         let msg = match &commit_id {
             Some(id) => crate::trf!("Archivo guardado (commit {}). Puedes revertirlo con «Deshacer guardado».", _0 = id.chars().take(7).collect::<String>()),
             None => crate::i18n::tr("Archivo guardado. Puedes revertirlo con «Deshacer guardado».").to_string(),
@@ -313,7 +313,7 @@ impl App {
                 }
                 self.reload_matching(&rec.file, None, ctx);
                 // Igual que al guardar: se actualiza solo la fila afectada.
-                self.spawn_entry_refresh_for(&rec.file, ctx);
+                self.refresh_file_entry(&rec.file, ctx);
             }
         }
         self.msg = crate::i18n::tr("Guardado deshecho: el archivo volvió a su contenido anterior").into();

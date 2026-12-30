@@ -344,6 +344,90 @@ fn abre_un_archivo_mientras_la_comparacion_sigue_en_curso() {
 }
 
 #[test]
+fn guarda_un_archivo_mientras_la_comparacion_de_carpetas_sigue_en_curso() {
+    use crate::remote::Spec;
+    use crate::tabs::FileRef;
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().expect("carpeta temporal");
+    let (l, r) = (dir.path().join("l"), dir.path().join("r"));
+    std::fs::create_dir_all(&l).unwrap();
+    std::fs::create_dir_all(&r).unwrap();
+    std::fs::write(l.join("a.txt"), b"uno\n").unwrap();
+    std::fs::write(r.join("a.txt"), b"dos\n").unwrap();
+
+    let mut app = super::App::new();
+    app.spec_l = Some(Spec::Local(l.clone()));
+    app.spec_r = Some(Spec::Local(r.clone()));
+    let m = || Some(Meta::default());
+    app.entries = vec![entry("a.txt", false, m(), m(), Status::Different)];
+    let ctx = egui::Context::default();
+    let left = FileRef {
+        spec: Spec::Local(l.clone()),
+        rel: PathBuf::from("a.txt"),
+        exists: true,
+    };
+    let right = FileRef {
+        spec: Spec::Local(r.clone()),
+        rel: PathBuf::from("a.txt"),
+        exists: true,
+    };
+    app.open_tab(left, right, &ctx);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.tabs[0].diff.is_none() && Instant::now() < deadline {
+        app.poll_tabs(&ctx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(app.tabs[0].diff.is_some());
+
+    // La comparación de carpetas sigue activa (el canal no ha enviado Done).
+    app.scanning = true;
+    let (tx, rx) = channel();
+    app.rx = Some(rx);
+
+    // Se edita el lado derecho y se guarda mientras el escaneo continúa.
+    app.tabs[0].diff.as_mut().unwrap().buf_r = "uno\n".into();
+    let tab_id = app.tabs[0].id;
+    app.start_save(tab_id, false, &ctx);
+    assert!(app.copying, "el guardado debe iniciarse durante el escaneo");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.copying && Instant::now() < deadline {
+        app.poll(&ctx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!app.copying, "el guardado debe terminar sin esperar al escaneo");
+    assert!(app.scanning, "la comparación de carpetas debe seguir en curso");
+    assert_eq!(std::fs::read_to_string(r.join("a.txt")).unwrap(), "uno\n");
+    assert_eq!(app.journal.len(), 1, "el guardado queda en el historial");
+    assert_eq!(
+        app.pending_entry_refreshes.len(),
+        1,
+        "la fila se refresca cuando termine la comparación"
+    );
+
+    // Al terminar el escaneo se aplica el refresco pendiente de la fila.
+    tx.send(ScanMsg::Done(super::ScanResult {
+        entries: vec![entry("a.txt", false, m(), m(), Status::Different)],
+        git_l: None,
+        git_r: None,
+    }))
+    .unwrap();
+    app.poll(&ctx);
+    assert!(!app.scanning);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.entries[0].status != Status::Same {
+        app.poll_entry_updates();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        app.entries[0].status,
+        Status::Same,
+        "la fila guardada debe quedar actualizada tras el escaneo"
+    );
+}
+
+#[test]
 fn actualizar_una_entrada_recalcula_solo_su_fila_y_sus_padres() {
     let m = || Some(Meta::default());
     let mut app = super::App::new();

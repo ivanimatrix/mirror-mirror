@@ -19,7 +19,9 @@ impl App {
             return;
         }
 
-        let busy = self.busy();
+        // La comparación de carpetas no bloquea la edición ni el guardado de
+        // archivos: solo otra escritura (guardar, copiar, restaurar, gestionar).
+        let busy = self.copying;
         let tab_id = self.tabs[ti].id;
         let (lref, rref) = (self.tabs[ti].left.clone(), self.tabs[ti].right.clone());
         let (can_l, can_r) = (lref.spec.accepts_changes(), rref.spec.accepts_changes());

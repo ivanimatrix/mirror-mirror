@@ -111,6 +111,7 @@ impl App {
             progress: Arc::new(AtomicUsize::new(0)),
             total: 0,
             stale: false,
+            pending_entry_refreshes: Vec::new(),
             carry_msg: String::new(),
             diff_show_all: true,
             diff_context: 3,
@@ -351,6 +352,7 @@ impl App {
         self.pending_save = None;
         self.pending_undo = None;
         self.pending = None;
+        self.pending_entry_refreshes.clear();
         self.scanning = false;
         self.copying = false;
         self.msg = if was_copying {
@@ -547,6 +549,29 @@ impl App {
             });
             ctx.request_repaint();
         });
+    }
+
+    /// Actualiza la fila de un archivo guardado. Si la comparación de carpetas
+    /// sigue en curso, se difiere hasta que termine para no perderla cuando el
+    /// escaneo reemplace la lista de entradas.
+    pub(crate) fn refresh_file_entry(
+        &mut self,
+        file: &crate::tabs::FileRef,
+        ctx: &egui::Context,
+    ) {
+        if self.scanning {
+            self.pending_entry_refreshes.push(file.clone());
+        } else {
+            self.spawn_entry_refresh_for(file, ctx);
+        }
+    }
+
+    /// Lanza los refrescos de fila que quedaron pendientes durante el escaneo.
+    pub(crate) fn flush_pending_entry_refreshes(&mut self, ctx: &egui::Context) {
+        let pending = std::mem::take(&mut self.pending_entry_refreshes);
+        for file in pending {
+            self.spawn_entry_refresh_for(&file, ctx);
+        }
     }
 
     /// Aplica las filas recalculadas en segundo plano tras un guardado.

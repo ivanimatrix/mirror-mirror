@@ -30,7 +30,7 @@ Compara carpetas de forma recursiva y archivos línea por línea, lado a lado. F
 
 ## ✨ Características principales
 
-- **Comparación de carpetas**: lista instantánea, expansión/contracción de carpetas, resaltado ámbar en carpetas con diferencias y apertura de archivos con doble clic incluso mientras la verificación general sigue en curso.
+- **Comparación de carpetas**: lista instantánea, expansión/contracción de carpetas, resaltado ámbar en carpetas con diferencias y apertura, edición y guardado de archivos con doble clic incluso mientras la verificación general sigue en curso.
 - **Comparación de archivos**: vista alineada con números de línea, edición directa en ambos lados, deshacer/rehacer y **deshacer guardado** (Ctrl+Z tras guardar).
 - **Vistas Side-by-Side, Unified e Inline**: dos paneles alineados, columna única con doble numeración o vista compacta solo de diferencias, con **Fold Unchanged**, **Show Whitespace**, ajuste de líneas (**Wrap**) y detección de bloques movidos.
 - **Bloques movidos**: detecta líneas y bloques reubicados —también con cambios pequeños y longitudes grandes—, los resalta en morado y dibuja una cinta entre origen y destino; las insignias `[Moved …]` permiten saltar al bloque opuesto.
@@ -272,14 +272,14 @@ Las carpetas se expanden y contraen con el icono de carpeta (cerrada/abierta) o 
 
 ## 📑 Pestañas de archivos
 
-- **Doble clic** en un archivo de la lista abre su comparación en una pestaña nueva, también mientras la comparación de carpetas sigue verificando el contenido; la pestaña **Carpetas** siempre queda disponible para seguir abriendo más. Cierra una pestaña con la **×** o con clic central. Si tiene cambios sin guardar, te avisa.
+- **Doble clic** en un archivo de la lista abre su comparación en una pestaña nueva, también mientras la comparación de carpetas sigue verificando el contenido; puedes editarlo y guardarlo sin esperar a que el escaneo termine, y la pestaña **Carpetas** siempre queda disponible para seguir abriendo más. Cierra una pestaña con la **×** o con clic central. Si tiene cambios sin guardar, te avisa.
 - **Comparar archivos…** (junto a «Comparar») abre dos archivos cualesquiera sin comparar carpetas.
 - **Cambiar archivo** (arriba de cada lado) carga otro archivo en ese lado. También puedes hacer clic directamente en la ruta de la cabecera y escribir otra ruta a mano (Enter o clic fuera para aplicarla; Esc para cancelar). Mientras escribes se muestran sugerencias de los archivos y carpetas del directorio; puedes elegirlas con clic, con **Tab** o con las flechas **↑/↓** y **Enter**. Para un servidor, acepta la ruta completa mostrada o una ruta relativa a la carpeta remota de la conexión.
 - **Buscar** (Ctrl+F) e **Ir a línea** (Ctrl+G) están en el panel de cada lado y actúan sobre ese archivo. Como las filas de los dos archivos están alineadas, al saltar a una coincidencia o a una línea el otro archivo se desplaza a la fila asociada. **F3** y **Mayús+F3** recorren las coincidencias; Ctrl+F, Ctrl+G y F3 actúan sobre el último lado en el que hiciste clic.
 - Las opciones comunes (deshacer/rehacer, ver, navegar entre diferencias, igualar saltos de línea) están arriba; las de cada archivo (guardar, buscar, ir a línea, pasar las líneas elegidas, copiar el otro archivo, metadatos) en su panel.
 - **Vistas y opciones del diff**: la barra de la pestaña permite elegir **Side-by-Side**, **Unified** o **Inline**, activar **Fold Unchanged**, **Show Whitespace**, **Detect Moved** y cambiar el algoritmo (**Histogram**, **Myers**, **Patience**). **Wrap** ajusta las líneas largas y recalcula las cintas de bloques movidos.
 - **Bloques movidos**: con **Detect Moved** activo, los bloques reubicados se marcan en morado; en **Side-by-Side** una cinta conecta la parte visible del origen con la del destino, aunque el bloque sea grande y quede parcialmente fuera de pantalla. Si un extremo no está visible, la insignia clicable `[Moved to/from L…]` lleva directamente a él; los movimientos aproximados se distinguen con `≈`.
-- Los cambios de una pestaña no se pierden al volver a la lista, y al guardar desde una pestaña la comparación de carpetas se actualiza sola al volver a ella.
+- Los cambios de una pestaña no se pierden al volver a la lista, y al guardar desde una pestaña la comparación de carpetas actualiza la fila afectada (al instante o en cuanto termina la comparación si todavía está en curso).
 - **Cambios externos**: si otro programa modifica un archivo local abierto, al volver a su pestaña se muestra un aviso que pregunta si quieres **recargarlo desde el disco** o **mantener lo que tienes**. Al recargar solo se relee el lado que cambió, así que las ediciones sin guardar del otro lado se conservan.
 
 ## 🗄️ Database Compare

@@ -28,6 +28,7 @@ impl App {
         self.tree_gen_l += 1; // descarta listados que aún estén en curso
         self.tree_gen_r += 1;
         self.stale = false;
+        self.pending_entry_refreshes.clear();
         self.host_key_prompt = None;
         self.host_key_approval = None;
         self.pending = Some((sl.clone(), sr.clone()));
@@ -162,11 +163,13 @@ impl App {
                             }
                             self.fill_trees_from_entries();
                             self.tree_mode = false;
+                            self.flush_pending_entry_refreshes(ctx);
                             ctx.request_repaint();
                         }
                         ScanMsg::Error(e) => {
                             self.scanning = false;
                             self.rx = None;
+                            self.flush_pending_entry_refreshes(ctx);
                             if let Some((host, port, message)) = remote::parse_host_key_mismatch(&e)
                             {
                                 self.host_key_prompt = Some((host, port));
@@ -186,6 +189,7 @@ impl App {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.scanning = false;
                     self.rx = None;
+                    self.flush_pending_entry_refreshes(ctx);
                     break;
                 }
             }
