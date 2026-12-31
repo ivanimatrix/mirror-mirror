@@ -745,6 +745,11 @@ pub(crate) struct DbgRects {
     /// Campos de ruta de la barra de comparación (izquierda/derecha).
     pub(crate) path_l: Option<Rect>,
     pub(crate) path_r: Option<Rect>,
+    /// Flechas de desplazamiento de la tira de pestañas (si están visibles).
+    pub(crate) tab_scroll_left: Option<Rect>,
+    pub(crate) tab_scroll_right: Option<Rect>,
+    /// Selector de tema claro/oscuro de la fila superior de controles.
+    pub(crate) theme_toggle: Option<Rect>,
 }
 /// Lo que el usuario pidió en el panel de un lado.
 #[derive(Default)]

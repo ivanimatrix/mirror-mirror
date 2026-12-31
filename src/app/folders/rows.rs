@@ -31,49 +31,115 @@ impl App {
             let gi_r = self.tree_r.gitignore.as_ref();
             let hide_gi_l = self.tree_l.hide_gitignored;
             let hide_gi_r = self.tree_r.hide_gitignored;
-            // Pills de filtro y búsqueda: una carpeta se mantiene si algún
-            // descendiente pasa el filtro.
             let q = query.trim().to_lowercase();
-            let filtering = filter != RowFilter::All || !q.is_empty();
-            let keep: Vec<bool> = if filtering {
-                let mut keep: Vec<bool> = self
-                    .entries
-                    .iter()
-                    .map(|e| {
-                        if e.is_dir {
-                            return false;
-                        }
-                        let filter_ok = match filter {
+            let query_active = !q.is_empty();
+            let filter_active = filter != RowFilter::All;
+            let all_plain = !self.only_diff && !filter_active && !query_active;
+            let filter_matches = |e: &Entry| match filter {
+                RowFilter::All => true,
+                RowFilter::Different => e.has_diff || e.status != Status::Same,
+                RowFilter::LeftOnly => e.status == Status::LeftOnly,
+                RowFilter::RightOnly => e.status == Status::RightOnly,
+                RowFilter::Conflict => e.status == Status::Different,
+            };
+            // Una pasada hacia delante calcula qué entradas cumplen los filtros
+            // y qué subárboles quedan ocultos (exclusión, .gitignore, lado de
+            // referencia). Las carpetas se deciden después de sus hijos.
+            let n = self.entries.len();
+            let mut keep = vec![false; n];
+            let mut block_below: Option<usize> = None;
+            let mut max_depth = 0usize;
+            for (i, e) in self.entries.iter().enumerate() {
+                max_depth = max_depth.max(e.depth);
+                if let Some(d) = block_below {
+                    if e.depth > d {
+                        continue;
+                    }
+                    block_below = None;
+                }
+                let common_ok = !e.excluded
+                    && !crate::treeview::hidden_by_gitignore(
+                        e, gi_l, hide_gi_l, gi_r, hide_gi_r,
+                    )
+                    && side_matches(e, self.diff_side);
+                if !common_ok {
+                    if e.is_dir {
+                        block_below = Some(e.depth);
+                    }
+                    continue;
+                }
+                if e.is_dir {
+                    // Se conserva el «común ok» y la pasada inversa decide si
+                    // tiene algún descendiente visible.
+                    keep[i] = true;
+                    continue;
+                }
+                let filter_ok = !filter_active || filter_matches(e);
+                let query_ok =
+                    !query_active || e.rel.to_string_lossy().to_lowercase().contains(&q);
+                let diff_ok = if self.only_diff {
+                    if self.content_only {
+                        content_visible.is_some_and(|set| set.contains(&e.rel))
+                    } else {
+                        e.has_diff || e.status != Status::Same
+                    }
+                } else {
+                    true
+                };
+                keep[i] = filter_ok && query_ok && diff_ok;
+            }
+            // Pasada inversa O(n): una carpeta solo se mantiene si tiene algún
+            // hijo visible o, si es una carpeta realmente vacía sin filtros,
+            // cuando el modo normal lo permite. Así no quedan carpetas
+            // expandidas «vacías» tras aplicar filtros o exclusiones.
+            let mut desc_visible = vec![false; max_depth + 2];
+            for i in (0..n).rev() {
+                let e = &self.entries[i];
+                if e.is_dir {
+                    let child_depth = e.depth + 1;
+                    let has_visible_child = desc_visible
+                        .get(child_depth)
+                        .copied()
+                        .unwrap_or(false);
+                    if child_depth < desc_visible.len() {
+                        desc_visible[child_depth] = false;
+                    }
+                    let visible_dir = if keep[i] {
+                        let has_raw_desc = self
+                            .entries
+                            .get(i + 1)
+                            .is_some_and(|next| next.depth > e.depth);
+                        let dir_filter_ok = match filter {
                             RowFilter::All => true,
-                            RowFilter::Different => e.has_diff || e.status != Status::Same,
+                            RowFilter::Different => e.status != Status::Same,
                             RowFilter::LeftOnly => e.status == Status::LeftOnly,
                             RowFilter::RightOnly => e.status == Status::RightOnly,
                             RowFilter::Conflict => e.status == Status::Different,
                         };
-                        let excluded_ok = !e.excluded;
-                        let query_ok =
-                            q.is_empty() || e.rel.to_string_lossy().to_lowercase().contains(&q);
-                        filter_ok && excluded_ok && query_ok
-                    })
-                    .collect();
-                let max_depth = self.entries.iter().map(|e| e.depth).max().unwrap_or(0);
-                let mut desc = vec![false; max_depth + 2];
-                for i in (0..self.entries.len()).rev() {
-                    let e = &self.entries[i];
-                    if e.is_dir {
-                        keep[i] = desc[e.depth + 1];
-                        desc[e.depth] |= keep[i];
-                        for slot in desc.iter_mut().skip(e.depth + 1) {
-                            *slot = false;
-                        }
-                    } else if keep[i] {
-                        desc[e.depth] = true;
+                        let dir_diff_ok = !self.only_diff
+                            || if self.content_only {
+                                is_content_diff_status(e.status)
+                            } else {
+                                e.status != Status::Same
+                            };
+                        let self_ok = !query_active
+                            && (self.only_diff || filter_active)
+                            && dir_filter_ok
+                            && dir_diff_ok;
+                        has_visible_child
+                            || (all_plain && !has_raw_desc)
+                            || self_ok
+                    } else {
+                        false
+                    };
+                    keep[i] = visible_dir;
+                    if visible_dir && e.depth < desc_visible.len() {
+                        desc_visible[e.depth] = true;
                     }
+                } else if keep[i] && e.depth < desc_visible.len() {
+                    desc_visible[e.depth] = true;
                 }
-                keep
-            } else {
-                Vec::new()
-            };
+            }
             let mut v = Vec::new();
             let mut hide_below: Option<usize> = None;
             for (i, e) in self.entries.iter().enumerate() {
@@ -83,36 +149,8 @@ impl App {
                     }
                     hide_below = None;
                 }
-                if filtering && !keep[i] {
+                if !keep[i] {
                     continue;
-                }
-                // Ocultar archivos excluidos por diferencias
-                if e.excluded {
-                    if e.is_dir {
-                        hide_below = Some(e.depth);
-                    }
-                    continue;
-                }
-                if crate::treeview::hidden_by_gitignore(e, gi_l, hide_gi_l, gi_r, hide_gi_r) {
-                    continue;
-                }
-                // Filtro por panel de referencia: se ocultan las entradas que no
-                // existen en el lado elegido (y todo su subárbol).
-                if !side_matches(e, self.diff_side) {
-                    if e.is_dir {
-                        hide_below = Some(e.depth);
-                    }
-                    continue;
-                }
-                if self.only_diff {
-                    let keep = if self.content_only {
-                        content_visible.is_some_and(|set| set.contains(&e.rel))
-                    } else {
-                        e.has_diff
-                    };
-                    if !keep {
-                        continue;
-                    }
                 }
                 v.push(i);
                 if e.is_dir && self.collapsed.contains(&e.rel) {

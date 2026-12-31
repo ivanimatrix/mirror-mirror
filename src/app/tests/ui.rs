@@ -83,6 +83,82 @@ fn ui_filtro_local_del_arbol() {
 }
 
 #[test]
+fn ui_carpetas_sin_archivos_visibles_se_ocultan() {
+    use super::egui;
+    use egui::Modifiers;
+
+    let mut app = super::App::new();
+    let both = || (Some(meta(0)), Some(meta(0)));
+    let (l, r) = both();
+    let mut excluido = entry(
+        "oculta/excluido.txt",
+        false,
+        Some(meta(2)),
+        Some(meta(3)),
+        Status::Different,
+    );
+    excluido.excluded = true;
+    app.entries = vec![
+        entry("oculta", true, l.clone(), r.clone(), Status::Same),
+        excluido,
+        entry("solo_meta", true, l.clone(), r.clone(), Status::Same),
+        entry("solo_meta/meta.txt", false, Some(meta(1)), Some(meta(1)), Status::MetaOnly),
+        entry("real", true, l.clone(), r.clone(), Status::Same),
+        entry("real/cambio.txt", false, Some(meta(2)), Some(meta(3)), Status::Different),
+        entry("real/sub", true, l.clone(), r.clone(), Status::Same),
+        entry("real/sub/otro.txt", false, Some(meta(4)), None, Status::LeftOnly),
+        entry("vacia", true, l, r, Status::Same),
+    ];
+    app.only_diff = true;
+    app.content_only = true;
+
+    let ctx = egui::Context::default();
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    assert_eq!(
+        app.dbg.rows.len(),
+        4,
+        "solo deben verse real, su archivo y subcarpeta con diferencias de contenido"
+    );
+
+    // Sin «Solo contenido» los metadatos cuentan como diferencia, pero la
+    // carpeta con el archivo excluido y la carpeta vacía siguen ocultas.
+    app.content_only = false;
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    assert_eq!(app.dbg.rows.len(), 6);
+}
+
+#[test]
+fn ui_carpetas_vacias_tras_exclusiones_se_ocultan_sin_filtros() {
+    use super::egui;
+    use egui::Modifiers;
+
+    let mut app = super::App::new();
+    let mut excluido = entry(
+        "docs/a.txt",
+        false,
+        Some(meta(2)),
+        Some(meta(3)),
+        Status::Different,
+    );
+    excluido.excluded = true;
+    app.entries = vec![
+        entry("docs", true, Some(meta(0)), Some(meta(0)), Status::Same),
+        excluido,
+        entry("docs2", true, Some(meta(0)), Some(meta(0)), Status::Same),
+        entry("docs2/b.txt", false, Some(meta(1)), Some(meta(1)), Status::Same),
+        entry("vacia", true, Some(meta(0)), Some(meta(0)), Status::Same),
+    ];
+
+    let ctx = egui::Context::default();
+    ui_render(&mut app, &ctx, vec![], Modifiers::default(), false);
+    assert_eq!(
+        app.dbg.rows.len(),
+        3,
+        "docs queda vacía por la exclusión; docs2 y la carpeta vacía real se conservan"
+    );
+}
+
+#[test]
 fn ui_modo_arbol_se_muestra_tras_una_comparacion_previa() {
     use super::egui;
     use crate::treeview::{SideTree, TreeRow};

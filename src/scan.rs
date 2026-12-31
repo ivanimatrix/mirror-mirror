@@ -705,10 +705,11 @@ pub fn compare(
 
     detect_relocations(left, right, &mut out, cancel);
 
-    // Marca las carpetas que contienen diferencias.
+    // Marca las carpetas que contienen diferencias (ignorando las entradas
+    // excluidas, que no se muestran en la comparación).
     let mut dirty: HashSet<PathBuf> = HashSet::new();
     for e in &out {
-        if e.status != Status::Same {
+        if !e.excluded && e.status != Status::Same {
             for anc in e.rel.ancestors().skip(1) {
                 if anc.as_os_str().is_empty() {
                     break;
@@ -718,7 +719,7 @@ pub fn compare(
         }
     }
     for e in &mut out {
-        e.has_diff = e.status != Status::Same || dirty.contains(&e.rel);
+        e.has_diff = (!e.excluded && e.status != Status::Same) || dirty.contains(&e.rel);
     }
     sort_entries_like_explorer(&mut out);
     Ok(out)
@@ -1318,8 +1319,8 @@ fn apply_verified(
 ) -> Option<Entry> {
     let entry = out.get_mut(idx)?;
     entry.status = status;
-    entry.has_diff = status != Status::Same;
-    entry.text_diff = !entry.is_dir && matches!(status, Status::Different);
+    entry.has_diff = status != Status::Same && !excluded;
+    entry.text_diff = !entry.is_dir && matches!(status, Status::Different) && !excluded;
     entry.pending = false;
     entry.excluded = excluded;
     Some(entry.clone())
@@ -1877,10 +1878,10 @@ fn compare_with_progressive_inner(
             }
         }
 
-        // Marcar carpetas que contienen diferencias
+        // Marcar carpetas que contienen diferencias (sin contar las excluidas)
         let mut dirty: HashSet<PathBuf> = HashSet::new();
         for e in &out {
-            if e.status != Status::Same {
+            if !e.excluded && e.status != Status::Same {
                 for anc in e.rel.ancestors().skip(1) {
                     if anc.as_os_str().is_empty() {
                         break;
@@ -1890,7 +1891,7 @@ fn compare_with_progressive_inner(
             }
         }
         for e in &mut out {
-            e.has_diff = e.status != Status::Same || dirty.contains(&e.rel);
+            e.has_diff = (!e.excluded && e.status != Status::Same) || dirty.contains(&e.rel);
         }
 
         // No usar detect_relocations para fuentes remotas

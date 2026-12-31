@@ -1119,6 +1119,17 @@ fn filtro_solo_contenido_omite_metadatos_y_saltos() {
             Some(meta(5)),
             Status::Same,
         ),
+        {
+            let mut e = entry(
+                "docs/excluido.txt",
+                false,
+                Some(meta(6)),
+                Some(meta(7)),
+                Status::Different,
+            );
+            e.excluded = true;
+            e
+        },
     ];
     let vis = content_diff_paths(&entries);
     // Diferencias reales y sus carpetas contenedoras: visibles.
@@ -1130,6 +1141,8 @@ fn filtro_solo_contenido_omite_metadatos_y_saltos() {
     assert!(!vis.contains(&PathBuf::from("docs/eol.txt")));
     assert!(!vis.contains(&PathBuf::from("docs/meta.txt")));
     assert!(!vis.contains(&PathBuf::from("otro.txt")));
+    // Excluido por exclusiones por diferencias: omitido.
+    assert!(!vis.contains(&PathBuf::from("docs/excluido.txt")));
 }
 
 #[test]

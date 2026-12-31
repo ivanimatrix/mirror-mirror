@@ -170,6 +170,10 @@ struct App {
     tabs: Vec<FileTab>,
     active: usize,
     next_tab_id: u64,
+    /// Desplazamiento horizontal de la tira de pestañas de archivos.
+    tab_scroll_x: f32,
+    /// Número de flechas de desplazamiento visibles (0 o 2).
+    tab_scroll_count: usize,
     tab_confirm: Option<TabConfirm>,
     /// Cambio de vista pendiente de confirmar por pestañas con cambios sin guardar.
     view_switch: Option<ViewSwitch>,

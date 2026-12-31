@@ -144,6 +144,8 @@ impl App {
             tabs: Vec::new(),
             active: 0,
             next_tab_id: 0,
+            tab_scroll_x: 0.0,
+            tab_scroll_count: 0,
             tab_confirm: None,
             view_switch: None,
             path_prompt: None,
@@ -776,7 +778,7 @@ impl App {
     fn recompute_entry_diffs(entries: &mut [Entry]) {
         let mut dirty: HashSet<PathBuf> = HashSet::new();
         for e in entries.iter() {
-            if e.status != Status::Same {
+            if !e.excluded && e.status != Status::Same {
                 for anc in e.rel.ancestors().skip(1) {
                     if anc.as_os_str().is_empty() {
                         break;
@@ -787,9 +789,10 @@ impl App {
         }
         for e in entries.iter_mut() {
             if e.is_dir {
-                e.has_diff = e.status != Status::Same || dirty.contains(&e.rel);
+                e.has_diff = (!e.excluded && e.status != Status::Same)
+                    || dirty.contains(&e.rel);
             } else {
-                e.has_diff = e.status != Status::Same;
+                e.has_diff = !e.excluded && e.status != Status::Same;
             }
         }
     }
@@ -863,19 +866,23 @@ impl App {
         } else {
             entry.right.clone()
         };
+        let excluded = entry.excluded;
         self.scan_index = None;
         self.entries[idx].left = entry.left;
         self.entries[idx].right = entry.right;
         self.entries[idx].is_dir = is_dir;
         self.entries[idx].status = status;
         self.entries[idx].text_diff = entry.text_diff;
-        self.entries[idx].excluded = entry.excluded;
+        self.entries[idx].excluded = excluded;
+        let self_diff = !excluded && status != Status::Same;
         let children_diff = is_dir
-            && self
-                .entries
-                .iter()
-                .any(|e| e.rel != rel && e.rel.starts_with(&rel) && e.status != Status::Same);
-        self.entries[idx].has_diff = status != Status::Same || children_diff;
+            && self.entries.iter().any(|e| {
+                e.rel != rel
+                    && e.rel.starts_with(&rel)
+                    && !e.excluded
+                    && e.status != Status::Same
+            });
+        self.entries[idx].has_diff = self_diff || children_diff;
 
         let mut parent = rel.parent();
         while let Some(p) = parent {
@@ -883,11 +890,13 @@ impl App {
                 break;
             }
             if let Some(i) = self.entries.iter().position(|e| e.rel == p) {
-                let has = self.entries[i].status != Status::Same
-                    || self
-                        .entries
-                        .iter()
-                        .any(|e| e.rel != p && e.rel.starts_with(p) && e.status != Status::Same);
+                let has = (!self.entries[i].excluded && self.entries[i].status != Status::Same)
+                    || self.entries.iter().any(|e| {
+                        e.rel != p
+                            && e.rel.starts_with(p)
+                            && !e.excluded
+                            && e.status != Status::Same
+                    });
                 self.entries[i].has_diff = has;
             }
             parent = p.parent();
@@ -939,11 +948,13 @@ impl App {
                 break;
             }
             if let Some(i) = self.entries.iter().position(|e| e.rel == p) {
-                let has = self.entries[i].status != Status::Same
-                    || self
-                        .entries
-                        .iter()
-                        .any(|e| e.rel != p && e.rel.starts_with(p) && e.status != Status::Same);
+                let has = (!self.entries[i].excluded && self.entries[i].status != Status::Same)
+                    || self.entries.iter().any(|e| {
+                        e.rel != p
+                            && e.rel.starts_with(p)
+                            && !e.excluded
+                            && e.status != Status::Same
+                    });
                 self.entries[i].has_diff = has;
             }
             parent = p.parent();

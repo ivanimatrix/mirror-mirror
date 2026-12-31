@@ -28,17 +28,22 @@ pub(crate) fn folder_size(entries: &[Entry], rel: &Path, left: bool) -> (u64, us
     }
     (bytes, files)
 }
+/// Estados que representan una diferencia real de contenido (o de presencia),
+/// no solo de metadatos o saltos de línea.
+pub(crate) fn is_content_diff_status(status: Status) -> bool {
+    matches!(
+        status,
+        Status::Different | Status::LeftOnly | Status::RightOnly
+    )
+}
 /// Conjunto de rutas que representan diferencias de contenido (o de presencia),
 /// incluidas sus carpetas contenedoras. Se omiten los archivos que solo difieren
-/// en metadatos (`MetaOnly`) o en saltos de línea (`EolOnly`).
+/// en metadatos (`MetaOnly`), en saltos de línea (`EolOnly`) o que han sido
+/// excluidos por las exclusiones por diferencias.
 pub(crate) fn content_diff_paths(entries: &[Entry]) -> HashSet<PathBuf> {
     let mut vis: HashSet<PathBuf> = HashSet::new();
     for e in entries {
-        let is_content = matches!(
-            e.status,
-            Status::Different | Status::LeftOnly | Status::RightOnly
-        );
-        if !is_content {
+        if e.excluded || !is_content_diff_status(e.status) {
             continue;
         }
         vis.insert(e.rel.clone());

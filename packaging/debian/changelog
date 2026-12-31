@@ -1,3 +1,9 @@
+mirror-mirror (1.0.9-1) unstable; urgency=medium
+
+  * Release 1.0.9.
+
+ -- Ivan Imatrix <ivan@example.com>  Thu, 31 Dec 2026 00:00:00 +0000
+
 mirror-mirror (0.1.0-1) unstable; urgency=medium
 
   * Initial release

@@ -441,4 +441,86 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"caf\xe9\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn las_flechas_de_desplazamiento_van_a_la_derecha_y_no_se_mezclan() {
+        let mut app = App::new();
+        app.tabs.clear();
+        app.next_tab_id = 1;
+        for i in 0..24 {
+            let f = |name: &str| FileRef {
+                spec: Spec::Local(PathBuf::from("/tmp")),
+                rel: PathBuf::from(name),
+                exists: true,
+            };
+            app.tabs.push(FileTab {
+                id: i + 1,
+                left: f(&format!("archivo_izquierdo_con_nombre_largo_{i}.txt")),
+                right: f(&format!("archivo_derecho_con_nombre_largo_{i}.txt")),
+                diff: Some(DiffView::from_texts("uno\n", "dos\n", true, true, true)),
+                rx: None,
+                hl_rx: None,
+                hl_done: true,
+                hl_version: 0,
+                stamp_l: None,
+                stamp_r: None,
+                ext_l: false,
+                ext_r: false,
+            });
+        }
+
+        let ctx = egui::Context::default();
+        let mut bar_rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(0.0, 0.0));
+        let mut run = || {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0))),
+                ..Default::default()
+            };
+            ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    bar_rect = ui.max_rect();
+                    app.tab_bar(ui);
+                });
+            });
+        };
+        let _ = run();
+        let _ = run();
+
+        assert_eq!(app.tab_scroll_count, 2, "deben mostrarse ambas flechas");
+        let left = app.dbg.tab_scroll_left.expect("flecha izquierda");
+        let right = app.dbg.tab_scroll_right.expect("flecha derecha");
+        assert!(
+            left.right() <= right.left() + 0.1,
+            "las flechas no deben solaparse: {left:?} vs {right:?}"
+        );
+        assert!(
+            (right.right() - bar_rect.right()).abs() < 1.0,
+            "la flecha derecha debe quedar pegada al borde derecho: {right:?} vs {bar_rect:?}"
+        );
+        assert!(
+            left.left() >= bar_rect.center().x,
+            "las flechas deben estar en la mitad derecha de la interfaz: {left:?}"
+        );
+    }
+
+    #[test]
+    fn sin_desbordamiento_no_hay_flechas_y_el_desplazamiento_se_resetea() {
+        let mut app = App::new();
+        app.tabs.clear();
+        app.tab_scroll_x = 120.0;
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 400.0))),
+            ..Default::default()
+        };
+        ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.tab_bar(ui);
+            });
+        });
+        assert_eq!(app.tab_scroll_count, 0);
+        assert!(app.dbg.tab_scroll_left.is_none());
+        assert!(app.dbg.tab_scroll_right.is_none());
+        assert_eq!(app.tab_scroll_x, 0.0);
+    }
 }

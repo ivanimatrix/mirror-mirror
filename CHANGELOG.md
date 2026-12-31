@@ -5,6 +5,26 @@ Todos los cambios relevantes de Mirror Mirror se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/)
 y el proyecto usa versionado por releases de GitHub (etiquetas `v*`).
 
+## [1.0.9] - 2026-12-31
+
+### Añadido
+
+- **Fila fija de controles globales**: tema, densidad, preferencias y ayuda viven en una barra propia por encima de las pestañas y permanecen visibles aunque la tira de pestañas se desplace o se recorte.
+- **Desplazamiento horizontal de pestañas con flechas fijas a la derecha**: cuando las pestañas no caben aparecen `◀` y `▶` en una zona reservada en el extremo derecho de la barra, separadas de la tira por un divisor vertical; se atenúan al alcanzar cada extremo y el desplazamiento se reinicia cuando todas caben.
+- Traducciones al inglés, francés y portugués de las acciones para desplazar pestañas.
+
+### Cambiado
+
+- **Filtrado de carpetas en dos pasadas O(n)**: los filtros de fila, la búsqueda, «Solo diferencias», las exclusiones manuales, `.gitignore` y el filtro por lado se evalúan primero; después se conservan solo las carpetas con descendientes visibles (o las realmente vacías en vista normal).
+- **Las entradas excluidas dejan de contar como diferencias**: ya no marcan `has_diff` en sus carpetas ni entran en el conjunto de diferencias de contenido, evitando filas inconsistentes al refrescar.
+- La versión pasa a `1.0.9` en `Cargo.toml`, `Cargo.lock` y la metadata de empaquetado.
+
+### Corregido
+
+- Las flechas de desplazamiento de pestañas ya no se mezclan ni se solapan con las pestañas; la flecha izquierda queda dentro de la interfaz y ambas permanecen juntas a la derecha.
+- Las carpetas que se quedan sin archivos visibles tras aplicar filtros o exclusiones se ocultan automáticamente, sin afectar a las carpetas realmente vacías cuando no hay filtros activos.
+- El desplazamiento horizontal de pestañas se recalcula y se limita al ancho real disponible, incluyendo la zona de las flechas.
+
 ## [1.0.8] - 2026-12-30
 
 ### Añadido

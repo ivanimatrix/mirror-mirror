@@ -26,6 +26,16 @@ impl eframe::App for App {
         egui::TopBottomPanel::top("menu").show(ctx, |ui| self.menu_bar(ui));
         let palette = crate::ui::ThemePalette::from_mode(self.theme_mode);
         let density = crate::ui::DensityMetrics::from_mode(self.density_mode);
+        // Fila fija de controles globales (tema, densidad, preferencias y ayuda),
+        // siempre por encima de las pestañas para que no se desplace con ellas.
+        egui::TopBottomPanel::top("ide_tab_controls")
+            .exact_height(density.tab_bar_height)
+            .frame(
+                egui::Frame::none()
+                    .fill(palette.bg_chrome)
+                    .inner_margin(Margin::symmetric(6.0, 0.0)),
+            )
+            .show(ctx, |ui| self.tab_controls_bar(ui));
         // Barra de pestañas del IDE.
         egui::TopBottomPanel::top("ide_tab_bar")
             .exact_height(density.tab_bar_height)

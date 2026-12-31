@@ -52,10 +52,134 @@ fn density_short(mode: crate::ui::DensityMode) -> &'static str {
 }
 
 impl App {
+    // ───────────── Fila de controles globales ─────────────
+
+    /// Fila fija de controles globales (tema, densidad, preferencias y ayuda),
+    /// siempre visible por encima de la tira de pestañas para que no se
+    /// desplace con ellas.
+    pub fn tab_controls_bar(&mut self, ui: &mut Ui) {
+        // En la comparación de bases de datos esta fila también se oculta.
+        if self.db_compare_open {
+            return;
+        }
+        let palette = crate::ui::ThemePalette::from_mode(self.theme_mode);
+        let mut theme_pick: Option<crate::ui::ThemeMode> = None;
+        let mut density_pick: Option<crate::ui::DensityMode> = None;
+
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if ui.small_button("?").on_hover_text(crate::i18n::tr("Ayuda")).clicked() {
+                self.show_help = true;
+            }
+            if crate::icons::icon_only(ui, Icon::Gear, crate::i18n::tr("Preferencias")).clicked() {
+                self.show_preferences = true;
+                self.preferences_error = None;
+            }
+            // Selector compacto de densidad.
+            let mut d = self.density_mode;
+            egui::ComboBox::from_id_salt("ide-tabbar-density")
+                .selected_text(density_short(d))
+                .width(96.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut d, crate::ui::DensityMode::Compact, crate::i18n::tr("Compacta"));
+                    ui.selectable_value(
+                        &mut d,
+                        crate::ui::DensityMode::Balanced,
+                        crate::i18n::tr("Equilibrada"),
+                    );
+                    ui.selectable_value(&mut d, crate::ui::DensityMode::Comfortable, crate::i18n::tr("Cómoda"));
+                });
+            if d != self.density_mode {
+                density_pick = Some(d);
+            }
+            // Segmented toggle de tema [🌙 | ☀].
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let seg_size = vec2(54.0, 22.0);
+            let (seg_rect, seg_resp) = ui.allocate_exact_size(seg_size, Sense::click());
+            let dark = self.theme_mode == crate::ui::ThemeMode::Dark;
+            let p = ui.painter();
+            p.rect(
+                seg_rect,
+                egui::Rounding::same(4.0),
+                palette.bg_chrome,
+                egui::Stroke::new(1.0_f32, palette.border_subtle),
+            );
+            let half = seg_rect.width() / 2.0;
+            let dark_half = Rect::from_min_size(seg_rect.min, vec2(half, seg_rect.height()));
+            let light_half = Rect::from_min_size(
+                pos2(seg_rect.min.x + half, seg_rect.min.y),
+                vec2(half, seg_rect.height()),
+            );
+            let sel = if dark { dark_half } else { light_half };
+            p.rect_filled(sel.shrink(1.0), 3.0, palette.bg_elevated);
+            crate::icons::paint_icon(
+                p,
+                Rect::from_center_size(dark_half.center(), vec2(11.0, 11.0)),
+                Icon::Moon,
+                if dark {
+                    palette.text_primary
+                } else {
+                    palette.text_muted
+                },
+            );
+            crate::icons::paint_icon(
+                p,
+                Rect::from_center_size(light_half.center(), vec2(11.0, 11.0)),
+                Icon::Sun,
+                if dark {
+                    palette.text_muted
+                } else {
+                    palette.text_primary
+                },
+            );
+            if seg_resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if seg_resp.clicked() {
+                if let Some(pos) = seg_resp.interact_pointer_pos() {
+                    let mode = if pos.x < seg_rect.center().x {
+                        crate::ui::ThemeMode::Dark
+                    } else {
+                        crate::ui::ThemeMode::Light
+                    };
+                    if mode != self.theme_mode {
+                        theme_pick = Some(mode);
+                    }
+                }
+            }
+            seg_resp.on_hover_text(crate::i18n::tr("Tema oscuro / claro"));
+            #[cfg(test)]
+            {
+                self.dbg.theme_toggle = Some(seg_rect);
+            }
+        });
+
+        let ctx = ui.ctx().clone();
+        if let Some(mode) = theme_pick {
+            self.theme_mode = mode;
+            self.dark = mode == crate::ui::ThemeMode::Dark;
+            crate::apply_theme(&ctx, mode, self.density_mode);
+            crate::highlight::invalidate_layout_cache();
+            self.invalidate_file_layouts();
+            self.save_preferences();
+        }
+        if let Some(d) = density_pick {
+            self.density_mode = d;
+            crate::apply_theme(&ctx, self.theme_mode, d);
+            crate::highlight::invalidate_layout_cache();
+            self.invalidate_file_layouts();
+            self.save_preferences();
+        }
+    }
+
     // ───────────── Barra de pestañas ─────────────
 
-    /// Barra de pestañas del IDE: pestaña de carpetas + pestañas de archivo,
-    /// botón «+» y controles globales (tema, densidad, preferencias y ayuda).
+    /// Barra de pestañas del IDE: pestaña de carpetas + pestañas de archivo
+    /// con desplazamiento horizontal y flechas cuando no caben.
+    ///
+    /// Las flechas viven en una zona fija a la derecha de la interfaz, separada
+    /// de la tira de pestañas; la tira se recorta antes de esa zona para que
+    /// nunca se mezclen ni se solapen.
     pub fn tab_bar(&mut self, ui: &mut Ui) {
         // En la comparación de bases de datos no hay pestañas: el botón de
         // Carpetas también desaparece para dejar solo la vista de base de datos.
@@ -69,285 +193,412 @@ impl App {
         let mut close: Option<u64> = None;
         let mut leave_db = false;
         let mut new_files = false;
-        let mut theme_pick: Option<crate::ui::ThemeMode> = None;
-        let mut density_pick: Option<crate::ui::DensityMode> = None;
 
-        ui.spacing_mut().item_spacing.x = 0.0;
-        ui.horizontal(|ui| {
-            let font = TextStyle::Button.resolve(ui.style());
-            let pad = 10.0f32;
-            let icon_sz = 14.0f32;
-            let gap = 6.0f32;
-            let close_sz = 16.0f32;
-            let close_gap = 4.0f32;
+        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+        let bar_rect = ui.max_rect();
+        let strip_top = bar_rect.top();
+        let font = TextStyle::Button.resolve(ui.style());
+        let pad = 10.0f32;
+        let icon_sz = 14.0f32;
+        let gap = 6.0f32;
+        let close_sz = 16.0f32;
+        let close_gap = 4.0f32;
+        let plus_space = 4.0f32;
 
-            // ── Pestaña de comparación de carpetas (índice 0) ──
-            let galley = ui.fonts(|f| {
-                f.layout_no_wrap(crate::i18n::tr("Carpetas").to_string(), font.clone(), Color32::PLACEHOLDER)
+        // ── Medidas previas: anchos de todas las pestañas y del botón «+» ──
+        let folder_galley_size = ui.fonts(|f| {
+            f.layout_no_wrap(
+                crate::i18n::tr("Carpetas").to_string(),
+                font.clone(),
+                Color32::PLACEHOLDER,
+            )
+            .size()
+        });
+        let folder_w = pad * 2.0 + icon_sz + gap + folder_galley_size.x;
+
+        let mut tab_metrics: Vec<(String, f32)> = Vec::with_capacity(self.tabs.len());
+        for t in &self.tabs {
+            let title_text = format!("{}{}", t.title(), if t.dirty() { " •" } else { "" });
+            let title_size = ui.fonts(|f| {
+                f.layout_no_wrap(title_text.clone(), font.clone(), Color32::PLACEHOLDER)
+                    .size()
             });
-            let folder_w = pad * 2.0 + icon_sz + gap + galley.size().x;
-            let (folder_rect, folder_resp) =
-                ui.allocate_exact_size(vec2(folder_w, bar_h), Sense::click());
-            folder_resp.widget_info(|| {
+            let tab_w = pad * 2.0 + icon_sz + gap + title_size.x + close_gap + close_sz;
+            tab_metrics.push((title_text, tab_w));
+        }
+        let plus_galley_size = ui.fonts(|f| {
+            f.layout_no_wrap("+".to_string(), font.clone(), Color32::PLACEHOLDER)
+                .size()
+        });
+        let plus_w = plus_galley_size.x + 12.0;
+
+        let mut tabs_total_w = folder_w;
+        for (_, w) in &tab_metrics {
+            tabs_total_w += *w;
+        }
+        tabs_total_w += plus_space + plus_w;
+
+        // ── Zona fija de flechas a la derecha ──
+        // Si hay desbordamiento se reserva espacio a la derecha para las dos
+        // flechas, con un pequeño hueco y un separador vertical.
+        const ARROW_W: f32 = 28.0;
+        const ARROW_GAP: f32 = 4.0;
+        let arrow_reserved = ARROW_W * 2.0 + ARROW_GAP;
+        let strip_max_w = (bar_rect.width() - arrow_reserved).max(1.0);
+        let overflow = tabs_total_w > strip_max_w;
+        self.tab_scroll_count = if overflow { 2 } else { 0 };
+        #[cfg(test)]
+        {
+            self.dbg.tab_scroll_left = None;
+            self.dbg.tab_scroll_right = None;
+        }
+
+        let strip_w = if overflow {
+            strip_max_w
+        } else {
+            bar_rect.width().max(1.0)
+        };
+        let strip_rect = Rect::from_min_size(bar_rect.min, vec2(strip_w, bar_h));
+        let max_scroll = if overflow {
+            (tabs_total_w - strip_rect.width()).max(0.0)
+        } else {
+            0.0
+        };
+        if overflow {
+            self.tab_scroll_x = self.tab_scroll_x.clamp(0.0, max_scroll);
+        } else {
+            self.tab_scroll_x = 0.0;
+        }
+
+        // ── Tira de pestañas (recortada a su propia zona) ──
+        let strip_painter = ui.painter().with_clip_rect(strip_rect);
+        let mut cur_x = strip_rect.left() - self.tab_scroll_x;
+
+        // Pestaña de comparación de carpetas (índice 0).
+        {
+            let folder_rect = Rect::from_min_size(
+                pos2(cur_x, strip_top),
+                vec2(folder_w, bar_h),
+            );
+            let hit_rect = folder_rect.intersect(strip_rect);
+            if hit_rect.is_positive() {
+                let folder_resp =
+                    ui.interact(hit_rect, ui.id().with("tab_folder"), Sense::click());
+                folder_resp.widget_info(|| {
+                    WidgetInfo::selected(
+                        WidgetType::SelectableLabel,
+                        ui.is_enabled(),
+                        self.active == 0,
+                        crate::i18n::tr("Carpetas").to_string(),
+                    )
+                });
+                if let (Some(left), Some(right)) = (&self.spec_l, &self.spec_r) {
+                    folder_resp
+                        .clone()
+                        .on_hover_text(format!("{}\n{}", left.describe(), right.describe()));
+                }
+                let selected = self.active == 0;
+                paint_tab_bg(
+                    &strip_painter,
+                    folder_rect,
+                    &palette,
+                    selected,
+                    folder_resp.hovered(),
+                );
+                if folder_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if folder_resp.clicked() {
+                    leave_db = true;
+                    activate = Some(0);
+                }
+                let fg = tab_text_color(&palette, selected, folder_resp.hovered());
+                let cy = folder_rect.center().y;
+                let icon_rect = Rect::from_min_size(
+                    pos2(folder_rect.left() + pad, cy - icon_sz / 2.0),
+                    vec2(icon_sz, icon_sz),
+                );
+                crate::icons::paint_icon(&strip_painter, icon_rect, Icon::FolderOpen, fg);
+                let galley = ui.fonts(|f| {
+                    f.layout_no_wrap(
+                        crate::i18n::tr("Carpetas").to_string(),
+                        font.clone(),
+                        Color32::PLACEHOLDER,
+                    )
+                });
+                strip_painter.galley(
+                    pos2(
+                        folder_rect.left() + pad + icon_sz + gap,
+                        cy - galley.size().y / 2.0,
+                    ),
+                    galley,
+                    fg,
+                );
+            }
+            cur_x += folder_w;
+        }
+
+        // Pestañas de archivos.
+        for (i, t) in self.tabs.iter().enumerate() {
+            let idx = i + 1;
+            let (title_text, tab_w) = &tab_metrics[i];
+            let tab_rect =
+                Rect::from_min_size(pos2(cur_x, strip_top), vec2(*tab_w, bar_h));
+            cur_x += *tab_w;
+
+            let hit_rect = tab_rect.intersect(strip_rect);
+            if !hit_rect.is_positive() {
+                continue;
+            }
+
+            let mut tip = format!("{}\n{}", t.left.key(), t.right.key());
+            let left_note = t.left.spec.write_note();
+            let right_note = t.right.spec.write_note();
+            if let (Some(ln), Some(rn)) = (left_note, right_note) {
+                tip = format!("{}\n{} / {}", tip, ln, rn);
+            } else if let Some(n) = left_note.or(right_note) {
+                tip = format!("{}\n{}", tip, n);
+            }
+            let is_git = matches!(t.left.spec, Spec::Git { .. })
+                || matches!(t.right.spec, Spec::Git { .. });
+
+            let tab_id = ui.id().with(format!("tab_file_{}", t.id));
+            let tab_resp = ui.interact(hit_rect, tab_id, Sense::click());
+            tab_resp.widget_info(|| {
                 WidgetInfo::selected(
                     WidgetType::SelectableLabel,
                     ui.is_enabled(),
-                    self.active == 0,
-                    crate::i18n::tr("Carpetas").to_string(),
+                    self.active == idx,
+                    title_text.clone(),
                 )
             });
-            // Tooltip con las carpetas actualmente comparadas
-            if let (Some(left), Some(right)) = (&self.spec_l, &self.spec_r) {
-                folder_resp.clone().on_hover_text(format!("{}\n{}", left.describe(), right.describe()));
-            }
-            let selected = self.active == 0;
-            paint_tab_bg(
-                ui.painter(),
-                folder_rect,
-                &palette,
-                selected,
-                folder_resp.hovered(),
+
+            let tab_clicked = tab_resp.clicked();
+            let tab_middle = tab_resp.middle_clicked();
+
+            // Botón de cerrar (a la derecha de la pestaña).
+            let cy = tab_rect.center().y;
+            let btn_rect = Rect::from_min_size(
+                pos2(tab_rect.right() - close_sz - 4.0, cy - close_sz / 2.0),
+                vec2(close_sz, close_sz),
             );
-            if folder_resp.hovered() {
+            let mouse_pos = tab_resp.hover_pos();
+            let btn_hovered = mouse_pos.map(|p| btn_rect.contains(p)).unwrap_or(false);
+            let btn_clicked = tab_clicked && btn_hovered;
+            let title_clicked = tab_clicked && !btn_hovered;
+
+            if tab_resp.hovered() || btn_hovered {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            if folder_resp.clicked() {
+            if title_clicked {
                 leave_db = true;
-                activate = Some(0);
+                activate = Some(idx);
             }
-            let fg = tab_text_color(&palette, selected, folder_resp.hovered());
-            let cy = folder_rect.center().y;
+            if tab_middle || btn_clicked {
+                close = Some(t.id);
+            }
+
+            let selected = self.active == idx;
+            paint_tab_bg(
+                &strip_painter,
+                tab_rect,
+                &palette,
+                selected,
+                tab_resp.hovered(),
+            );
+            let fg = tab_text_color(&palette, selected, tab_resp.hovered());
+
+            // Icono del tipo de sesión: archivo o rama de git.
             let icon_rect = Rect::from_min_size(
-                pos2(folder_rect.left() + pad, cy - icon_sz / 2.0),
+                pos2(tab_rect.left() + pad, cy - icon_sz / 2.0),
                 vec2(icon_sz, icon_sz),
             );
-            crate::icons::paint_icon(ui.painter(), icon_rect, Icon::FolderOpen, fg);
-            ui.painter().galley(
+            if is_git {
+                crate::icons::paint_icon(&strip_painter, icon_rect, Icon::Branch, fg);
+            } else {
+                crate::icons::paint_icon(&strip_painter, icon_rect, Icon::File, fg);
+            }
+
+            // Título.
+            let galley = ui.fonts(|f| {
+                f.layout_no_wrap(title_text.clone(), font.clone(), Color32::PLACEHOLDER)
+            });
+            strip_painter.galley(
                 pos2(
-                    folder_rect.left() + pad + icon_sz + gap,
+                    tab_rect.left() + pad + icon_sz + gap,
                     cy - galley.size().y / 2.0,
                 ),
                 galley,
                 fg,
             );
 
-            // ── Pestañas de archivos ──
-            for (i, t) in self.tabs.iter().enumerate() {
-                let idx = i + 1;
-                let title_text = format!("{}{}", t.title(), if t.dirty() { " •" } else { "" });
-                let mut tip = format!("{}\n{}", t.left.key(), t.right.key());
-                // Add "rama" note for Git branches
-                let left_note = t.left.spec.write_note();
-                let right_note = t.right.spec.write_note();
-                if let (Some(ln), Some(rn)) = (left_note, right_note) {
-                    tip = format!("{}\n{} / {}", tip, ln, rn);
-                } else if let Some(n) = left_note.or(right_note) {
-                    tip = format!("{}\n{}", tip, n);
+            // Botón de cerrar: visible en la pestaña activa o con hover.
+            if selected || tab_resp.hovered() {
+                if btn_hovered {
+                    strip_painter.rect_filled(btn_rect, 4.0, palette.diff_del_bg);
                 }
-                let galley = ui.fonts(|f| {
-                    f.layout_no_wrap(title_text.clone(), font.clone(), Color32::PLACEHOLDER)
-                });
-                let is_git = matches!(t.left.spec, Spec::Git { .. })
-                    || matches!(t.right.spec, Spec::Git { .. });
-                let tab_w = pad * 2.0 + icon_sz + gap + galley.size().x + close_gap + close_sz;
-                let (tab_rect, tab_resp) =
-                    ui.allocate_exact_size(vec2(tab_w, bar_h), Sense::click());
-                tab_resp.widget_info(|| {
-                    WidgetInfo::selected(
-                        WidgetType::SelectableLabel,
-                        ui.is_enabled(),
-                        self.active == idx,
-                        title_text.clone(),
-                    )
-                });
-
-                let tab_clicked = tab_resp.clicked();
-                let tab_middle = tab_resp.middle_clicked();
-
-                // Rect del botón de cerrar (a la derecha de la pestaña).
-                let cy = tab_rect.center().y;
-                let btn_rect = Rect::from_min_size(
-                    pos2(tab_rect.right() - close_sz - 4.0, cy - close_sz / 2.0),
-                    vec2(close_sz, close_sz),
+                strip_painter.text(
+                    btn_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "×",
+                    FontId::proportional(13.0),
+                    if btn_hovered {
+                        palette.diff_del_fg
+                    } else {
+                        palette.text_muted
+                    },
                 );
-                let mouse_pos = tab_resp.hover_pos();
-                let btn_hovered = mouse_pos.map(|p| btn_rect.contains(p)).unwrap_or(false);
-                let btn_clicked = tab_clicked && btn_hovered;
-                let title_clicked = tab_clicked && !btn_hovered;
+            }
 
-                if tab_resp.hovered() || btn_hovered {
+            // Tooltip.
+            if btn_hovered {
+                tab_resp
+                    .clone()
+                    .on_hover_text(crate::i18n::tr("Cerrar pestaña"));
+            } else if tab_resp.hovered() {
+                tab_resp.clone().on_hover_text(tip);
+            }
+        }
+
+        // Botón «+»: abrir una nueva comparación de archivos (al final de la tira).
+        cur_x += plus_space;
+        {
+            let plus_rect = Rect::from_min_size(pos2(cur_x, strip_top), vec2(plus_w, bar_h));
+            cur_x += plus_w;
+            let hit_rect = plus_rect.intersect(strip_rect);
+            if hit_rect.is_positive() {
+                let plus_resp = ui.interact(hit_rect, ui.id().with("tab_plus"), Sense::click());
+                if plus_resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-                if title_clicked {
-                    leave_db = true;
-                    activate = Some(idx);
+                if plus_resp.clicked() {
+                    new_files = true;
                 }
-                if tab_middle || btn_clicked {
-                    close = Some(t.id);
-                }
-
-                let selected = self.active == idx;
-                paint_tab_bg(
-                    ui.painter(),
-                    tab_rect,
-                    &palette,
-                    selected,
-                    tab_resp.hovered(),
-                );
-                let fg = tab_text_color(&palette, selected, tab_resp.hovered());
-
-                // Icono del tipo de sesión: archivo o rama de git.
-                let icon_rect = Rect::from_min_size(
-                    pos2(tab_rect.left() + pad, cy - icon_sz / 2.0),
-                    vec2(icon_sz, icon_sz),
-                );
-                if is_git {
-                    crate::icons::paint_icon(ui.painter(), icon_rect, Icon::Branch, fg);
+                let plus_bg = if plus_resp.hovered() {
+                    palette.bg_elevated
                 } else {
-                    crate::icons::paint_icon(ui.painter(), icon_rect, Icon::File, fg);
-                }
-
-                // Título
-                ui.painter().galley(
+                    palette.bg_chrome
+                };
+                strip_painter.rect_filled(plus_rect, 4.0, plus_bg);
+                let plus_galley = ui.fonts(|f| {
+                    f.layout_no_wrap("+".to_string(), font.clone(), Color32::PLACEHOLDER)
+                });
+                let plus_fg = if plus_resp.hovered() {
+                    palette.text_primary
+                } else {
+                    palette.text_secondary
+                };
+                strip_painter.galley(
                     pos2(
-                        tab_rect.left() + pad + icon_sz + gap,
-                        cy - galley.size().y / 2.0,
+                        plus_rect.center().x - plus_galley.size().x / 2.0,
+                        plus_rect.center().y - plus_galley.size().y / 2.0,
                     ),
-                    galley,
+                    plus_galley,
+                    plus_fg,
+                );
+                plus_resp.on_hover_text(crate::i18n::tr("Comparar archivos nuevos…"));
+            }
+        }
+        let _ = cur_x;
+
+        // ── Flechas de desplazamiento: zona fija a la derecha ──
+        if overflow {
+            let left_arrow_rect = Rect::from_min_size(
+                pos2(bar_rect.right() - ARROW_W * 2.0, strip_top),
+                vec2(ARROW_W, bar_h),
+            );
+            let right_arrow_rect = Rect::from_min_size(
+                pos2(bar_rect.right() - ARROW_W, strip_top),
+                vec2(ARROW_W, bar_h),
+            );
+            let left_enabled = self.tab_scroll_x > 0.5;
+            let right_enabled = self.tab_scroll_x < max_scroll - 0.5;
+
+            // Separador vertical entre la tira y los controles.
+            let p = ui.painter();
+            p.vline(
+                left_arrow_rect.left() - 0.5,
+                bar_rect.y_range(),
+                egui::Stroke::new(1.0_f32, palette.border_subtle),
+            );
+
+            let left_resp =
+                ui.interact(left_arrow_rect, ui.id().with("tab_scroll_left"), Sense::click());
+            let right_resp =
+                ui.interact(right_arrow_rect, ui.id().with("tab_scroll_right"), Sense::click());
+
+            let paint_arrow = |p: &egui::Painter,
+                               rect: Rect,
+                               resp: &egui::Response,
+                               icon: Icon,
+                               enabled: bool| {
+                let bg = if enabled && resp.hovered() {
+                    palette.bg_elevated
+                } else {
+                    palette.bg_chrome
+                };
+                p.rect_filled(rect, 0.0, bg);
+                let fg = if !enabled {
+                    palette.text_muted.gamma_multiply(0.5)
+                } else if resp.hovered() {
+                    palette.text_primary
+                } else {
+                    palette.text_secondary
+                };
+                crate::icons::paint_icon(
+                    p,
+                    Rect::from_center_size(rect.center(), vec2(14.0, 14.0)),
+                    icon,
                     fg,
                 );
+            };
+            paint_arrow(
+                ui.painter(),
+                left_arrow_rect,
+                &left_resp,
+                Icon::ArrowL,
+                left_enabled,
+            );
+            paint_arrow(
+                ui.painter(),
+                right_arrow_rect,
+                &right_resp,
+                Icon::ArrowR,
+                right_enabled,
+            );
 
-                // Botón de cerrar: visible en la pestaña activa o con hover.
-                if selected || tab_resp.hovered() {
-                    let p = ui.painter();
-                    if btn_hovered {
-                        p.rect_filled(btn_rect, 4.0, palette.diff_del_bg);
-                    }
-                    p.text(
-                        btn_rect.center(),
-                        Align2::CENTER_CENTER,
-                        "×",
-                        FontId::proportional(13.0),
-                        if btn_hovered {
-                            palette.diff_del_fg
-                        } else {
-                            palette.text_muted
-                        },
-                    );
-                }
-
-                // Tooltip
-                if btn_hovered {
-                    tab_resp.clone().on_hover_text(crate::i18n::tr("Cerrar pestaña"));
-                } else if tab_resp.hovered() {
-                    tab_resp.clone().on_hover_text(tip);
-                }
+            if left_resp.hovered() && left_enabled {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
+            if right_resp.hovered() && right_enabled {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            left_resp
+                .clone()
+                .on_hover_text(crate::i18n::tr("Desplazar pestañas a la izquierda"));
+            right_resp
+                .clone()
+                .on_hover_text(crate::i18n::tr("Desplazar pestañas a la derecha"));
 
-            // ── Botón «+»: abrir una nueva comparación de archivos ──
-            ui.add_space(4.0);
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("+").size(14.0))
-                        .small()
-                        .frame(false),
-                )
-                .on_hover_text(crate::i18n::tr("Comparar archivos nuevos…"))
-                .clicked()
+            if left_resp.clicked() && left_enabled {
+                self.tab_scroll_x = (self.tab_scroll_x - bar_h * 3.0).max(0.0);
+                ui.ctx().request_repaint();
+            }
+            if right_resp.clicked() && right_enabled {
+                self.tab_scroll_x = (self.tab_scroll_x + bar_h * 3.0).min(max_scroll);
+                ui.ctx().request_repaint();
+            }
+            #[cfg(test)]
             {
-                new_files = true;
+                self.dbg.tab_scroll_left = Some(left_arrow_rect);
+                self.dbg.tab_scroll_right = Some(right_arrow_rect);
             }
+        }
 
-            // ── Controles globales a la derecha ──
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                if ui.small_button("?").on_hover_text(crate::i18n::tr("Ayuda")).clicked() {
-                    self.show_help = true;
-                }
-                if crate::icons::icon_only(ui, Icon::Gear, crate::i18n::tr("Preferencias")).clicked() {
-                    self.show_preferences = true;
-                    self.preferences_error = None;
-                }
-                // Selector compacto de densidad.
-                let mut d = self.density_mode;
-                egui::ComboBox::from_id_salt("ide-tabbar-density")
-                    .selected_text(density_short(d))
-                    .width(96.0)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut d, crate::ui::DensityMode::Compact, crate::i18n::tr("Compacta"));
-                        ui.selectable_value(
-                            &mut d,
-                            crate::ui::DensityMode::Balanced,
-                            crate::i18n::tr("Equilibrada"),
-                        );
-                        ui.selectable_value(&mut d, crate::ui::DensityMode::Comfortable, crate::i18n::tr("Cómoda"));
-                    });
-                if d != self.density_mode {
-                    density_pick = Some(d);
-                }
-                // Segmented toggle de tema [🌙 | ☀].
-                ui.spacing_mut().item_spacing.x = 0.0;
-                let seg_size = vec2(54.0, 22.0);
-                let (seg_rect, seg_resp) = ui.allocate_exact_size(seg_size, Sense::click());
-                let dark = self.theme_mode == crate::ui::ThemeMode::Dark;
-                let p = ui.painter();
-                p.rect(
-                    seg_rect,
-                    egui::Rounding::same(4.0),
-                    palette.bg_chrome,
-                    egui::Stroke::new(1.0_f32, palette.border_subtle),
-                );
-                let half = seg_rect.width() / 2.0;
-                let dark_half = Rect::from_min_size(seg_rect.min, vec2(half, seg_rect.height()));
-                let light_half = Rect::from_min_size(
-                    pos2(seg_rect.min.x + half, seg_rect.min.y),
-                    vec2(half, seg_rect.height()),
-                );
-                let sel = if dark { dark_half } else { light_half };
-                p.rect_filled(sel.shrink(1.0), 3.0, palette.bg_elevated);
-                crate::icons::paint_icon(
-                    p,
-                    Rect::from_center_size(dark_half.center(), vec2(11.0, 11.0)),
-                    Icon::Moon,
-                    if dark {
-                        palette.text_primary
-                    } else {
-                        palette.text_muted
-                    },
-                );
-                crate::icons::paint_icon(
-                    p,
-                    Rect::from_center_size(light_half.center(), vec2(11.0, 11.0)),
-                    Icon::Sun,
-                    if dark {
-                        palette.text_muted
-                    } else {
-                        palette.text_primary
-                    },
-                );
-                if seg_resp.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if seg_resp.clicked() {
-                    if let Some(pos) = seg_resp.interact_pointer_pos() {
-                        let mode = if pos.x < seg_rect.center().x {
-                            crate::ui::ThemeMode::Dark
-                        } else {
-                            crate::ui::ThemeMode::Light
-                        };
-                        if mode != self.theme_mode {
-                            theme_pick = Some(mode);
-                        }
-                    }
-                }
-                seg_resp.on_hover_text(crate::i18n::tr("Tema oscuro / claro"));
-            });
-        });
         // Borde inferior de la barra (1 px).
-        let rect = ui.max_rect();
         ui.painter().hline(
-            rect.x_range(),
-            rect.bottom() - 0.5,
+            bar_rect.x_range(),
+            bar_rect.bottom() - 0.5,
             egui::Stroke::new(1.0_f32, palette.border_subtle),
         );
 
@@ -369,21 +620,6 @@ impl App {
         }
         if new_files {
             self.pick_two_files(&ctx);
-        }
-        if let Some(mode) = theme_pick {
-            self.theme_mode = mode;
-            self.dark = mode == crate::ui::ThemeMode::Dark;
-            crate::apply_theme(&ctx, mode, self.density_mode);
-            crate::highlight::invalidate_layout_cache();
-            self.invalidate_file_layouts();
-            self.save_preferences();
-        }
-        if let Some(d) = density_pick {
-            self.density_mode = d;
-            crate::apply_theme(&ctx, self.theme_mode, d);
-            crate::highlight::invalidate_layout_cache();
-            self.invalidate_file_layouts();
-            self.save_preferences();
         }
     }
 
